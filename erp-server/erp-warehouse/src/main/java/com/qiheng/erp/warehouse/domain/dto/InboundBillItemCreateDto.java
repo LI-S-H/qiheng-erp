@@ -1,5 +1,6 @@
 package com.qiheng.erp.warehouse.domain.dto;
 
+import com.qiheng.erp.warehouse.domain.support.StockBillDraftItem;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
@@ -17,7 +18,7 @@ import java.math.BigDecimal;
  */
 @Data
 @Schema(description = "入库单明细创建请求")
-public class InboundBillItemCreateDto {
+public class InboundBillItemCreateDto implements StockBillDraftItem {
 
     @Schema(description = "产品ID")
     @NotBlank(message = "产品ID不能为空")
@@ -44,7 +45,7 @@ public class InboundBillItemCreateDto {
     @DecimalMin(value = "0", message = "不合格数量不能为负")
     private BigDecimal defectiveQty;
 
-    @Schema(description = "备注")
+    @Schema(description = "备注，选填")
     @Size(max = 500, message = "备注最多500个字符")
     private String remark;
 }

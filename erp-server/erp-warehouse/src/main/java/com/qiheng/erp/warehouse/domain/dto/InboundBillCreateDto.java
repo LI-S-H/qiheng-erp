@@ -36,11 +36,13 @@ public class InboundBillCreateDto {
     @NotBlank(message = "仓库ID不能为空")
     private String warehouseId;
 
-    @Schema(description = "来源对象ID，采购入库为供应商ID，销售退货为客户ID")
+    @Schema(description = "来源对象ID，采购入库为供应商ID，销售退货为客户ID，调整入库为来源仓库ID")
+    @NotBlank(message = "来源对象ID不能为空")
     @Size(max = 64, message = "来源对象ID最多64个字符")
     private String sourcePartyId;
 
-    @Schema(description = "来源对象名称快照，采购入库为供应商名称，销售退货为客户名称")
+    @Schema(description = "来源对象名称快照，采购入库为供应商名称，销售退货为客户名称，调整入库为来源仓库名称")
+    @NotBlank(message = "来源对象名称不能为空")
     @Size(max = 200, message = "来源对象名称最多200个字符")
     private String sourcePartyName;
 
@@ -54,7 +56,7 @@ public class InboundBillCreateDto {
     @Valid
     private List<InboundBillItemCreateDto> items;
 
-    @Schema(description = "备注")
+    @Schema(description = "备注，选填")
     @Size(max = 500, message = "备注最多500个字符")
     private String remark;
 

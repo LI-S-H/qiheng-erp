@@ -1,21 +1,14 @@
 package com.qiheng.erp.warehouse.domain.vo;
 
+import com.qiheng.erp.warehouse.domain.vo.common.StockBillSummaryBaseVo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 @Data
+@EqualsAndHashCode(callSuper = true)
+@ToString(callSuper = true)
 @Schema(description = "入库单分页汇总信息")
-public class InboundBillSummaryVo {
-
-    @Schema(description = "系统自动录单数")
-    private int sourceGeneratedCount;
-
-    @Schema(description = "待确认数")
-    private int pendingCount;
-
-    @Schema(description = "已确认数")
-    private int confirmedCount;
-
-    @Schema(description = "已取消数")
-    private int cancelledCount;
+public class InboundBillSummaryVo extends StockBillSummaryBaseVo {
 }

@@ -7,7 +7,9 @@ import java.io.Serial;
 import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.annotation.TableId;
 import java.io.Serializable;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.qiheng.erp.warehouse.domain.support.StockBillDetailVoMapping;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -24,7 +26,7 @@ import lombok.experimental.Accessors;
 @EqualsAndHashCode(callSuper = false)
 @Accessors(chain = true)
 @Schema(description="入库单明细表")
-public class InboundBillItem implements Serializable {
+public class InboundBillItem implements Serializable, StockBillDetailVoMapping.BillItemSource {
 
     @Serial
     private static final long serialVersionUID = 1L;
@@ -104,6 +106,18 @@ public class InboundBillItem implements Serializable {
     @Schema(description="备注")
     @TableField("remark")
     private String remark;
+
+    @Override
+    @JsonIgnore
+    public Long getBillId() {
+        return inboundBillId;
+    }
+
+    @Override
+    @JsonIgnore
+    public String getBillNo() {
+        return inboundNo;
+    }
 
 
 }

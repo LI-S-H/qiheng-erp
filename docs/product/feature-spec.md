@@ -104,10 +104,9 @@ MVP 阶段的核心边界:
 | `erp-return` | 统一退货单、采购退货出库、销售退货入库、进度回写 | 不直接绕过仓储模块改库存 |
 | `erp-ai` | RAG、AI Tool、Agent 编排、分析工作流、AI 审计 | 不直接修改业务数据 |
 | `erp-dashboard` | 工作台聚合、缓存、跨模块只读视图 | 不承载交易逻辑 |
-| `erp-job` | 定时统计、预警扫描、分析刷新 | 不承载核心交易逻辑 |
 | `erp-admin` | 系统统一启动入口 | — |
 
-模块依赖方向为单向,下层不依赖上层:`erp-admin` → 全部业务模块 → `erp-security` / `erp-ai` / `erp-dashboard` / `erp-job` → `erp-common`。AI 模块依赖所有业务模块以便调用其 Service,但业务模块不依赖 AI 模块。
+模块依赖方向为单向,下层不依赖上层:`erp-admin` → 全部业务模块 → `erp-security` / `erp-ai` / `erp-dashboard` → `erp-common`。AI 模块依赖所有业务模块以便调用其 Service,但业务模块不依赖 AI 模块。定时任务已下沉到各业务模块自身(`erp-purchase`、`erp-dashboard` 等),由 `erp-admin` 统一启用 `@EnableScheduling`,不再保留独立 `erp-job` 模块。
 
 ### 3.2 技术栈
 
@@ -671,7 +670,7 @@ DataAnalysis 子智能体意图:
 
 **重建路径(凌晨全量)**:
 
-- `DashboardTrendDailyAmountCacheJob` / `DashboardDailySnapshotJob` / `DashboardMonthlySnapshotJob` 在凌晨触发全量 SQL 重算。
+- `DashboardTrendDailyCacheJob` / `DashboardDailySnapshotJob` / `DashboardMonthlySnapshotJob` 在凌晨触发全量 SQL 重算。
 - Redisson 互斥锁(`dashboard:trend:daily-amount:lock:*`)+ 临时 key + 原子 RENAME 切换,避免重建期间读空数据。
 - 重建期间所有业务事件写入缓冲队列,重建完成后由 Lua 单脚本 LPOP + 应用 +关闭标记,杜绝最后一批事件遗漏。
 - 异常路径也强制消费队列,避免遗留到下次重建被重复扣减。
@@ -703,7 +702,7 @@ DataAnalysis 子智能体意图:
 
 ### 12.4 架构设计点
 
-- 单一权限码 `dashboard:overview:query`,工作台整体按一个权限控制。
+- 主入口权限码 `dashboard:overview:query`;系统异常待办额外用 `dashboard:exception:query` 裁剪,业务类待办按各自模块的 manage / query 权限裁剪。
 - 不承载交易,只读 / 聚合 / 缓存。
 - 待办铃铛跨模块聚合(`DashboardTodoAggregator`),按用户权限过滤,保证不同角色看到不同待办。
 - 顶栏铃铛摘要接口独立于概览接口,降低首页加载延迟。
@@ -716,30 +715,7 @@ DataAnalysis 子智能体意图:
 
 ---
 
-## 十三、erp-job 定时任务
-
-### 13.1 模块定位
-
-定时统计、预警扫描、分析刷新。不承载核心交易逻辑,只读、触发、刷新缓存。
-
-### 13.2 功能点
-
-- 库存预警扫描:周期性扫描 `warehouse_stock`,输出低库存 / 零可用 / 缺货 SKU 列表。
-- 销售 / 采购汇总刷新:周期性聚合销售 / 采购数据,写入 Redis 缓存。
-- 每日经营晨报数据准备:为 AI 经营问答准备昨日 / 上月关键指标。
-- 评分重算定时补偿:RocketMQ 失败兜底,定时重发评分重算消息。
-- 工作台快照任务:`DashboardDailySnapshotJob` / `DashboardMonthlySnapshotJob` 拍快照写入 `PrevValueCache`。
-
-### 13.3 架构设计点
-
-- Spring Scheduler,定时任务配置独立管理,任务参数稳定 ID 数组 + 角色 ID 数组 + `ALL` 哨兵值,执行时按当前权限展开。
-- 异步执行,带执行记录(`execution_id`、`task_id`、`RUNNING` / `accepted_at`)。
-- 不允许在定时任务内直接调用写业务 Service,只能读取或刷新缓存。
-- 任务失败重试由 Spring Scheduler 自带机制或单独的补偿任务兜底。
-
----
-
-## 十四、erp-ai 智能体系统
+## 十三、erp-ai 智能体系统
 
 ### 14.1 模块定位
 
@@ -762,7 +738,7 @@ RAG、AI Tool、SubAgent、任务管理、AI 审计。是 ERP 的自然语言入
 
 **DataQuerySubAgent(数据查询子智能体)**:拿数据,把 ERP Service 封装为受控 Tool。
 
-- 工具:14 个查询 Tool,全部走 `StpUtil.checkPermission` 细粒度权限。
+- 工具:18 个查询 Tool,全部走 `StpUtil.checkPermission` 细粒度权限。
 - 不分析、不解读,只把数据按统一 JSON 协议返回。
 - 所有 Tool 内部都经过 Service 层校验,业务规则(状态机 / 乐观锁 / 字段白名单)在代码层强制。
 
@@ -775,7 +751,7 @@ RAG、AI Tool、SubAgent、任务管理、AI 审计。是 ERP 的自然语言入
 **业务约束在代码层拦截**:
 
 - 主智能体的工具列表中**不包含**任何业务 Tool,只包含任务管理工具和子智能体 Agent Tool。
-- DataQuery 子智能体的 14 个 Tool **全部为查询**,无写操作接口。
+- DataQuery 子智能体的 18 个 Tool **全部为查询**,无写操作接口。
 - 即使注册写操作 Tool,Tool 内部 Service 也会因状态 / 权限校验抛 `BizException`。
 - DataAnalysis 子智能体的 system prompt 显式声明"不查库不写表",工具列表里只有纯计算函数。
 - AI 层不重复承诺业务规则,具体状态机 / 乐观锁 / 字段白名单 / 权限码校验全部由 ERP Service 在代码层强制。
@@ -796,7 +772,7 @@ RAG、AI Tool、SubAgent、任务管理、AI 审计。是 ERP 的自然语言入
   → 所有任务完成 → 主智能体合成汇报
 ```
 
-**上下文注入**:DataQuery 子智能体的结果以 `resultRef` 链(如 `data-q-1`)的形式存储在任务上下文中。DataAnalysis 主智能体把 `resultRef` 解析后嵌入到 DataAnalysis 的 `primaryData` / `contextData` 字段,实现数据传递。
+**上下文注入**:DataQuery 子智能体的结果以 `resultRef` 链(如 `data-q-1`)的形式存储在任务上下文中。OrchestratorAgent 把 `resultRef` 解析后嵌入到 DataAnalysis 的 `primaryData` / `contextData` 字段,实现数据传递。
 
 **信息不足回流**:DataAnalysis 子智能体评估输入数据是否足够时,返回 `INSUFFICIENT_DATA` 信号 + `missingFields` 列表。主智能体根据 `missingFields` 创建补充任务(通常是 DataQuery 类型),再次调用 DataQuery 拿数据,再次注入,再次分析,直到成功或追问用户。
 
@@ -834,7 +810,7 @@ RAG、AI Tool、SubAgent、任务管理、AI 审计。是 ERP 的自然语言入
 
 ### 14.7 DataQuery 子智能体工具集
 
-14 个查询 Tool,全部 `StpUtil.checkPermission` 细粒度权限:
+18 个查询 Tool,全部 `StpUtil.checkPermission` 细粒度权限:
 
 - 库存:`queryProductStock` / `queryInventoryWarning` / `queryStockBills`。
 - 出入库:`queryInboundBills` / `queryOutboundBills`。
@@ -1032,7 +1008,7 @@ RAG、AI Tool、SubAgent、任务管理、AI 审计。是 ERP 的自然语言入
 **关键边界**:
 
 - 主智能体工具列表不包含任何写业务数据的 Tool。
-- DataQuery 子智能体的 14 个 Tool 全部为查询,无写操作接口。
+- DataQuery 子智能体的 18 个 Tool 全部为查询,无写操作接口。
 - 即使用户绕开主智能体直接调子智能体,子智能体也没有写操作入口(代码层不允许)。
 
 **主智能体处理**:拒绝,合成回复"库存调整是写操作,需要在「库存调整」页面提交,我可以先帮您查询当前库存";可选:主动创建查询任务(只读)展示当前库存供参考。

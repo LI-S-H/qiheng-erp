@@ -27,7 +27,7 @@
 
 ## 2026-11-22 金额口径变更
 
-`product.reference_purchase_price` 和 `reference_sale_price` 已由 `decimal(18,2)` 元改为 `bigint` 分，与交易金额统一。**包内 `demo_data.sql` 是 2026-11-20 生成的旧版，参考价为元，不能导入新结构**，否则价格会小 100 倍。请使用 [generator](generator/README.md) 重新生成，输出中的参考价已按分写入。
+`product.reference_purchase_price` 和 `reference_sale_price` 已由 `decimal(18,2)` 元改为 `bigint` 分，与交易金额统一。当前 `demo-data-bundle.zip` 的数据按分生成；保留的 `demo-data-bundle-2026-11-20.zip` 是旧版，不能直接导入新结构。重新生成数据的方法见 [generator](generator/README.md)。
 
 ## AI 演示数据（2026-11-23）
 

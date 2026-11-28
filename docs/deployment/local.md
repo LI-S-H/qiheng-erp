@@ -1,9 +1,36 @@
 # 本地开发环境
 
-适用于隔离开发或演示环境。后端需要 Java 21、Maven 和项目依赖的 MySQL、Redis、RocketMQ；前端需要 Node.js、npm。容器方式和镜像配置见 [Docker 部署](docker.md)。
+适用于 Windows 等开发机器上的隔离开发或演示环境。后端需要 Java 21、Maven 和项目依赖的 MySQL、Redis、RocketMQ；前端需要 Node.js、npm。服务器容器方式见 [Linux Docker 部署](docker.md)。
 
 1. 准备独立的数据库和基础服务，确认版本、连接和账号权限。空测试库可参考[初始化文件](../database/init/README.md)。不要连接真实业务库进行演示或集成测试。
-2. 后端以 `erp-server/erp-admin` 为启动入口。在自己的私有环境配置中设置数据库、Redis、MQ 与按需启用的 AI 服务；不要把账号、密码和私有地址复制到公开文档。`application.yml` 默认启用 `dev` 配置，启动前应核实当前 profile 的实际连接目标，必要时通过环境变量或私有配置覆盖。
+2. 后端以 `erp-server/erp-admin` 为启动入口。在自己的私有环境配置中设置数据库、Redis、MQ 与按需启用的 AI 服务；不要把账号、密码和私有地址复制到公开文档。`application.yml` 默认启用 `dev` 配置，启动前应核实当前 profile 的实际连接目标，必要时通过环境变量或私有配置覆盖。AI 取数使用单独的只读数据库账号；模型密钥和地址在本地私有配置中设置。
+
+   下面是 PowerShell 会话中的配置示例；地址、用户名按本机实际服务修改，交互输入密码不会将它们写入仓库文件。示例覆盖开发配置中已有的连接地址，使用前请确保数据库和 MQ 已准备好所需结构及 Topic：
+
+   ```powershell
+   $env:SPRING_DATASOURCE_URL = 'jdbc:mysql://127.0.0.1:3306/erp?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai'
+   $env:SPRING_DATASOURCE_USERNAME = 'erp'
+   $env:SPRING_DATASOURCE_PASSWORD = Read-Host '请输入本地数据库密码'
+   $env:SPRING_DATA_REDIS_HOST = '127.0.0.1'
+   $env:SPRING_DATA_REDIS_PORT = '6379'
+   $env:SPRING_DATA_REDIS_PASSWORD = Read-Host '请输入本地 Redis 密码'
+   $env:ROCKETMQ_NAME_SERVER = '127.0.0.1:9876'
+   ```
+
+   这些变量只影响当前 PowerShell 及其启动的进程，关闭窗口后需要重新设置。`Read-Host` 默认会在输入时显示内容，请在私有终端操作。
+
+   如需启用 AI，再在同一终端配置以下项目；只读用户需先在目标数据库中建立并授予 `SELECT`。模型地址和名称应填写所使用的兼容服务实际值：
+
+   ```powershell
+   $env:ERP_AI_ENABLED = 'true'
+   $env:ERP_AI_SQL_DATASOURCE_URL = 'jdbc:mysql://127.0.0.1:3306/erp?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai'
+   $env:ERP_AI_SQL_DATASOURCE_USERNAME = 'erp_ai_ro'
+   $env:ERP_AI_SQL_DATASOURCE_PASSWORD = Read-Host '请输入 AI 只读账号密码'
+   $env:DEEPSEEK_API_KEY = Read-Host '请输入模型 API 密钥'
+   $env:OPENAI_COMPAT_BASE_URL = '替换为兼容接口地址'
+   $env:OPENAI_COMPAT_MODEL_PRO = '替换为 Pro 模型名称'
+   $env:OPENAI_COMPAT_MODEL_FLASH = '替换为 Flash 模型名称'
+   ```
 3. 在 `erp-server/` 构建启动模块及其依赖，之后启动生成的 JAR：
 
    ```bash
@@ -12,7 +39,15 @@
    ```
 
    JAR 名称中的版本以当前 POM 和实际构建产物为准。打包时跳过测试不代表测试通过。主配置中的后端默认端口为 `8081`，实际端口以启动配置为准。
-4. 在 `erp-web/` 执行 `npm ci` 和 `npm run dev`。Vite 默认端口为 `5173`，`VITE_PROXY_TARGET` 可指定后端地址；默认代理目标为本机 `8080`，若后端使用 `8081` 应显式调整。前端 `/api` 前缀由代理去除。
-5. 用隔离测试账号验证登录及相关业务；如导入模拟数据，按[模拟数据包说明](../database/demo-data/README.md)检查数据库版本、导入、校验及 Redis 序列同步。
+4. 在另一个终端进入 `erp-web/`，执行 `npm ci`，设置代理后运行开发服务器。以下为 PowerShell 示例，后端使用 `8081` 时：
+
+   ```powershell
+   npm ci
+   $env:VITE_PROXY_TARGET = 'http://127.0.0.1:8081'
+   npm run dev
+   ```
+
+   Vite 默认端口为 `5173`；未设置 `VITE_PROXY_TARGET` 时代理目标为本机 `8080`。前端 `/api` 前缀由代理去除。
+5. 用隔离测试账号验证登录及相关业务；如导入模拟数据，按[模拟数据包说明](../database/demo-data/README.md)检查数据库版本、导入、校验及 Redis 序列同步。启用 AI 时，从 `erp-server` 目录启动可使用默认的 `./skills`；需要 Python 分析时，还要准备项目所需沙箱镜像并验证 Docker 访问。
 
 本指南不提供固定密码或实际服务器地址。启动成功仅表示进程可访问，不代表业务测试通过。

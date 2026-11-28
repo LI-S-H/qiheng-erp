@@ -250,6 +250,12 @@ class RealAnalysisAgentIT {
     @Test
     @EnabledIfEnvironmentVariable(named = "ERP_REAL_DEV_ANALYSIS_IT", matches = "true")
     void analyzesDevelopmentStockRows() throws Exception {
+        var password = System.getenv("ERP_AI_SQL_PASSWORD");
+        if (password == null || password.isBlank()) {
+            var privateYaml = new YamlPropertiesFactoryBean();
+            privateYaml.setResources(new FileSystemResource(Path.of("..", ".env.db.yaml")));
+            password = Objects.requireNonNull(privateYaml.getObject()).getProperty("ERP_AI_SQL_PASSWORD");
+        }
         var yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new FileSystemResource(Path.of("..", "erp-admin", "src", "main", "resources", "application-dev.yml")));
         var settings = Objects.requireNonNull(yaml.getObject());
@@ -260,7 +266,7 @@ class RealAnalysisAgentIT {
         try (var connection = java.sql.DriverManager.getConnection(
                 settings.getProperty("erp.ai.sql.datasource.url"),
                 settings.getProperty("erp.ai.sql.datasource.username"),
-                settings.getProperty("erp.ai.sql.datasource.password"))) {
+                password)) {
             connection.setReadOnly(true);
             try (var statement = connection.prepareStatement(
                     "SELECT product_code, stock_qty FROM warehouse_stock ORDER BY id");

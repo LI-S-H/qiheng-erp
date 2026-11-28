@@ -45,7 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 守卫抑制 / SWAP 双 EXISTS / 完整 VO 链路),作为本次定时任务改造的最终验收。</p>
  *
  * <p>启用条件:{@code -Drank.flow.it=true};CI 默认不跑——依赖本地 Redis(localhost:6379)、
- * 本地 MySQL(localhost:13307/erp)、云端 RocketMQ(127.0.0.1:9876)三套环境同时可用。</p>
+ * 本地 MySQL(localhost:13307/erp)、本地 RocketMQ(127.0.0.1:9876)三套环境同时可用。</p>
  *
  * <p>风险与权衡:
  * <ul>

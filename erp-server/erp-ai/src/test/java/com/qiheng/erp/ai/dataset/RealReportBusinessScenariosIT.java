@@ -65,12 +65,18 @@ class RealReportBusinessScenariosIT {
 
     @Test
     void runsTwentyBusinessRequests() throws Exception {
+        var password = System.getenv("ERP_AI_SQL_PASSWORD");
+        if (password == null || password.isBlank()) {
+            var privateYaml = new YamlPropertiesFactoryBean();
+            privateYaml.setResources(new FileSystemResource(Path.of("..", ".env.db.yaml")));
+            password = Objects.requireNonNull(privateYaml.getObject()).getProperty("ERP_AI_SQL_PASSWORD");
+        }
         var yaml = new YamlPropertiesFactoryBean();
         yaml.setResources(new FileSystemResource(Path.of("..", "erp-admin", "src", "main", "resources", "application-dev.yml")));
         var db = Objects.requireNonNull(yaml.getObject());
         List<List<Object>> rows = new ArrayList<>();
         try (var connection = DriverManager.getConnection(db.getProperty("erp.ai.sql.datasource.url"),
-                db.getProperty("erp.ai.sql.datasource.username"), db.getProperty("erp.ai.sql.datasource.password"))) {
+                db.getProperty("erp.ai.sql.datasource.username"), password)) {
             connection.setReadOnly(true);
             try (var statement = connection.prepareStatement("SELECT product_code, stock_qty FROM warehouse_stock ORDER BY id");
                  var result = statement.executeQuery()) {

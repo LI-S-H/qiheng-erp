@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# 本地启动后端（开发配置 + 本机密钥 + 云端 RocketMQ）。
-# 与 start-local.sh 的区别：不覆盖 rocketmq.name-server，直接使用 application-dev.yml
-# 里的云端地址，适合本机没有 RocketMQ、但云端 namesrv 可达的环境。
+# 本地启动后端（开发配置 + 本机密钥）。
+# 默认使用 application-dev.yml 的本机 RocketMQ 地址；如需其他地址，请通过环境变量配置。
 # 关键点：spring.config.import 的 ./.env.ai.yaml 按进程工作目录解析，必须固定在 erp-server。
 # 启动前先安装依赖模块：spring-boot:run 只编译 erp-admin，其他模块会取本地仓库的 jar。
 # 不预构建时改动 erp-product 等模块仍会加载旧包。

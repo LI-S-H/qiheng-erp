@@ -5,6 +5,8 @@
 1. 准备独立的数据库和基础服务，确认版本、连接和账号权限。空测试库可参考[初始化文件](../database/init/README.md)。不要连接真实业务库进行演示或集成测试。
 2. 后端以 `erp-server/erp-admin` 为启动入口。在自己的私有环境配置中设置数据库、Redis、MQ 与按需启用的 AI 服务；不要把账号、密码和私有地址复制到公开文档。`application.yml` 默认启用 `dev` 配置，启动前应核实当前 profile 的实际连接目标，必要时通过环境变量或私有配置覆盖。AI 取数使用单独的只读数据库账号；模型密钥和地址在本地私有配置中设置。
 
+   从 `erp-server` 目录启动时，也可以创建不会提交的 `erp-server/.env.db.yaml`，填写 `SPRING_DATASOURCE_PASSWORD` 和 `ERP_AI_SQL_PASSWORD` 两个 YAML 字段。文件不存在时可通过环境变量提供；真实数据库集成测试可通过 `ERP_IT_JDBC_PASSWORD` 指定密码。
+
    下面是 PowerShell 会话中的配置示例；地址、用户名按本机实际服务修改，交互输入密码不会将它们写入仓库文件。示例覆盖开发配置中已有的连接地址，使用前请确保数据库和 MQ 已准备好所需结构及 Topic：
 
    ```powershell

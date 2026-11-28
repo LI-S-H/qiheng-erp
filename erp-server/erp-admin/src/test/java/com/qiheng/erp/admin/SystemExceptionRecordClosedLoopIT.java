@@ -422,8 +422,8 @@ class SystemExceptionRecordClosedLoopIT {
         String password = System.getenv("ERP_IT_JDBC_PASSWORD");
         if (password == null || password.isBlank()) {
             YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
-            yaml.setResources(new FileSystemResource("src/main/resources/application-dev.yml"));
-            password = Objects.requireNonNull(yaml.getObject()).getProperty("spring.datasource.password");
+            yaml.setResources(new FileSystemResource("../.env.db.yaml"));
+            password = Objects.requireNonNull(yaml.getObject()).getProperty("SPRING_DATASOURCE_PASSWORD");
         }
         source.setPassword(Objects.requireNonNull(password, "请设置 ERP_IT_JDBC_PASSWORD"));
         return source;

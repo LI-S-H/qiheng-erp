@@ -481,8 +481,8 @@ class SupplierScoreMqClosedLoopIT {
         String password = System.getenv("ERP_IT_JDBC_PASSWORD");
         if (password == null || password.isBlank()) {
             YamlPropertiesFactoryBean yaml = new YamlPropertiesFactoryBean();
-            yaml.setResources(new FileSystemResource("../erp-admin/src/main/resources/application-dev.yml"));
-            password = Objects.requireNonNull(yaml.getObject()).getProperty("spring.datasource.password");
+            yaml.setResources(new FileSystemResource("../.env.db.yaml"));
+            password = Objects.requireNonNull(yaml.getObject()).getProperty("SPRING_DATASOURCE_PASSWORD");
             if (password != null && password.startsWith("${") && password.endsWith("}")) {
                 String placeholder = password.substring(2, password.length() - 1);
                 int separator = placeholder.indexOf(':');

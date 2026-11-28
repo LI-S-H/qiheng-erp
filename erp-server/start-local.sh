@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 本地启动后端（开发配置 + 本机密钥）。
 # 关键点：spring.config.import 的 ./.env.ai.yaml 按进程工作目录解析，必须固定在 erp-server。
-# RocketMQ 在 dev 配置指向云端地址，本机有 namesrv 时改成本机地址可避免启动失败。
+# RocketMQ 使用本机 NameServer，需事先启动本地服务。
 # 启动前先安装依赖模块：spring-boot:run 只编译 erp-admin，其他模块会取本地仓库的 jar。
 # 不预构建时改动 erp-product 等模块仍会加载旧包。
 set -euo pipefail

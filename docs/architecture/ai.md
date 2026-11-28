@@ -153,7 +153,7 @@ flowchart TD
 
 新技能需放在对应分组的独立目录中，提供包含 `name`、`description` 的 `SKILL.md`；技能名需与目录名一致，使用小写字母、数字和连字符。支持文件放在该技能目录内，以符合读取规则的相对路径引用。修改后应查看加载日志，并在实际模型任务中验证匹配、加载及分析结果；文件存在或刷新日志出现并不证明模型必然调用。
 
-从 `erp-server` 目录启动时，默认 `./skills` 指向仓库的 `erp-server/skills`。当前 Docker 运行镜像工作目录为 `/app`，镜像和 Compose 未配置将仓库技能目录放入 `/app/skills`：启用 AI 时需要自行提供容器可读取的外部技能目录并配置路径，否则默认路径可能没有技能。具体部署方式应在目标环境验证。
+从 `erp-server` 目录启动时，默认 `./skills` 指向仓库的 `erp-server/skills`。Docker 运行镜像工作目录为 `/app`，Compose 将服务器技能目录只读挂载到 `/app/skills`；首次使用前需初始化服务器目录。目录、权限及手动部署步骤见 [Linux Docker 部署](../deployment/docker.md)。
 
 源码：[技能装配](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/config/SkillConfiguration.java)、[分组注册表](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/GroupSkillRegistry.java)、[技能索引](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/SkillIndexInterceptor.java)、[支持文件读取](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/tool/ReadSkillFileTool.java)、[定时刷新](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/job/SkillRefreshJob.java)。
 

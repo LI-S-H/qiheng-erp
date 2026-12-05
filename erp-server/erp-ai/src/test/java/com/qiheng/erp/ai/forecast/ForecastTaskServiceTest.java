@@ -41,16 +41,19 @@ class ForecastTaskServiceTest {
         when(mapper.start(any())).thenReturn(1);
         var backtest = new com.qiheng.erp.ai.forecast.algorithm.ForecastAlgorithmResult.Backtest(
                 "COMPLETED", 1, 3, new BigDecimal("1.20"), BigDecimal.ZERO, null);
-        var method = new ForecastModels.MethodResult("HOLT", "COMPLETED", "v2", Map.of(),
-                List.of(new ForecastModels.Point(LocalDate.of(2026, 12, 4), BigDecimal.TEN)), backtest, List.of(), OffsetDateTime.now());
+        var method = new ForecastModels.MethodResult("HOLT_WINTERS", "COMPLETED", "forecast-v3", Map.of(),
+                List.of(new ForecastModels.Point(LocalDate.of(2026, 12, 4), BigDecimal.TEN)), backtest,
+                List.of("负数预测截断为零"), OffsetDateTime.now());
         var obj = new ForecastModels.ObjectResult("1", "商品", "ALL", null, "全部仓库", null, "件",
                 "COMPLETED", List.of(), List.of(method), List.of());
         when(forecast.forecastSnapshot(anyLong(), any(), org.mockito.ArgumentMatchers.eq(false), any()))
                 .thenReturn(new ForecastModels.Response("COMPLETED", LocalDate.of(2026, 12, 3), OffsetDateTime.now(), List.of(obj)));
-        service.submit(1L, new ForecastModels.TaskRequest(List.of(object), "HOLT", 1, true));
+        service.submit(1L, new ForecastModels.TaskRequest(List.of(object), "HOLT_WINTERS", 1, true));
         var captured = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(mapper, timeout(3000)).finish(any(), org.mockito.ArgumentMatchers.eq("COMPLETED"), captured.capture());
         assertThat(json.readTree(captured.getValue()).path("objects").get(0).path("backtest").path("sampleCount").asInt()).isEqualTo(3);
+        assertThat(json.readTree(captured.getValue()).path("objects").get(0).path("reason").asText())
+                .contains("负数预测截断为零");
         service.shutdown();
     }
     @Test

@@ -5,7 +5,7 @@ export interface ForecastObjectRequest {
   warehouseId?: string | null;
 }
 
-export type ForecastMethod = 'MOVING_AVERAGE' | 'HOLT' | 'SEASONAL_NAIVE' | 'CROSTON';
+export type ForecastMethod = 'MOVING_AVERAGE' | 'HOLT' | 'SEASONAL_NAIVE' | 'CROSTON' | 'HOLT_WINTERS' | 'TSB' | 'LIGHTGBM';
 export interface ForecastRequest { objects: ForecastObjectRequest[]; method: ForecastMethod; forecastPeriods: number; forceRefresh: boolean }
 export interface ForecastPoint { date: string; quantity: number }
 export interface ForecastBacktest { status: string; horizon: number | null; sampleCount: number | null; mae: number | null; bias: number | null; reason: string | null }
@@ -26,7 +26,7 @@ export interface ForecastChartObject {
 }
 export interface ForecastChartResponse { status: string; dataCutoff: string; objects: ForecastChartObject[] }
 
-const methods: ForecastMethod[] = ['MOVING_AVERAGE', 'HOLT', 'SEASONAL_NAIVE', 'CROSTON'];
+const methods: ForecastMethod[] = ['MOVING_AVERAGE', 'HOLT', 'SEASONAL_NAIVE', 'CROSTON', 'HOLT_WINTERS', 'TSB', 'LIGHTGBM'];
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d*$/.test(value);
 
 /** 只有数量单位一致时才绘制共用纵轴；空单位不参与数值比较。 */
@@ -103,8 +103,14 @@ function normalizeBacktest(value: unknown): ForecastBacktest | null {
 export function describeForecastBacktest(backtest: ForecastBacktest | null, unit: string): string {
   if (!backtest) return '暂无历史验证结果';
   if (backtest.status !== 'COMPLETED' || backtest.mae === null) return `暂无法完成历史验证：${backtest.reason || '历史数据不足'}`;
-  const count = backtest.sampleCount === null ? '' : `根据过去 ${backtest.sampleCount} 次模拟预测，`;
-  return `${count}平均每天相差约 ${backtest.mae.toFixed(2)} ${unit}。历史表现不代表未来结果。`;
+  const count = backtest.sampleCount === null ? '' : `过去 ${backtest.sampleCount} 次模拟，`;
+  const bias = backtest.bias;
+  let biasText = '';
+  if (bias !== null && Number.isFinite(bias)) {
+    const amount = Math.abs(bias).toFixed(2);
+    biasText = Math.abs(bias) < 0.005 ? '；整体基本无偏' : `；整体${bias > 0 ? '偏高' : '偏低'} ${amount}${unit ? ` ${unit}` : ''}`;
+  }
+  return `${count}平均每天相差 ${backtest.mae.toFixed(2)}${unit ? ` ${unit}` : ''}${biasText}。`;
 }
 
 /** 图表契约只包含日期、数量及失败原因；缺失值不能转换为零。 */

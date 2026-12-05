@@ -23,6 +23,15 @@ import org.junit.jupiter.api.Test;
 
 class ForecastControllerTest {
     @Test
+    void successfulChartExplainsAlgorithmLimitationsAndMissingHistory() {
+        var method = new ForecastModels.MethodResult("HOLT_WINTERS", "COMPLETED", "forecast-v3", Map.of(),
+                List.of(), null, List.of("负数预测截断为零"), null);
+        var object = new ForecastModels.ObjectResult("1", "商品", "ALL", null, null, null, "件", "COMPLETED",
+                List.of(), List.of(method), List.of("最近 30 天历史出库单位不一致，无法展示历史曲线"));
+        assertThat(ForecastModels.chartReason(object, method))
+                .contains("负数预测截断为零", "无法展示历史曲线");
+    }
+    @Test
     void completedForecastExplainsWhyHistoryCurveIsUnavailable() {
         var service = mock(ForecastService.class);
         var controller = new ForecastController(service);

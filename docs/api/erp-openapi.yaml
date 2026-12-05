@@ -6087,8 +6087,8 @@ components:
           items: { $ref: '#/components/schemas/DashboardForecastObjectRequest' }
         method:
           type: string
-          enum: [MOVING_AVERAGE, HOLT, SEASONAL_NAIVE, CROSTON]
-          description: 固定预测方法，所有对象使用同一方法。
+          enum: [MOVING_AVERAGE, HOLT, SEASONAL_NAIVE, CROSTON, HOLT_WINTERS, TSB, LIGHTGBM]
+          description: 固定预测方法，所有对象使用同一方法；HOLT_WINTERS 为 7 天周期加法季节模型，TSB 为间歇需求预测，LIGHTGBM 为按商品/仓库独立训练的梯度提升树。
         forecastPeriods:
           type: integer
           minimum: 1
@@ -6193,7 +6193,7 @@ components:
         history: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
         forecast: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
         backtest: { allOf: [{ $ref: '#/components/schemas/DashboardForecastBacktest' }], nullable: true, description: 历史验证结果；未计算时为空。 }
-        reason: { type: string, nullable: true, description: 失败或数据不足的原因；成功但历史曲线无法展示时为说明。 }
+        reason: { type: string, nullable: true, description: 失败或数据不足的原因；成功时可为历史曲线无法展示或算法限制的说明。 }
 
     DashboardInventoryStatus:
       type: object

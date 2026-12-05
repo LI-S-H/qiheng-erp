@@ -15,6 +15,9 @@ const objects = [
 ];
 assert.deepEqual(buildForecastRequest(objects, 'MOVING_AVERAGE', 30), { objects, method: 'MOVING_AVERAGE', forecastPeriods: 30, forceRefresh: false });
 assert.deepEqual(buildForecastRequest(objects, 'MOVING_AVERAGE', 30, true), { objects, method: 'MOVING_AVERAGE', forecastPeriods: 30, forceRefresh: true });
+for (const method of ['HOLT_WINTERS', 'TSB', 'LIGHTGBM']) {
+  assert.deepEqual(buildForecastRequest(objects, method, 30), { objects, method, forecastPeriods: 30, forceRefresh: false });
+}
 assert.throws(() => buildForecastRequest([], 'MOVING_AVERAGE', 7), /至少选择/);
 assert.throws(() => buildForecastRequest([...objects, objects[0], objects[1]], 'MOVING_AVERAGE', 7), /最多/);
 assert.throws(() => buildForecastRequest([objects[0], objects[0]], 'MOVING_AVERAGE', 7), /重复/);
@@ -35,6 +38,11 @@ const payload = {
   ],
 };
 const result = normalizeForecastResponse(payload);
+for (const method of ['HOLT_WINTERS', 'TSB', 'LIGHTGBM']) {
+  const next = structuredClone(payload);
+  next.objects[0].methods[0].method = method;
+  assert.equal(normalizeForecastResponse(next).objects[0].methods[0].method, method);
+}
 assert.equal(result.objects[0].productId, objects[0].productId, '大整数 ID 必须保留原始字符串');
 assert.equal(result.objects[0].history[0].quantity, 0, '真实零值不能被当成缺失');
 assert.equal(result.objects[0].methods[0].forecast[0].quantity, 1.25);
@@ -56,7 +64,7 @@ const chartResult = normalizeForecastChartResponse(chartPayload);
 assert.equal(chartResult.objects[0].forecast[0].quantity, 1.25);
 assert.equal(chartResult.objects[1].reason, '历史不足');
 assert.equal(chartResult.objects[0].backtest.mae, 3.42);
-assert.match(describeForecastBacktest(chartResult.objects[0].backtest, '件'), /3\.42.*件/);
+assert.match(describeForecastBacktest(chartResult.objects[0].backtest, '件'), /过去 3 次模拟.*3\.42 件；整体偏低 0\.61 件/);
 assert.match(describeForecastBacktest({ status: 'INSUFFICIENT_DATA', horizon: 30, sampleCount: 1, mae: null, bias: null, reason: '历史不足' }, '件'), /历史不足/);
 assert.equal(forecastChartUnit([{ unitName: '', history: [], forecast: [] }, chartResult.objects[0]]), '件');
 assert.throws(() => normalizeForecastChartResponse({ ...chartPayload, objects: [{ ...chartPayload.objects[0], forecast: [{ date: '2026-12-03', quantity: null }] }] }), /quantity/);

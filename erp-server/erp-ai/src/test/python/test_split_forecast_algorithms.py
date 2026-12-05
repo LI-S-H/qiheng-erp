@@ -13,6 +13,7 @@ METHODS = {
     'SEASONAL_NAIVE': 'seasonal_naive.py',
     'CROSTON': 'croston.py',
 }
+WINDOWS = {'MOVING_AVERAGE': 7, 'HOLT': 90, 'SEASONAL_NAIVE': 7, 'CROSTON': 180}
 
 
 def load_method(method):
@@ -36,7 +37,8 @@ class SplitForecastAlgorithmsTest(unittest.TestCase):
                 lengths.append(len(values))
                 return actual_forecast(values, horizon)
             scope['_forecast'] = recording_forecast
-            result = scope['run_request']({'method': method, 'history': [1] * (window + 44), 'horizon': 30})
+            result = scope['run_request']({'method': method, 'history': [1] * (window + 44), 'horizon': 30,
+                                               'trainingWindow': window})
             with self.subTest(method=method):
                 self.assertEqual(result['backtest']['status'], 'COMPLETED')
                 self.assertEqual(lengths, [window] * 4)
@@ -49,7 +51,8 @@ class SplitForecastAlgorithmsTest(unittest.TestCase):
             run = load_method(method)
             for history in histories:
                 for horizon in (1, 3, 30):
-                    request = {'method': method, 'history': history, 'horizon': horizon}
+                    request = {'method': method, 'history': history, 'horizon': horizon,
+                           'trainingWindow': WINDOWS[method]}
                     with self.subTest(method=method, history=history, horizon=horizon):
                         result = run(request)
                         self.assertEqual(result['method'], method)
@@ -60,14 +63,15 @@ class SplitForecastAlgorithmsTest(unittest.TestCase):
     def test_mismatched_method_and_invalid_inputs_are_rejected(self):
         for method in METHODS:
             run = load_method(method)
-            for request in ({'method': 'UNKNOWN', 'history': [1], 'horizon': 3},
-                            {'method': method, 'history': [1, -1], 'horizon': 3},
-                            {'method': method, 'history': [1], 'horizon': 0}):
+            for request in ({'method': 'UNKNOWN', 'history': [1], 'horizon': 3, 'trainingWindow': 7},
+                            {'method': method, 'history': [1, -1], 'horizon': 3, 'trainingWindow': WINDOWS[method]},
+                            {'method': method, 'history': [1], 'horizon': 0, 'trainingWindow': WINDOWS[method]}):
                 with self.subTest(method=method, request=request), self.assertRaises(ValueError):
                     run(request)
 
     def test_concatenated_source_runs_in_fresh_python_process(self):
-        request = {'method': 'MOVING_AVERAGE', 'history': list(range(1, 15)), 'horizon': 3}
+        request = {'method': 'MOVING_AVERAGE', 'history': list(range(1, 15)), 'horizon': 3,
+                   'trainingWindow': 7}
         encoded = base64.b64encode(json.dumps(request).encode()).decode()
         source = 'FORECAST_REQUEST_B64 = ' + repr(encoded) + '\n'
         source += (ROOT / 'methods' / METHODS[request['method']]).read_text(encoding='utf-8')

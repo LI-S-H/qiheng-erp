@@ -46,11 +46,12 @@ class ForecastDevIT {
             var mvc = MockMvcBuilders.standaloneSetup(new ForecastController(service, taskService)).build();
             var user = new LoginUser();
             user.setUserId(1L);
+            String method = System.getenv().getOrDefault("ERP_FORECAST_DEV_METHOD", "MOVING_AVERAGE");
             try (var permissions = mockStatic(StpUtil.class); var context = mockStatic(UserContext.class)) {
                 context.when(UserContext::requireCurrentUser).thenReturn(user);
                 String payload = json.writeValueAsString(new ForecastModels.TaskRequest(
                         java.util.List.of(new ForecastModels.ObjectRequest(System.getenv("ERP_FORECAST_DEV_PRODUCT"),
-                                "SPECIFIC", System.getenv("ERP_FORECAST_DEV_WAREHOUSE"))), "MOVING_AVERAGE", 7, true));
+                                "SPECIFIC", System.getenv("ERP_FORECAST_DEV_WAREHOUSE"))), method, 7, true));
                 var response = mvc.perform(post("/dashboard/forecast/tasks").contentType(MediaType.APPLICATION_JSON).content(payload))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
                 var body = json.readTree(response);
@@ -75,7 +76,7 @@ class ForecastDevIT {
                         assertThat(item.path("productId").asText()).isEqualTo(System.getenv("ERP_FORECAST_DEV_PRODUCT"));
                         String normalPayload = json.writeValueAsString(new ForecastModels.TaskRequest(
                                 java.util.List.of(new ForecastModels.ObjectRequest(System.getenv("ERP_FORECAST_DEV_PRODUCT"),
-                                        "SPECIFIC", System.getenv("ERP_FORECAST_DEV_WAREHOUSE"))), "MOVING_AVERAGE", 7, false));
+                                        "SPECIFIC", System.getenv("ERP_FORECAST_DEV_WAREHOUSE"))), method, 7, false));
                         String cachedResponse = mvc.perform(post("/dashboard/forecast/tasks").contentType(MediaType.APPLICATION_JSON).content(normalPayload))
                                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
                         assertThat(json.readTree(cachedResponse).path("data").path("tasks").get(0).path("taskId").asText()).isEqualTo(taskId);

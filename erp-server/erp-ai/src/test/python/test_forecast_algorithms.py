@@ -3,6 +3,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2] / 'main' / 'resources' / 'forecast'
+WINDOWS = {
+    'MOVING_AVERAGE': 7, 'SEASONAL_NAIVE': 7, 'HOLT': 90,
+    'CROSTON': 180, 'HOLT_WINTERS': 120, 'TSB': 180,
+}
 
 
 def load_method(method):
@@ -15,7 +19,8 @@ def load_method(method):
 
 class ForecastAlgorithmsTest(unittest.TestCase):
     def run_method(self, method, history, horizon=3):
-        return load_method(method)({'method': method, 'history': history, 'horizon': horizon})
+        return load_method(method)({'method': method, 'history': history, 'horizon': horizon,
+                                    'trainingWindow': WINDOWS[method]})
 
     def test_moving_average_uses_fixed_last_seven_day_mean(self):
         result = self.run_method('MOVING_AVERAGE', [1, 2, 3, 4, 5, 6, 7], 4)
@@ -56,7 +61,7 @@ class ForecastAlgorithmsTest(unittest.TestCase):
     def test_forecast_rounds_to_two_decimal_places_after_calculation(self):
         result = self.run_method('MOVING_AVERAGE', [0, 0, 0, 0, 0, 0, 1], 2)
         self.assertEqual(result['forecast'], [0.14, 0.14])
-        self.assertEqual(result['algorithmVersion'], 'forecast-v3')
+        self.assertEqual(result['algorithmVersion'], 'forecast-v4')
 
     def test_insufficient_data_is_per_method_and_not_zero_filled(self):
         result = self.run_method('CROSTON', [0, 0, 3])
@@ -80,9 +85,9 @@ class ForecastAlgorithmsTest(unittest.TestCase):
 
     def test_invalid_and_negative_input_is_rejected(self):
         for payload in (
-            {'method': 'MOVING_AVERAGE', 'history': [1, -1], 'horizon': 3},
-            {'method': 'MOVING_AVERAGE', 'history': [1], 'horizon': 0},
-            {'method': 'UNKNOWN', 'history': [1], 'horizon': 3},
+            {'method': 'MOVING_AVERAGE', 'history': [1, -1], 'horizon': 3, 'trainingWindow': 7},
+            {'method': 'MOVING_AVERAGE', 'history': [1], 'horizon': 0, 'trainingWindow': 7},
+            {'method': 'UNKNOWN', 'history': [1], 'horizon': 3, 'trainingWindow': 7},
         ):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 load_method('MOVING_AVERAGE')(payload)

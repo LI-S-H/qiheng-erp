@@ -12,16 +12,35 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.python.sandbox.PythonExecutionResult;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxSession;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class ForecastAlgorithmRunnerTest {
     @Test
+    void loadsEachNewFixedAlgorithmWithoutChangingVersion() throws Exception {
+        var sandbox = mock(PythonSandboxSession.class);
+        var runner = new ForecastAlgorithmRunner(new ObjectMapper());
+        for (String method : List.of("HOLT_WINTERS", "TSB")) {
+            String output = "{\"status\":\"COMPLETED\",\"method\":\"" + method
+                    + "\",\"algorithmVersion\":\"forecast-v4\",\"parameters\":{},\"forecast\":[1],"
+                    + "\"backtest\":{\"status\":\"INSUFFICIENT_DATA\",\"horizon\":1,\"sampleCount\":0,"
+                    + "\"mae\":null,\"bias\":null,\"reason\":\"历史不足\"},\"limitations\":[]}";
+            when(sandbox.execute(anyString(), anyInt(), anyInt())).thenReturn(
+                    new PythonExecutionResult(true, output, "", output.length(), false, null, null));
+            assertThat(runner.run(sandbox, List.of(BigDecimal.ONE), method, 1).method()).isEqualTo(method);
+        }
+        var scripts = ArgumentCaptor.forClass(String.class);
+        verify(sandbox, org.mockito.Mockito.times(2)).execute(scripts.capture(), anyInt(), anyInt());
+        assertThat(scripts.getAllValues().get(0)).contains("METHOD = 'HOLT_WINTERS'");
+        assertThat(scripts.getAllValues().get(1)).contains("METHOD = 'TSB'");
+    }
+    @Test
     void executesFixedScriptAndReturnsStructuredResult() throws Exception {
         var sandbox = mock(PythonSandboxSession.class);
         String output = """
-                {"status":"COMPLETED","method":"MOVING_AVERAGE","algorithmVersion":"forecast-v3",
+                {"status":"COMPLETED","method":"MOVING_AVERAGE","algorithmVersion":"forecast-v4",
                  "parameters":{},"forecast":[7,7],
                  "backtest":{"status":"INSUFFICIENT_DATA","horizon":2,"sampleCount":0,
                              "mae":null,"bias":null,"reason":"历史不足"},"limitations":[]}
@@ -53,5 +72,35 @@ class ForecastAlgorithmRunnerTest {
                 new PythonExecutionResult(false, "", "error", 0, false, null, "TIMEOUT"));
         assertThatThrownBy(() -> runner.run(sandbox, List.of(BigDecimal.ONE), "MOVING_AVERAGE", 1))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("TIMEOUT");
+    }
+
+    @Test
+    void passesDatesAndWindowForLightGbm() throws Exception {
+        var sandbox = mock(PythonSandboxSession.class);
+        String output = """
+                {"status":"COMPLETED","method":"LIGHTGBM","algorithmVersion":"forecast-v4",
+                 "parameters":{},"forecast":[1],
+                 "backtest":{"status":"INSUFFICIENT_DATA","horizon":1,"sampleCount":0,
+                             "mae":null,"bias":null,"reason":"历史不足"},"limitations":[]}
+                """;
+        when(sandbox.execute(anyString(), anyInt(), anyInt())).thenReturn(
+                new PythonExecutionResult(true, output, "", output.length(), false, null, null));
+        var runner = new ForecastAlgorithmRunner(new ObjectMapper());
+
+        var result = runner.runWithDates(sandbox, List.of(BigDecimal.ONE),
+                List.of(LocalDate.of(2026, 12, 1)), "LIGHTGBM", 1, 180);
+
+        assertThat(result.method()).isEqualTo("LIGHTGBM");
+        var script = ArgumentCaptor.forClass(String.class);
+        verify(sandbox).execute(script.capture(), anyInt(), anyInt());
+        assertThat(script.getValue()).contains("METHOD = 'LIGHTGBM'", "FORECAST_REQUEST_B64");
+    }
+
+    @Test
+    void rejectsMismatchedDateCount() throws Exception {
+        var runner = new ForecastAlgorithmRunner(new ObjectMapper());
+        assertThatThrownBy(() -> runner.runWithDates(mock(PythonSandboxSession.class),
+                List.of(BigDecimal.ONE, BigDecimal.ONE), List.of(LocalDate.of(2026, 12, 1)),
+                "LIGHTGBM", 1, 180)).isInstanceOf(IllegalArgumentException.class);
     }
 }

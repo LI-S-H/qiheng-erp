@@ -28,10 +28,18 @@ const busy = ref(false);
 const hasRun = ref(false);
 let sequence = 0;
 const colors = ['#3575ca', '#15977f', '#d89432'];
+const algorithmLimitations = computed(() => {
+  const parts = (result.value?.objects ?? [])
+    .filter(item => item.status === 'COMPLETED')
+    .flatMap(item => item.reason ? item.reason.split('；') : []);
+  return [...new Set(parts.map(part => part.trim()).filter(Boolean))].join('；');
+});
 const methodOptions = [
   { value: 'MOVING_AVERAGE', label: '移动平均' },
   { value: 'HOLT', label: 'Holt 趋势' }, { value: 'SEASONAL_NAIVE', label: '季节性最近值' },
   { value: 'CROSTON', label: 'Croston 间歇需求' },
+  { value: 'HOLT_WINTERS', label: 'Holt-Winters 周季节' }, { value: 'TSB', label: 'TSB 间歇需求' },
+  { value: 'LIGHTGBM', label: 'LightGBM' },
 ];
 
 function searchField(keyword: string, code: string, name: string) {
@@ -128,13 +136,17 @@ function quantity(item: ForecastChartObject, date: string) {
         <div class="forecast-legend"><span v-for="(item, index) in result.objects" :key="index"><i :style="{ background: colors[index] }" />{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}{{ item.warehouseStatus === 0 ? '（已停用）' : '' }}</span><span>实线：历史　虚线：预测</span></div>
         <div class="dashboard-trend-values-scroll forecast-table" tabindex="0" role="region" aria-label="每日销量与预测数量，左右滚动查看更多日期"><table class="dashboard-trend-values"><thead><tr><th class="dashboard-trend-values__label">日期 / 数量</th><th v-for="date in chartDates" :key="date" :class="{ 'forecast-future': date > result.dataCutoff }">{{ date.slice(-5) }}{{ date > result.dataCutoff ? ' 预测' : '' }}</th></tr></thead><tbody><tr v-for="(item, index) in result.objects" :key="index"><th class="dashboard-trend-values__label" scope="row">{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}</th><td v-for="date in chartDates" :key="date">{{ quantity(item, date) ?? '—' }}</td></tr></tbody></table></div>
       </template>
-      <div v-if="result.objects.some(item => item.backtest)" class="forecast-validation" aria-label="历史验证参考">
-        <strong>历史验证参考</strong>
-        <p v-for="(item, index) in result.objects.filter(entry => entry.backtest)" :key="index">
-          {{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}：{{ describeForecastBacktest(item.backtest, item.unitName) }}
+      <div v-if="result.objects.some(item => item.backtest) || algorithmLimitations || result.objects.some(item => item.reason && item.status !== 'COMPLETED')" class="forecast-validation" aria-label="历史验证与算法限制">
+        <p v-for="(item, index) in result.objects.filter(entry => entry.backtest)" :key="`backtest-${index}`" class="forecast-validation-line">
+          <strong>历史回测：</strong>{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}：{{ describeForecastBacktest(item.backtest, item.unitName) }}
+        </p>
+        <p v-if="algorithmLimitations" class="forecast-validation-line">
+          <strong>算法限制：</strong>{{ algorithmLimitations }}
+        </p>
+        <p v-for="(item, index) in result.objects.filter(entry => entry.reason && entry.status !== 'COMPLETED')" :key="`error-${index}`" class="forecast-error" role="status">
+          {{ item.productName || item.productId }} · {{ item.warehouseName || item.warehouseId || '全部仓库' }}：{{ item.reason }}
         </p>
       </div>
-      <p v-for="(item, index) in result.objects.filter(entry => entry.reason)" :key="index" class="forecast-error" role="status">{{ item.productName || item.productId }} · {{ item.warehouseName || item.warehouseId || '全部仓库' }}：{{ item.reason }}</p>
       <p v-if="!chartDates.length && !result.objects.some(item => item.reason)" class="forecast-empty">暂无可展示的预测数据</p>
     </template>
     </template>
@@ -143,8 +155,9 @@ function quantity(item: ForecastChartObject, date: string) {
 
 <style scoped>
 .forecast-panel { min-width: 0; margin-bottom: 18px; padding: 22px; border: 1px solid #e6ebf1; border-radius: 12px; background: #fff; color: #25364c; }
-.forecast-validation { margin-top: 14px; padding: 12px 14px; border: 1px solid #e6ebf1; border-radius: 8px; background: #f8fafc; color: #52647a; font-size: 12px; line-height: 1.6; }
-.forecast-validation strong { color: #25364c; font-weight: 600; }.forecast-validation p { margin: 5px 0 0; }
+.forecast-validation { margin-top: 10px; color: #52647a; font-size: 12px; line-height: 1.6; }
+.forecast-validation-line { margin-top: 10px; color: #52647a; font-size: 12px; line-height: 1.6; }
+.forecast-validation-line strong { color: #25364c; font-weight: 600; }
 .forecast-comparison { margin-top: 16px; padding: 14px; border: 1px solid #e6ebf1; border-radius: 8px; background: #f8fafc; }
 .forecast-comparison strong { font-size: 13px; font-weight: 600; }.forecast-comparison small { color: #758398; font-weight: 400; }.forecast-comparison .forecast-controls { margin-top: 10px; }
 .forecast-comparison .forecast-controls label { min-width: 0; grid-template-columns: minmax(0, 1fr); }

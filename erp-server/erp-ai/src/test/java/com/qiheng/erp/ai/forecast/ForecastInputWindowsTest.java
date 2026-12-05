@@ -31,6 +31,64 @@ class ForecastInputWindowsTest {
             new ObjectMapper().registerModule(new JavaTimeModule()), clock);
 
     @Test
+    void newAlgorithmsUseTheirOwnWindowsInMixedBatch() throws Exception {
+        var cutoff = LocalDate.of(2026, 12, 3);
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(rows(cutoff, 224));
+        when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
+        var lengths = new java.util.HashMap<String, Integer>();
+        when(runner.run(any(), any(), anyString(), anyInt())).thenAnswer(call -> {
+            List<BigDecimal> values = call.getArgument(1);
+            String method = call.getArgument(2);
+            lengths.put(method, values.size());
+            return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+        });
+        service.forecastMany(7L, List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
+                List.of("HOLT_WINTERS", "TSB"), 30);
+        verify(mapper).history(any(), eq(cutoff.minusDays(223).atStartOfDay()),
+                eq(cutoff.plusDays(1).atStartOfDay()), any());
+        assertThat(lengths).containsEntry("HOLT_WINTERS", 164).containsEntry("TSB", 224);
+    }
+
+    @Test
+    void lightGbmUsesItsOwnWindowAndPassesDates() throws Exception {
+        var cutoff = LocalDate.of(2026, 12, 3);
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(rows(cutoff, 224));
+        when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
+        when(runner.runWithDates(any(), any(), any(), eq("LIGHTGBM"), eq(30), eq(180)))
+                .thenReturn(new ForecastAlgorithmResult("COMPLETED", "LIGHTGBM", "forecast-v4", Map.of(),
+                        List.of(BigDecimal.ONE),
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"),
+                        List.of()));
+        var result = service.forecastMany(7L, List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
+                List.of("LIGHTGBM"), 30);
+        verify(mapper).history(any(), eq(cutoff.minusDays(223).atStartOfDay()),
+                eq(cutoff.plusDays(1).atStartOfDay()), any());
+        assertThat(result.objects().getFirst().status()).isEqualTo("COMPLETED");
+        verify(runner).runWithDates(any(), any(), any(), eq("LIGHTGBM"), eq(30), eq(180));
+    }
+
+    @Test
+    void newAlgorithmFingerprintsTrackOnlyTheirOwnInputAndMethod() {
+        var cutoff = LocalDate.of(2026, 12, 3);
+        var sales = rows(cutoff, 224);
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenAnswer(call -> {
+            LocalDate start = ((LocalDateTime) call.getArgument(1)).toLocalDate();
+            return sales.stream().filter(row -> !row.date().isBefore(start)).toList();
+        });
+        var objects = List.of(new ForecastModels.ObjectRequest("101", "ALL", null));
+        String winter = service.fingerprint(service.prepareSnapshot(objects, List.of("HOLT_WINTERS"), 30));
+        String tsb = service.fingerprint(service.prepareSnapshot(objects, List.of("TSB"), 30));
+        assertThat(winter).isNotNull().isNotEqualTo(tsb);
+        sales.set(0, new ForecastMapper.HistoryRow(101L, 201L, cutoff.minusDays(223), "件", 0, 9999L));
+        assertThat(service.fingerprint(service.prepareSnapshot(objects, List.of("HOLT_WINTERS"), 30))).isEqualTo(winter);
+        assertThat(service.fingerprint(service.prepareSnapshot(objects, List.of("TSB"), 30))).isNotEqualTo(tsb);
+    }
+
+    @Test
     void multiMethodQueriesUnionOnceAndSuppliesEachMethodOwnHistory() throws Exception {
         var cutoff = LocalDate.of(2026, 12, 3);
         var rows = rows(cutoff, 224);

@@ -1,0 +1,34 @@
+product_id↔code 一对一: True True
+product_id↔name 一对一: True
+party_id↔name 一对一: True
+
+TOP1商品明细:
+           return_no    party_name  ... processed_qty          create_time
+174  SR2026120200017  广州惠邻酒店管理有限公司  ...           0.0  2026-12-02T14:42:29
+
+[1 rows x 9 columns]
+
+TOP1客户明细:
+           return_no        product_name    原因  ...  unit_price  req_amt     status
+81   SR2026111500029    绿田 新鲜蔬菜量贩装 1kg/袋  不再需要  ...        3.87     3.87  SUBMITTED
+174  SR2026120200017  鲜厨 午餐肉经典 198g/罐×2装  数量错误  ...       55.74  1170.54   APPROVED
+
+[2 rows x 7 columns]
+
+TAIL核对: 总金额 10090.47 总数量 266.0 单数 177 行数 177
+已执行(processed>0)行: 30 已执行金额 1443.74 占 14.31 %
+COMPLETED+PARTIAL 单数 30
+已执行金额中来自COMPLETED金额 1253.73 PARTIAL 190.01
+
+首尾日期 2026-11-11T13:13:39 2026-12-02T16:50:36
+周分布
+week
+46    140
+47      5
+48      6
+49     26
+Name: count, dtype: Int64
+
+金额区间: 最大单行 1170.54 最小 3.87 中位数 35.49
+单行金额>=300元的行数 4 金额占比% 21.22
+单行金额<50元的行数 124 金额占比% 34.18

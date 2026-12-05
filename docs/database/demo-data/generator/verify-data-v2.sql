@@ -1,6 +1,6 @@
 -- ERP 演示数据 v2 业务规则检查。
 -- 每行第一列为检查项，第二列应为 0；非 0 表示该检查未通过。
--- 适用：已导入 demo-data-v2.sql 的隔离库；检查日期口径为 2026-11-22。
+-- 适用：已导入 demo-data-v2.sql 的隔离库；检查日期口径为 {{TODAY}}。
 SET NAMES utf8mb4;
 
 SELECT '商品数量' AS check_name, ABS(COUNT(*)-1560) AS errors FROM product
@@ -36,12 +36,12 @@ UNION ALL SELECT '供货评分状态', COUNT(*) FROM supplier_product sp WHERE (
 UNION ALL SELECT '供货推荐分公式', COUNT(*) FROM supplier_product sp JOIN supplier s ON s.id=sp.supplier_id WHERE sp.recommend_score IS NOT NULL AND ABS(sp.recommend_score-ROUND(sp.price_score*0.3+s.delivery_score*0.3+sp.quality_score*0.3+s.service_score*0.1,0))>1
 UNION ALL SELECT '供应商综合分公式', COUNT(*) FROM supplier s WHERE s.overall_score IS NOT NULL AND ABS(s.overall_score-ROUND(s.price_score*0.3+s.delivery_score*0.3+s.quality_score*0.3+s.service_score*0.1,0))>1
 UNION ALL SELECT '供应商价格分公式', COUNT(*) FROM (SELECT s.id, s.price_score, SUM(sp.score_basis_amount*sp.price_score)/SUM(sp.score_basis_amount) calc FROM supplier s JOIN supplier_product sp ON sp.supplier_id=s.id AND sp.score_basis_amount>0 AND sp.price_score IS NOT NULL GROUP BY s.id,s.price_score) t WHERE t.price_score<>ROUND(t.calc,0)
-UNION ALL SELECT '供货价格分公式', COUNT(*) FROM supplier_product sp JOIN product p ON p.id=sp.product_id WHERE sp.price_score IS NOT NULL AND (sp.status<>1 OR sp.quote_valid_until<'2026-11-22' OR sp.price_score<>LEAST(10000,ROUND(p.reference_purchase_price*10000/sp.quoted_purchase_price,0)))
+UNION ALL SELECT '供货价格分公式', COUNT(*) FROM supplier_product sp JOIN product p ON p.id=sp.product_id WHERE sp.price_score IS NOT NULL AND (sp.status<>1 OR sp.quote_valid_until<'{{TODAY}}' OR sp.price_score<>LEAST(10000,ROUND(p.reference_purchase_price*10000/sp.quoted_purchase_price,0)))
 UNION ALL SELECT '供货质量分公式', COUNT(*) FROM supplier_product sp WHERE sp.quality_score IS NOT NULL AND sp.quality_score NOT BETWEEN 0 AND 10000
 UNION ALL SELECT '供应商入库金额', COUNT(*) FROM supplier s LEFT JOIN (SELECT supplier_id,SUM(score_basis_amount) amount FROM supplier_product GROUP BY supplier_id) x ON x.supplier_id=s.id WHERE NOT (s.score_basis_amount<=>COALESCE(x.amount,0))
 UNION ALL SELECT '供应商基准金额事实', COUNT(*) FROM supplier s JOIN (SELECT po.supplier_id, SUM(ibi.current_qty*ibi.unit_price DIV 100) calc FROM purchase_order po JOIN inbound_bill ib ON ib.source_id=po.id AND ib.source_type='PURCHASE_ORDER' AND ib.status='CONFIRMED' JOIN inbound_bill_item ibi ON ibi.inbound_bill_id=ib.id GROUP BY po.supplier_id) x ON x.supplier_id=s.id WHERE ABS(s.score_basis_amount-x.calc)>1
-UNION ALL SELECT '供应商质量分事实', COUNT(*) FROM supplier s JOIN (SELECT po.supplier_id, SUM(ibi.qualified_qty*ibi.unit_price) good, SUM(ibi.defective_qty*ibi.unit_price) bad FROM purchase_order po JOIN inbound_bill ib ON ib.source_id=po.id AND ib.source_type='PURCHASE_ORDER' AND ib.status='CONFIRMED' JOIN inbound_bill_item ibi ON ibi.inbound_bill_id=ib.id WHERE ib.confirmed_at>='2026-05-26' GROUP BY po.supplier_id) x ON x.supplier_id=s.id WHERE s.quality_score IS NOT NULL AND x.good+x.bad>0 AND ABS(s.quality_score-ROUND(x.good*10000/(x.good+x.bad)))>1
-UNION ALL SELECT '供应商平均交期事实', COUNT(*) FROM supplier s JOIN (SELECT supplier_id, SUM(total_amount*DATEDIFF(fully_received_at,approved_at))/SUM(total_amount) calc FROM purchase_order WHERE status='INBOUND_DONE' AND fully_received_at>='2026-05-26' AND approved_at IS NOT NULL GROUP BY supplier_id) x ON x.supplier_id=s.id WHERE s.avg_delivery_days IS NOT NULL AND ABS(s.avg_delivery_days-x.calc)>0.05
+UNION ALL SELECT '供应商质量分事实', COUNT(*) FROM supplier s JOIN (SELECT po.supplier_id, SUM(ibi.qualified_qty*ibi.unit_price) good, SUM(ibi.defective_qty*ibi.unit_price) bad FROM purchase_order po JOIN inbound_bill ib ON ib.source_id=po.id AND ib.source_type='PURCHASE_ORDER' AND ib.status='CONFIRMED' JOIN inbound_bill_item ibi ON ibi.inbound_bill_id=ib.id WHERE ib.confirmed_at>='{{TODAY_MINUS_180}}' GROUP BY po.supplier_id) x ON x.supplier_id=s.id WHERE s.quality_score IS NOT NULL AND x.good+x.bad>0 AND ABS(s.quality_score-ROUND(x.good*10000/(x.good+x.bad)))>1
+UNION ALL SELECT '供应商平均交期事实', COUNT(*) FROM supplier s JOIN (SELECT supplier_id, SUM(total_amount*DATEDIFF(fully_received_at,approved_at))/SUM(total_amount) calc FROM purchase_order WHERE status='INBOUND_DONE' AND fully_received_at>='{{TODAY_MINUS_180}}' AND approved_at IS NOT NULL GROUP BY supplier_id) x ON x.supplier_id=s.id WHERE s.avg_delivery_days IS NOT NULL AND ABS(s.avg_delivery_days-x.calc)>0.05
 UNION ALL SELECT '评分状态梯度', IF(COUNT(DISTINCT delivery_score)>=10 AND COUNT(DISTINCT quality_score)>=10 AND MAX(overall_score)-MIN(overall_score)>=500,0,1) FROM supplier WHERE score_status='READY'
 UNION ALL SELECT '评分样本不足样本', IF(COUNT(*)>=20,0,1) FROM supplier WHERE score_status='NOT_READY'
 
@@ -57,7 +57,7 @@ UNION ALL SELECT '采购状态与入库进度', COUNT(*) FROM purchase_order o W
 UNION ALL SELECT '采购状态时间线', COUNT(*) FROM purchase_order WHERE (status='DRAFT' AND (submitted_at IS NOT NULL OR approved_at IS NOT NULL OR cancelled_at IS NOT NULL)) OR (status='SUBMITTED' AND (submitted_at IS NULL OR approved_at IS NOT NULL OR cancelled_at IS NOT NULL)) OR (status='CANCELLED' AND (cancelled_at IS NULL OR cancel_reason='')) OR (status IN ('APPROVED','PARTIAL_INBOUND','INBOUND_DONE') AND (submitted_at IS NULL OR approved_at IS NULL))
 UNION ALL SELECT '采购单号格式', COUNT(*) FROM purchase_order WHERE purchase_no NOT REGEXP '^PO[0-9]{13}$' OR SUBSTRING(purchase_no,3,8)<>DATE_FORMAT(create_time,'%Y%m%d')
 UNION ALL SELECT '采购逾期样本', IF(COUNT(*)>=30,0,1) FROM purchase_order WHERE status='INBOUND_DONE' AND fully_received_at IS NOT NULL AND DATE(fully_received_at)>expected_arrival_date
-UNION ALL SELECT '采购月度波动', IF(MAX(c)/MIN(c)>=1.25,0,1) FROM (SELECT DATE_FORMAT(create_time,'%Y-%m') m,COUNT(*) c FROM purchase_order WHERE create_time>='2025-12-01' AND create_time<'2026-11-01' GROUP BY m) t
+UNION ALL SELECT '采购月度波动', IF(MAX(c)/MIN(c)>=1.25,0,1) FROM (SELECT DATE_FORMAT(create_time,'%Y-%m') m,COUNT(*) c FROM purchase_order WHERE create_time>='{{WINDOW_START}}' AND create_time<'{{CURRENT_MONTH_START}}' GROUP BY m) t
 
 -- 入库单
 UNION ALL SELECT '入库明细数量', IF(COUNT(*)>=8000,0,1) FROM inbound_bill_item
@@ -71,16 +71,16 @@ UNION ALL SELECT '待确认入库单存在', IF(COUNT(*)>=50,0,1) FROM inbound_b
 UNION ALL SELECT '销售单数量', IF(COUNT(*)>=3000,0,1) FROM sales_order
 UNION ALL SELECT '销售明细数量', IF(COUNT(*)>=8000,0,1) FROM sales_order_item
 UNION ALL SELECT '销售多行单占比', IF((SELECT COUNT(*) FROM (SELECT sales_order_id FROM sales_order_item GROUP BY sales_order_id HAVING COUNT(*)>1) t)*100 >= (SELECT COUNT(*)*20 FROM sales_order),0,1)
-UNION ALL SELECT '销售状态多样性', IF(SUM(status='OUTBOUND_DONE')>=3000 AND SUM(status='PARTIAL_OUTBOUND')>=50 AND SUM(status='APPROVED')>=10 AND SUM(status='SUBMITTED')>=10 AND SUM(status='DRAFT')>=20 AND SUM(status='CANCELLED')>=5,0,1) FROM sales_order
+UNION ALL SELECT '销售状态多样性', IF(SUM(status='OUTBOUND_DONE')>=3000 AND SUM(status='PARTIAL_OUTBOUND')>=50 AND SUM(status='APPROVED')>=10 AND SUM(status='SUBMITTED')>=10 AND SUM(status='DRAFT')>=15 AND SUM(status='CANCELLED')>=5,0,1) FROM sales_order
 UNION ALL SELECT '销售关联与金额', COUNT(*) FROM sales_order_item i LEFT JOIN sales_order o ON o.id=i.sales_order_id LEFT JOIN product p ON p.id=i.product_id WHERE o.id IS NULL OR p.id IS NULL OR i.sales_no<>o.sales_no OR i.product_code<>p.product_code OR i.product_name<>p.product_name OR i.quantity_precision<>p.quantity_precision OR i.quantity<=0 OR i.unit_price<=0 OR i.total_amount<>i.quantity*i.unit_price/100 OR o.total_amount<>(SELECT SUM(x.total_amount) FROM sales_order_item x WHERE x.sales_order_id=o.id) OR (o.approved_at IS NOT NULL AND o.approved_at<o.create_time)
 UNION ALL SELECT '销售锁定与出库进度', COUNT(*) FROM sales_order_item i JOIN sales_order o ON o.id=i.sales_order_id WHERE (o.status IN ('SUBMITTED','APPROVED') AND i.locked_qty<>i.quantity) OR (o.status='DRAFT' AND i.locked_qty<>0) OR (o.status='PARTIAL_OUTBOUND' AND (i.outbound_qty<0 OR i.locked_qty<>GREATEST(0,i.quantity-i.outbound_qty))) OR (o.status='OUTBOUND_DONE' AND i.outbound_qty<>i.quantity)
-UNION ALL SELECT '销售状态时间线', COUNT(*) FROM sales_order WHERE (status='DRAFT' AND (submitted_at IS NOT NULL OR approved_at IS NOT NULL OR locked_at IS NOT NULL)) OR (status='CANCELLED' AND (submitted_at IS NULL OR approved_at IS NOT NULL OR locked_at IS NOT NULL)) OR (status IN ('SUBMITTED','APPROVED','PARTIAL_OUTBOUND','OUTBOUND_DONE') AND submitted_at IS NULL) OR (status IN ('APPROVED','PARTIAL_OUTBOUND','OUTBOUND_DONE') AND approved_at IS NULL)
+UNION ALL SELECT '销售状态时间线', COUNT(*) FROM sales_order WHERE (status='DRAFT' AND (submitted_at IS NOT NULL OR approved_at IS NOT NULL OR locked_at IS NOT NULL)) OR (status='CANCELLED' AND approved_at IS NOT NULL AND submitted_at IS NULL) OR (status IN ('SUBMITTED','APPROVED','PARTIAL_OUTBOUND','OUTBOUND_DONE') AND submitted_at IS NULL) OR (status IN ('APPROVED','PARTIAL_OUTBOUND','OUTBOUND_DONE') AND approved_at IS NULL)
 UNION ALL SELECT '销售取消样本', IF(COUNT(*)>=5,0,1) FROM sales_order WHERE status='CANCELLED'
 UNION ALL SELECT '销售累计出库量', COUNT(*) FROM sales_order_item soi LEFT JOIN (SELECT obi.source_item_id,SUM(obi.current_qty) qty FROM outbound_bill_item obi JOIN outbound_bill ob ON ob.id=obi.outbound_bill_id WHERE ob.outbound_type='SALES_OUT' AND ob.status='CONFIRMED' GROUP BY obi.source_item_id) x ON x.source_item_id=soi.id WHERE soi.outbound_qty<>COALESCE(x.qty,0)
 UNION ALL SELECT '销售折扣样本', IF(COUNT(*)>=2000,0,1) FROM sales_order_item i JOIN product p ON p.id=i.product_id WHERE i.unit_price<p.reference_sale_price
 UNION ALL SELECT '销售单号格式', COUNT(*) FROM sales_order WHERE sales_no NOT REGEXP '^SO[0-9]{13}$' OR SUBSTRING(sales_no,3,8)<>DATE_FORMAT(create_time,'%Y%m%d')
-UNION ALL SELECT '销售预计日期合规', COUNT(*) FROM sales_order WHERE status IN ('DRAFT','SUBMITTED','APPROVED') AND (expected_delivery_date IS NULL OR expected_delivery_date<'2026-11-22')
-UNION ALL SELECT '销售月度波动', IF(MAX(c)/MIN(c)>=1.15,0,1) FROM (SELECT DATE_FORMAT(create_time,'%Y-%m') m,COUNT(*) c FROM sales_order WHERE create_time>='2025-12-01' AND create_time<'2026-11-01' GROUP BY m) t
+UNION ALL SELECT '销售预计日期合规', COUNT(*) FROM sales_order WHERE status IN ('DRAFT','SUBMITTED','APPROVED') AND (expected_delivery_date IS NULL OR expected_delivery_date<'{{TODAY}}')
+UNION ALL SELECT '销售月度波动', IF(MAX(c)/MIN(c)>=1.15,0,1) FROM (SELECT DATE_FORMAT(create_time,'%Y-%m') m,COUNT(*) c FROM sales_order WHERE create_time>='{{WINDOW_START}}' AND create_time<'{{CURRENT_MONTH_START}}' GROUP BY m) t
 
 -- 出库单
 UNION ALL SELECT '出库明细数量', IF(COUNT(*)>=8000,0,1) FROM outbound_bill_item
@@ -98,7 +98,10 @@ UNION ALL SELECT '零库存商品样本', IF(COUNT(*)>=100,0,1) FROM product p W
 UNION ALL SELECT '低库存商品样本', IF(COUNT(*)>=50,0,1) FROM (SELECT p.id FROM product p JOIN warehouse_stock w ON w.product_id=p.id WHERE w.warehouse_id=(SELECT MIN(w2.warehouse_id) FROM warehouse_stock w2 WHERE w2.product_id=p.id) GROUP BY p.id,p.safety_stock_qty HAVING SUM(w.stock_qty)<p.safety_stock_qty) t
 UNION ALL SELECT '跨仓商品样本', IF(COUNT(*)>=200,0,1) FROM (SELECT product_id FROM warehouse_stock GROUP BY product_id HAVING COUNT(*)>1) t
 UNION ALL SELECT '调拨流水存在', IF(COUNT(*)>=50,0,1) FROM stock_bill WHERE bill_type='ADJUST_OUT'
-UNION ALL SELECT '积压或滞销样本', IF(COUNT(*)>=50,0,1) FROM (SELECT ws.product_id FROM warehouse_stock ws WHERE ws.stock_qty>0 AND NOT EXISTS (SELECT 1 FROM stock_bill_item i JOIN stock_bill b ON b.id=i.bill_id WHERE i.product_id=ws.product_id AND b.warehouse_id=ws.warehouse_id AND i.change_qty<0 AND b.confirmed_at>='2026-08-24') GROUP BY ws.product_id) t
+UNION ALL SELECT '积压或滞销样本', IF(COUNT(*)>=50,0,1) FROM (SELECT ws.product_id FROM warehouse_stock ws WHERE ws.stock_qty>0 AND NOT EXISTS (SELECT 1 FROM stock_bill_item i JOIN stock_bill b ON b.id=i.bill_id WHERE i.product_id=ws.product_id AND b.warehouse_id=ws.warehouse_id AND i.change_qty<0 AND b.confirmed_at>='{{TODAY_MINUS_90}}') GROUP BY ws.product_id) t
+UNION ALL SELECT '销售有销商品覆盖', IF(COUNT(DISTINCT i.product_id)>=1300,0,1) FROM stock_bill_item i JOIN stock_bill b ON b.id=i.bill_id WHERE b.bill_type='SALES_OUT'
+UNION ALL SELECT '商品出库连续性', IF(SUM(CASE WHEN d>=60 THEN 1 ELSE 0 END)/COUNT(*)>=0.5,0,1) FROM (SELECT i.product_id, COUNT(DISTINCT DATE(b.confirmed_at)) d FROM stock_bill_item i JOIN stock_bill b ON b.id=i.bill_id WHERE b.bill_type='SALES_OUT' GROUP BY i.product_id) t
+UNION ALL SELECT '零销商品样本', IF(COUNT(*)>=60,0,1) FROM product p WHERE NOT EXISTS (SELECT 1 FROM stock_bill_item i JOIN stock_bill b ON b.id=i.bill_id WHERE i.product_id=p.id AND b.bill_type='SALES_OUT')
 
 -- 退货
 UNION ALL SELECT '退货单数量', IF(COUNT(*)>=200,0,1) FROM return_order

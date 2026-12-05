@@ -74,15 +74,6 @@ public enum SqlGuardRejectCode {
     }
 
     /**
-     * 消息模板：{@code {name}} 为占位符。
-     *
-     * @return 模板原文
-     */
-    public String template() {
-        return template;
-    }
-
-    /**
      * 按参数渲染消息。
      *
      * @param values 占位符名 → 值

@@ -1,0 +1,82 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[2] / 'main' / 'resources' / 'forecast' / 'forecast_algorithms.py'
+SPEC = importlib.util.spec_from_file_location('forecast_algorithms', SCRIPT)
+forecast = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(forecast)
+
+
+class ForecastAlgorithmsTest(unittest.TestCase):
+    def run_method(self, method, history, horizon=3):
+        return forecast.run_request({'method': method, 'history': history, 'horizon': horizon})
+
+    def test_naive_uses_last_observation_for_every_future_day(self):
+        result = self.run_method('NAIVE', [2, 4, 7])
+        self.assertEqual(result['forecast'], [7, 7, 7])
+        self.assertEqual(result['status'], 'COMPLETED')
+
+    def test_moving_average_uses_fixed_last_seven_day_mean(self):
+        result = self.run_method('MOVING_AVERAGE', [1, 2, 3, 4, 5, 6, 7], 4)
+        self.assertEqual(result['forecast'], [4, 4, 4, 4])
+        self.assertEqual(result['parameters']['window'], 7)
+
+    def test_seasonal_naive_repeats_last_complete_week(self):
+        result = self.run_method('SEASONAL_NAIVE', [1, 2, 3, 4, 5, 6, 7], 10)
+        self.assertEqual(result['forecast'], [1, 2, 3, 4, 5, 6, 7, 1, 2, 3])
+
+    def test_holt_constant_series_stays_constant(self):
+        result = self.run_method('HOLT', [5] * 8)
+        self.assertEqual(result['forecast'], [5, 5, 5])
+        self.assertNotIn('负数预测截断为零', result['limitations'])
+
+    def test_holt_reports_only_actual_negative_clipping(self):
+        result = self.run_method('HOLT', [10, 9, 8, 7, 6, 5, 4, 3], 7)
+        self.assertEqual(result['forecast'][-1], 0)
+        self.assertIn('负数预测截断为零', result['limitations'])
+
+    def test_croston_has_constant_nonnegative_values(self):
+        result = self.run_method('CROSTON', [0, 2, 0, 2, 0, 2, 0, 2])
+        self.assertEqual(result['status'], 'COMPLETED')
+        self.assertAlmostEqual(result['forecast'][0], 1.0)
+        self.assertEqual(result['forecast'], [result['forecast'][0]] * 3)
+
+    def test_forecast_rounds_to_two_decimal_places_after_calculation(self):
+        result = self.run_method('MOVING_AVERAGE', [0, 0, 0, 0, 0, 0, 1], 2)
+        self.assertEqual(result['forecast'], [0.14, 0.14])
+        self.assertEqual(result['algorithmVersion'], 'forecast-v2')
+
+    def test_insufficient_data_is_per_method_and_not_zero_filled(self):
+        result = self.run_method('CROSTON', [0, 0, 3])
+        self.assertEqual(result['status'], 'INSUFFICIENT_DATA')
+        self.assertEqual(result['forecast'], [])
+        self.assertTrue(result['limitations'])
+
+    def test_backtest_uses_requested_horizon_and_does_not_use_future(self):
+        result = self.run_method('NAIVE', list(range(1, 35)), 3)
+        self.assertEqual(result['backtest']['status'], 'COMPLETED')
+        self.assertEqual(result['backtest']['horizon'], 3)
+        self.assertEqual(result['backtest']['sampleCount'], 3)
+        self.assertAlmostEqual(result['backtest']['mae'], 2.0)
+        self.assertAlmostEqual(result['backtest']['bias'], -2.0)
+
+    def test_insufficient_backtest_is_not_fabricated(self):
+        result = self.run_method('NAIVE', [1, 2], 30)
+        self.assertEqual(result['status'], 'COMPLETED')
+        self.assertEqual(result['backtest']['status'], 'INSUFFICIENT_DATA')
+        self.assertIsNone(result['backtest']['mae'])
+
+    def test_invalid_and_negative_input_is_rejected(self):
+        for payload in (
+            {'method': 'NAIVE', 'history': [1, -1], 'horizon': 3},
+            {'method': 'NAIVE', 'history': [1], 'horizon': 0},
+            {'method': 'UNKNOWN', 'history': [1], 'horizon': 3},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                forecast.run_request(payload)
+
+
+if __name__ == '__main__':
+    unittest.main()

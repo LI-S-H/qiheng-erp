@@ -222,8 +222,7 @@ public class ExperienceMergeService {
         LocalDateTime now = LocalDateTime.now();
         List<AiExperience> records = result.entries().stream().map(entry -> new AiExperience()
                 .setId(IdWorker.getId()).setAgentType(agentType).setExperienceText(entry.text().strip())
-                .setStatus("PUBLISHED").setEffectiveFrom(now).setCreateTime(now).setUpdateTime(now)
-                .setDeleted(0)).toList();
+                .setStatus("PUBLISHED").setEffectiveFrom(now).setCreateTime(now).setUpdateTime(now)).toList();
         for (int offset = 0; offset < records.size(); offset += batchSize) {
             List<AiExperience> batch = records.subList(offset, Math.min(offset + batchSize, records.size()));
             if (experiences.insertPublishedBatch(batch) != batch.size()) {

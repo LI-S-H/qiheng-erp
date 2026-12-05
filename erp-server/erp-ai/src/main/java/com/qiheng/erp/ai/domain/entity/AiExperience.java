@@ -3,7 +3,6 @@ package com.qiheng.erp.ai.domain.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
-import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -64,9 +63,4 @@ public class AiExperience implements Serializable {
     @Schema(description = "更新时间")
     @TableField("update_time")
     private LocalDateTime updateTime;
-
-    @Schema(description = "逻辑删除：0 未删除，1 已删除")
-    @TableLogic
-    @TableField("deleted")
-    private Integer deleted;
 }

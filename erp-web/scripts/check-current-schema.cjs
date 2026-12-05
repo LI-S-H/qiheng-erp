@@ -37,5 +37,5 @@ for (const [, name, ddl] of tables) {
     }
   }
 }
-if (count !== 606) throw new Error(`字段数与当前基线不符：${count}`);
+if (count !== 605) throw new Error(`字段数与当前基线不符：${count}`);
 console.log(`CURRENT_SCHEMA_OK: ${tables.length} 张表、${count} 个字段及其索引约束均有文档说明`);

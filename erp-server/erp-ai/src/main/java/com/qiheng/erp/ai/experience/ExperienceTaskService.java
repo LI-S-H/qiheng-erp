@@ -141,7 +141,7 @@ public class ExperienceTaskService {
         List<AiExperience> records = texts.stream().map(text -> new AiExperience().setId(IdWorker.getId())
                     .setAgentType(task.agentType()).setExperienceText(text)
                     .setSourceTaskId(task.taskId()).setStatus("PUBLISHED").setEffectiveFrom(now)
-                    .setCreateTime(now).setUpdateTime(now).setDeleted(0)).toList();
+                    .setCreateTime(now).setUpdateTime(now)).toList();
         if (!records.isEmpty() && experiences.insertPublishedBatch(records) != records.size()) {
             throw new IllegalStateException("经验批量写入数量不一致");
         }

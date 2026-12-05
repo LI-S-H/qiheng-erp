@@ -1,6 +1,6 @@
 # AI 数据数据库结构
 
-依据 2026-11-21 提供的 MySQL 结构导出整理，列类型、默认值和索引以建表文件为准；业务含义及关联仍需与代码逐项核实。
+依据 2026-12-05 当前开发库结构整理，列类型、默认值和索引以建表文件为准；业务含义及关联仍需与代码逐项核实。该结构导出未声明外键，不能据此推断不存在代码层面的关联。
 
 ## `ai_agent_experience`
 
@@ -16,13 +16,19 @@
 | `effective_from` | `datetime` | 是 | NULL | 生效时间 |
 | `create_time` | `datetime` | 否 | CURRENT_TIMESTAMP | 创建时间 |
 | `update_time` | `datetime` | 否 | CURRENT_TIMESTAMP / ON UPDATE CURRENT_TIMESTAMP | 更新时间 |
-| `deleted` | `tinyint` | 否 | '0' | 逻辑删除：0正常，1删除 |
 
 索引与约束：
 
 - ``PRIMARY KEY (`id`)``
-- ``KEY `idx_agent_experience_query` (`agent_type`,`status`,`deleted`,`effective_from`)``
-- ``KEY `idx_agent_experience_list` (`agent_type`,`status`,`deleted`,`id`)``
+- ``KEY `idx_agent_experience_query` (`agent_type`,`status`,`effective_from`)``
+- ``KEY `idx_agent_experience_list` (`agent_type`,`status`,`id`)``
+
+经验写入与替换：
+
+1. 会话任务结束时只登记 `ai_agent_experience_task`，状态为 `PENDING`。
+2. 每日经验任务按任务提取，批量插入 `PUBLISHED` 经验，`source_task_id` 记录来源任务。
+3. 提取完成后按 `agent_type` 合并：模型整理结果通过事务校验后，物理删除该类型旧经验，再批量插入合并结果。
+4. 合并结果不写 `source_task_id`；经验编号在每次合并后变化，外部不要长期引用。表不保留逻辑删除列。
 
 ## `ai_agent_experience_summary`
 

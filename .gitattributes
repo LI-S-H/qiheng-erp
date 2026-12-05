@@ -1,0 +1,2 @@
+# AI 演示快照与数据包按字节一致，避免 Git 自动转换换行。
+/docs/database/demo-data/ai-demo/** -text

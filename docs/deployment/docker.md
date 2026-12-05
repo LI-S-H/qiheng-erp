@@ -74,12 +74,14 @@ unzip -q docs/database/demo-data/demo-data-bundle.zip -d "$demo_dir"
 sudo docker exec -i qiheng-erp-infra-mysql-1 \
   sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' \
   < "$demo_dir/demo_data.sql"
+sudo docker exec qiheng-erp-infra-mysql-1 \
+  sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE" -e "ANALYZE TABLE sales_order, sales_order_item, purchase_order, purchase_order_item, inbound_bill, inbound_bill_item, outbound_bill, outbound_bill_item, stock_bill, stock_bill_item, warehouse_stock, product, return_order, return_order_item"'
 sudo docker exec -i qiheng-erp-infra-mysql-1 \
   sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --default-character-set=utf8mb4 -uroot "$MYSQL_DATABASE"' \
   < "$demo_dir/verify-data.sql"
 ```
 
-检查输出中各项 `errors` 均为 0。现有演示包的同步工具是 PowerShell 脚本；Linux 用户可在业务写入停止时执行下面的等价同步命令。示例数据库名为 `erp`，如果 `MYSQL_DATABASE` 使用其他名称，请替换命令中 `erp`。命令比较数据库最大值和 Redis 当前值，保留较大值；出错时保持停写，排查后可重试。同步完成后应在同一业务日期恢复写入，跨日期后重新同步。
+`ANALYZE TABLE` 更新导入后相关表的统计信息；检查输出中各项 `errors` 均为 0。现有演示包的同步工具是 PowerShell 脚本；Linux 用户可在业务写入停止时执行下面的等价同步命令。示例数据库名为 `erp`，如果 `MYSQL_DATABASE` 使用其他名称，请替换命令中 `erp`。命令比较数据库最大值和 Redis 当前值，保留较大值；出错时保持停写，排查后可重试。同步完成后应在同一业务日期恢复写入，跨日期后重新同步。
 
 ```bash
 sudo bash -s -- erp <<'ERP_SYNC'
@@ -127,7 +129,7 @@ EOF
 ERP_SYNC
 ```
 
-`03-ai-metadata.sql` 仅含可查询表和字段，关系数据在演示包的 `ai-demo/ai-demo-data.sql` 中，与旧会话混在一起。需要 AI 业务表关系而不需要旧会话时，应先审查并单独提取关系数据；不要直接导入整份旧会话 SQL。没有关系数据不代表所有查询不能运行，但 AI 无法使用这些关系元数据。
+`03-ai-metadata.sql` 仅含可查询表和字段，关系数据在演示包的 `ai-demo/ai-demo-data.sql` 中，与演示会话放在一起。需要业务表关系而不需要会话时，可按下面命令单独提取；完整导入 `ai-demo/` 时会话、经验和关系会一起写入。没有关系数据不代表所有查询不能运行，但 AI 无法使用这些关系元数据。
 
 对于本仓库当前版本，以下命令从仓库中的演示 SQL 只提取关系 INSERT，不导入会话或经验。仅在关系表为空的新测试库执行：
 

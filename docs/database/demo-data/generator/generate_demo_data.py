@@ -29,13 +29,21 @@ from typing import Iterable
 BASE_DIR = Path(__file__).resolve().parent
 OUT_DIR = BASE_DIR / "out"
 
-# 业务时间窗口：今天为 2026-11-22，数据覆盖近 12 个月。
-TODAY = date(2026, 11, 22)
-WINDOW_START = date(2025, 11, 1)
+# 业务时间窗口：近 12 个月滚动，截止到运行日的前一天。
+TODAY = date.today()
+WINDOW_START = date(TODAY.year - 1, TODAY.month, 1)
 WINDOW_END = TODAY - timedelta(days=1)
+
+# 主数据与报价的固定时间点，随窗口滚动，避免写死历史日期。
+MASTER_CREATED_AT = f"{WINDOW_START - timedelta(days=17):%Y-%m-%d} 09:00:00"
+WINDOW_END_TS = f"{WINDOW_END:%Y-%m-%d} 23:00:00"
+QUOTE_UPDATED_AT = f"{TODAY - timedelta(days=60):%Y-%m-%d} 10:00:00"
 
 SEED = 20261122
 rng = random.Random(SEED)
+
+# 销售侧使用独立随机流，避免改动影响商品、供应商、客户和报价等主数据。
+SALES_SEED = SEED + 100
 
 # 数量与金额存储倍率。
 SCALE = 100
@@ -577,6 +585,7 @@ class Customer:
     credit_limit: int
     city: str
     warehouse_index: int
+    preferred_parents: list[str] = field(default_factory=list)  # 偏好上级品类，用于需求分配
 
 
 @dataclass
@@ -597,6 +606,9 @@ class Product:
     monthly_demand: int            # 月均销量（件）
     seasonal: dict[int, float]     # 月份季节系数
     warehouses: list[int]          # 库存仓库索引
+    demand_tier: str = "B"         # 销售频次档位：A 高频、B 中频、C 低频
+    slow_mover: bool = False       # 慢销商品：出库频次显著低于档位
+    zero_sales: bool = False       # 整窗零销商品：用于死库存与冷启动演示
 
 
 @dataclass
@@ -1051,14 +1063,14 @@ def dump_master_data(warehouses: list[Warehouse], suppliers: list[Supplier],
 
     emit("product_category",
          ["id", "parent_id", "category_name", "status", "create_time", "update_time", "version"],
-         [[c.id, c.parent_id, c.name, c.status, "2025-10-15 09:00:00", "2025-10-15 09:00:00", 0]
+         [[c.id, c.parent_id, c.name, c.status, MASTER_CREATED_AT, MASTER_CREATED_AT, 0]
           for c in categories])
 
     emit("warehouse",
          ["id", "warehouse_code", "warehouse_name", "contact_name", "contact_phone", "address",
           "status", "create_time", "update_time", "remark", "version"],
          [[w.id, w.code, w.name, w.contact, w.phone, w.address, 1,
-           "2025-10-15 09:00:00", "2025-10-15 09:00:00", "", 0] for w in warehouses])
+           MASTER_CREATED_AT, MASTER_CREATED_AT, "", 0] for w in warehouses])
 
     emit("supplier",
          ["id", "supplier_code", "supplier_name", "contact_name", "contact_phone", "address",
@@ -1069,7 +1081,7 @@ def dump_master_data(warehouses: list[Warehouse], suppliers: list[Supplier],
          [[s.id, s.code, s.name, s.contact, s.phone, s.address, s.payment_terms,
            s.overall_score, s.delivery_score, s.quality_score, s.price_score,
            s.service_score, s.service_reason, s.avg_delivery_days, s.score_basis_amount,
-           s.score_status, 1, "2025-10-15 09:00:00", "2026-11-21 18:00:00",
+           s.score_status, 1, MASTER_CREATED_AT, WINDOW_END_TS,
            None, "", "由演示数据生成器创建", 0] for s in suppliers])
 
     emit("customer",
@@ -1077,7 +1089,7 @@ def dump_master_data(warehouses: list[Warehouse], suppliers: list[Supplier],
           "credit_limit", "status", "create_time", "update_time", "updated_by_id", "updated_by_name",
           "remark", "version"],
          [[c.id, c.code, c.name, c.contact, c.phone, c.address, c.credit_limit, 1,
-           "2025-10-15 09:00:00", "2025-10-15 09:00:00", Raw("@demo_actor"), Raw("@demo_actor_name"),
+           MASTER_CREATED_AT, MASTER_CREATED_AT, Raw("@demo_actor"), Raw("@demo_actor_name"),
            "演示客户，月结合作", 0] for c in customers])
 
     emit("product",
@@ -1087,7 +1099,7 @@ def dump_master_data(warehouses: list[Warehouse], suppliers: list[Supplier],
           "remark", "version"],
          [[p.id, p.code, p.name, p.category_id, p.brand, p.unit, 0, p.specification, p.barcode,
            p.price_cents, p.sale_price_cents,
-           p.safety_stock * SCALE, 1, "2025-10-15 09:00:00", "2025-10-15 09:00:00", "", 0]
+           p.safety_stock * SCALE, 1, MASTER_CREATED_AT, MASTER_CREATED_AT, "", 0]
           for p in products])
 
     sp_rows = []
@@ -1096,12 +1108,12 @@ def dump_master_data(warehouses: list[Warehouse], suppliers: list[Supplier],
             sp_rows.append([
                 relation.id, relation.supplier_id, relation.product_id,
                 relation.latest_purchase_price, relation.quote_cents, "年度框架协议报价",
-                "2026-10-01 10:00:00", relation.quote_valid_until,
+                QUOTE_UPDATED_AT, relation.quote_valid_until,
                 qty_to_stored(relation.min_order_qty),
                 relation.quality_score, relation.price_score, relation.recommend_score,
                 relation.last_purchase_at, None, relation.score_basis_amount, relation.score_status,
                 relation.status,
-                "2025-10-20 09:00:00", "2026-10-01 10:00:00", None, "",
+                "2025-10-20 09:00:00", QUOTE_UPDATED_AT, None, "",
                 "" if relation.kind == "PRIMARY" else ("备选低成本供应商" if relation.kind == "LOW_COST" else "备选优质供应商"),
                 0,
             ])
@@ -1155,10 +1167,73 @@ def day_range(start: date, end: date):
         cursor += timedelta(days=1)
 
 
+# 周内需求形态：快消食品周末偏高，日用品与办公类工作日偏高。
+WEEKEND_HEAVY_PARENTS = {
+    "休闲食品", "水产海鲜", "水果及果制品", "乳制品", "冷冻食品", "肉类熟食",
+    "面包与早餐", "果酱与抹酱", "糖果", "酒类", "罐头食品", "蔬菜与豆制品", "蛋类", "饮料",
+}
+WEEKDAY_HEAVY_PARENTS = {
+    "纸塑用品", "清洁用品", "个人护理", "日用五金", "家居日用", "医药用品", "杂志", "粮油调味",
+}
+# 周一至周日系数；按 7 天均值归一，保证月度总量口径不因周内形态变化。
+_WEEKLY_PATTERNS = {
+    "weekend": (0.90, 0.90, 0.92, 0.95, 1.10, 1.25, 1.15),
+    "weekday": (1.08, 1.08, 1.06, 1.05, 1.03, 0.82, 0.78),
+    "flat": (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+}
+_WEEKLY_NORMALIZED = {
+    name: tuple(value / (sum(pattern) / 7.0) for value in pattern)
+    for name, pattern in _WEEKLY_PATTERNS.items()
+}
+
+
+def weekly_factor(parent_name: str, weekday: int) -> float:
+    """返回归一化后的周内需求系数，weekday 0 表示周一。"""
+    if parent_name in WEEKEND_HEAVY_PARENTS:
+        return _WEEKLY_NORMALIZED["weekend"][weekday]
+    if parent_name in WEEKDAY_HEAVY_PARENTS:
+        return _WEEKLY_NORMALIZED["weekday"][weekday]
+    return _WEEKLY_NORMALIZED["flat"][weekday]
+
+
 def daily_demand(product: Product, day: date) -> float:
-    """按月份季节系数计算日均销量。"""
-    month = day.month
-    return product.monthly_demand * product.seasonal.get(month, 1.0) / 30.0
+    """按月份季节系数与周内形态计算日均销量。"""
+    seasonal = product.monthly_demand * product.seasonal.get(day.month, 1.0) / 30.0
+    return seasonal * weekly_factor(product.parent_name, day.weekday())
+
+
+def assign_demand_tiers(products: list[Product], seed: int = SALES_SEED + 1) -> None:
+    """分配销售频次档位与慢销/零销标记。
+
+    使用独立随机流，不改变主数据的随机序列。档位比例 A 30%、B 50%、C 20%；
+    慢销占 13%，从 C 档划出；零销占 6%，从慢销中划出，用于死库存和冷启动场景。
+    """
+    local = random.Random(seed)
+    order = list(products)
+    local.shuffle(order)
+    total = len(order)
+    a_end = round(total * 0.30)
+    b_end = a_end + round(total * 0.50)
+    for index, product in enumerate(order):
+        product.demand_tier = "A" if index < a_end else ("B" if index < b_end else "C")
+        product.slow_mover = False
+        product.zero_sales = False
+    slow_pool = order[b_end:]
+    local.shuffle(slow_pool)
+    for product in slow_pool[:round(total * 0.13)]:
+        product.slow_mover = True
+        product.demand_tier = "C"
+    for product in slow_pool[:round(total * 0.06)]:
+        product.zero_sales = True
+
+
+def assign_customer_preferences(customers: list[Customer], seed: int = SALES_SEED + 2) -> None:
+    """为每个客户分配 1-3 个偏好上级品类，供需求分配加权。"""
+    local = random.Random(seed)
+    parent_names = list(CATEGORY_PROFILE)
+    counts = local.choices((1, 2, 3), weights=(0.45, 0.40, 0.15), k=len(customers))
+    for customer, count in zip(customers, counts):
+        customer.preferred_parents = local.sample(parent_names, count)
 
 
 def pick_supplier_relation(relations: list[SupplyRelation], day: date | None = None) -> SupplyRelation:
@@ -1227,6 +1302,12 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
     arrivals: dict[date, list[tuple[PurchaseOrder, PurchaseLine, int]]] = {}
     # 每个商品分配期末目标：zero 10%、low 20%、high 15%、normal 55%。
     target_roll = {p.id: rng.random() for p in products}
+    customers_by_warehouse: dict[int, list[Customer]] = {}
+    for customer in customers:
+        customers_by_warehouse.setdefault(customer.warehouse_index, []).append(customer)
+    # 销售连续性统计：最后一次出库日与缺货天数，用于事后统计与校验。
+    last_sale_day: dict[int, date] = {}
+    shortage_days: dict[int, int] = {}
 
     def stock_key(wi: int, pid: int) -> tuple[int, int]:
         return wi, pid
@@ -1312,204 +1393,249 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
             if line.inbound_qty >= line.quantity:
                 order.fully_received_at = random_datetime(day, 9, 18)
 
-        # 2.2 销售出库：按客户与仓库合并成单。
-        demand_buckets: dict[tuple[int, int], list[tuple[Product, int]]] = {}
-        reserved: dict[tuple[int, int], int] = {}
-        for customer in customers:
-            # 每个客户每天约 8% 概率下单，购物篮 1-5 个商品，形成多行销售单。
-            if rng.random() >= 0.08:
+        # 2.2 销售出库：按商品需求驱动，再分配到客户与仓库。
+        for wi, warehouse in enumerate(warehouses):
+            pool = products_by_warehouse.get(wi, [])
+            warehouse_customers = customers_by_warehouse.get(wi, [])
+            if not pool or not warehouse_customers:
                 continue
-            pool = products_by_warehouse.get(customer.warehouse_index, [])
-            if not pool:
-                continue
-            basket_size = weighted_pick([1, 2, 3, 4, 5], [0.40, 0.27, 0.16, 0.11, 0.06])
-            basket = rng.sample(pool, min(basket_size, len(pool)))
-            for product in basket:
-                daily = daily_demand(product, day)
-                target = target_roll[product.id]
-                # 积压商品在最后两个月减少销售，其余商品照常。
-                if target >= 0.85 and day >= date(2026, 9, 1) and rng.random() < 0.35:
+
+            # 2.2.1 先算本仓当天需要出库的 SKU 与数量。
+            day_demands: list[tuple[Product, int]] = []
+            for product in pool:
+                if product.zero_sales:
                     continue
-                # B2B 订单通常一次覆盖 3-6 周销量，少量客户按周小批量补货。
-                coverage_days = rng.uniform(18, 48) if rng.random() < 0.75 else rng.uniform(5, 15)
-                # 低库存目标商品在末期加大销售，形成安全库存以下的演示样本。
-                if target < 0.30:
-                    coverage_days *= 1.35
-                qty = max(1, round(daily * coverage_days))
-                # 同一天多张销售单按预留量扣减，避免同日超卖。
-                key_stock = (product.warehouses[0], product.id)
-                available = get_stock(*key_stock) - reserved.get(key_stock, 0)
+                if product.slow_mover:
+                    probability = 0.03
+                elif product.demand_tier == "A":
+                    probability = 0.88
+                elif product.demand_tier == "B":
+                    probability = 0.50
+                else:
+                    probability = 0.30
+                if rng.random() >= probability:
+                    continue
+                last_day = last_sale_day.get(product.id)
+                gap = (day - last_day).days if last_day else 7
+                qty = max(1, round(daily_demand(product, day) * gap))
+                available = get_stock(wi, product.id)
                 if available <= 0:
+                    shortage_days[product.id] = shortage_days.get(product.id, 0) + 1
                     continue
                 qty = min(qty, available)
-                reserved[key_stock] = reserved.get(key_stock, 0) + qty
-                key = (customer.id, customer.warehouse_index)
-                demand_buckets.setdefault(key, []).append((product, qty))
-        for (customer_id, wi), bucket in demand_buckets.items():
-            customer = next(c for c in customers if c.id == customer_id)
-            # 购物篮最多 5 行，超出拆成多张单。
-            chunk_size = 5
-            for start in range(0, len(bucket), chunk_size):
-                chunk = bucket[start:start + chunk_size]
-                created = day - timedelta(days=rng.randint(0, 2))
-                expected_delivery = day + timedelta(days=rng.randint(1, 5))
-                lines: list[SalesLine] = []
-                total = 0
-                for product, qty in chunk:
-                    # 客户等级与促销共同决定成交价。
-                    if customer.credit_limit >= 500000 * SCALE:
-                        factor = rng.uniform(0.87, 0.94)
-                    elif rng.random() < 0.12:
-                        factor = rng.uniform(0.75, 0.88)
-                    else:
-                        factor = rng.uniform(0.94, 1.0)
-                    unit_price = max(1, round(product.sale_price_cents * factor))
-                    line_total = qty * unit_price
-                    lines.append(SalesLine(
-                        item_id=soi_id.next(),
-                        product=product,
-                        quantity=qty,
-                        unit_price=unit_price,
-                        total_amount=line_total,
-                    ))
-                    total += line_total
-                order = SalesOrder(
-                    id=so_id.next(),
-                    no=so_no.next(created),
-                    customer=customer,
-                    warehouse_index=wi,
-                    status="OUTBOUND_DONE",
-                    created_at=random_datetime(created, 9, 18),
-                    expected_delivery=expected_delivery,
-                    submitted_at=random_datetime(day, 6, 7),
-                    approved_at=random_datetime(day, 7, 8),
-                    locked_at=random_datetime(day, 6, 7),
-                    lines=lines,
-                    outbound_bills=[],
-                )
-                for line in lines:
-                    line.locked_qty = line.quantity
-                sales_orders.append(order)
-                # 部分出库：约 3% 的销售单只确认部分数量，剩余保持待确认。
-                partial = rng.random() < 0.03
-                out_qty_by_line = []
-                for line in lines:
-                    qty = line.quantity if not partial else max(1, round(line.quantity * rng.uniform(0.4, 0.8)))
-                    out_qty_by_line.append(qty)
-                # 出库确认时间不晚于当天，保证库存先入后出。
-                out_ts = random_datetime(day, 10, 18)
-                out_lines = []
-                for line, qty in zip(lines, out_qty_by_line):
-                    out_lines.append({
-                        "id": obi_id.next(),
-                        "product": line.product,
-                        "quantity": line.quantity,
-                        "current_qty": qty,
-                        "processed_qty": 0,
-                        "pending_qty": line.quantity - qty,
-                        "unit_price": line.unit_price,
-                        "source_item_id": line.item_id,
-                        "stock_bill_item_id": None,
-                    })
-                    line.outbound_qty = qty
-                    if partial:
-                        # 部分出库后，剩余未出库数量继续锁定。
-                        line.locked_qty = line.quantity - qty
-                    else:
-                        # 全部出库后不再占用锁定量。
-                        line.locked_qty = 0
-                    add_stock(wi, line.product.id, -qty)
-                    moves.append(StockMove(
-                        ts=out_ts,
+                if qty <= 0:
+                    continue
+                last_sale_day[product.id] = day
+                day_demands.append((product, qty))
+            if not day_demands:
+                continue
+
+            # 2.2.2 选当天活跃客户：数量随当天需求强度缩放，保留旺淡季订单波动。
+            base_demand = sum(daily_demand(product, day)
+                              for product in pool if not product.zero_sales)
+            average_demand = sum(product.monthly_demand for product in pool
+                                 if not product.zero_sales) / 30.0
+            demand_ratio = base_demand / average_demand if average_demand else 1.0
+            active_count = min(len(warehouse_customers),
+                               max(8, round(rng.randint(15, 25) * demand_ratio)))
+            weights = [1.0 + (0.8 if customer.preferred_parents else 0.0)
+                       for customer in warehouse_customers]
+            picked = rng.choices(warehouse_customers, weights=weights, k=active_count)
+            active_customers: list[Customer] = []
+            seen_customers: set[int] = set()
+            for customer in picked:
+                if customer.id in seen_customers:
+                    continue
+                seen_customers.add(customer.id)
+                active_customers.append(customer)
+
+            # 2.2.3 把 SKU 分配给客户：优先同品类偏好，少量拆给第二客户。
+            demand_buckets: dict[tuple[int, int], list[tuple[Product, int]]] = {}
+            for product, qty in day_demands:
+                preferred = [c for c in active_customers
+                             if product.parent_name in c.preferred_parents]
+                candidates = preferred or active_customers
+                first = rng.choice(candidates)
+                shares = [(first, qty)]
+                if len(candidates) > 1 and qty >= 4 and rng.random() < 0.15:
+                    second_pool = [c for c in candidates if c.id != first.id]
+                    if second_pool:
+                        second = rng.choice(second_pool)
+                        first_qty = max(1, round(qty * rng.uniform(0.55, 0.75)))
+                        if 0 < first_qty < qty:
+                            shares = [(first, first_qty), (second, qty - first_qty)]
+                for customer, share in shares:
+                    if share <= 0:
+                        continue
+                    demand_buckets.setdefault((customer.id, wi), []).append((product, share))
+
+            # 2.2.4 落库：同客户同仓同日合并成单，每单最多 12 行。
+            for (customer_id, _wi), bucket in demand_buckets.items():
+                customer = next(c for c in warehouse_customers if c.id == customer_id)
+                chunk_size = 12
+                for start in range(0, len(bucket), chunk_size):
+                    chunk = bucket[start:start + chunk_size]
+                    created = day - timedelta(days=rng.randint(1, 3))
+                    expected_delivery = day + timedelta(days=rng.randint(1, 5))
+                    lines: list[SalesLine] = []
+                    total = 0
+                    for product, qty in chunk:
+                        # 客户等级与促销共同决定成交价。
+                        if customer.credit_limit >= 500000 * SCALE:
+                            factor = rng.uniform(0.87, 0.94)
+                        elif rng.random() < 0.12:
+                            factor = rng.uniform(0.75, 0.88)
+                        else:
+                            factor = rng.uniform(0.94, 1.0)
+                        unit_price = max(1, round(product.sale_price_cents * factor))
+                        line_total = qty * unit_price
+                        lines.append(SalesLine(
+                            item_id=soi_id.next(),
+                            product=product,
+                            quantity=qty,
+                            unit_price=unit_price,
+                            total_amount=line_total,
+                        ))
+                        total += line_total
+                    order = SalesOrder(
+                        id=so_id.next(),
+                        no=so_no.next(created),
+                        customer=customer,
                         warehouse_index=wi,
-                        product=line.product,
-                        change=-qty,
-                        bill_type="SALES_OUT",
-                        entry_mode="SOURCE_GENERATED",
-                        source_bill_id=order.id,
-                        source_no=order.no,
-                        source_item_id=out_lines[-1]["source_item_id"],
-                        work_bill_id=0,
-                        work_item_id=out_lines[-1]["id"],
-                        qualified_qty=0,
-                        defective_qty=0,
-                    ))
-                out_bill = OutboundBill(
-                    id=ob_id.next(),
-                    no=ob_no.next(day),
-                    order=order,
-                    status="CONFIRMED",
-                    created_at=random_datetime(day, 9, 16),
-                    confirmed_at=out_ts,
-                    lines=out_lines,
-                )
-                # 回填本张出库单对应的库存流水凭证 ID。
-                for move in moves[-len(out_lines):]:
-                    move.work_bill_id = out_bill.id
-                order.outbound_bills.append(out_bill)
-                outbound_bills.append(out_bill)
-                if partial:
-                    order.status = "PARTIAL_OUTBOUND"
-                    # 剩余数量生成一张待确认出库单，并保持锁定。
-                    rest_lines = []
-                    for line, qty in zip(lines, out_qty_by_line):
-                        remaining = line.quantity - qty
-                        if remaining <= 0:
-                            continue
-                        rest_lines.append({
+                        status="OUTBOUND_DONE",
+                        created_at=random_datetime(created, 9, 18),
+                        expected_delivery=expected_delivery,
+                        submitted_at=random_datetime(day, 6, 7),
+                        approved_at=random_datetime(day, 7, 8),
+                        locked_at=random_datetime(day, 7, 9),
+                        lines=lines,
+                        outbound_bills=[],
+                    )
+                    for line in lines:
+                        line.locked_qty = line.quantity
+                    sales_orders.append(order)
+                    # 部分出库只保留最近 20 天的待确认样本；历史单据当天全部出库，避免待确认单挂满全年。
+                    partial = rng.random() < 0.05 and day >= WINDOW_END - timedelta(days=19)
+                    out_qty_by_line = []
+                    for line in lines:
+                        confirmed = line.quantity if not partial else max(
+                            1, round(line.quantity * rng.uniform(0.4, 0.8)))
+                        out_qty_by_line.append(min(confirmed, line.quantity))
+                    # 出库确认时间不晚于当天，保证库存先入后出。
+                    out_ts = random_datetime(day, 10, 18)
+                    out_lines = []
+                    for line, confirmed in zip(lines, out_qty_by_line):
+                        out_lines.append({
                             "id": obi_id.next(),
                             "product": line.product,
                             "quantity": line.quantity,
-                            "current_qty": 0,
-                            "processed_qty": qty,
-                            "pending_qty": remaining,
+                            "current_qty": confirmed,
+                            "processed_qty": 0,
+                            "pending_qty": line.quantity - confirmed,
                             "unit_price": line.unit_price,
                             "source_item_id": line.item_id,
                             "stock_bill_item_id": None,
                         })
-                    if rest_lines:
-                        rest_bill = OutboundBill(
-                            id=ob_id.next(),
-                            no=ob_no.next(day),
-                            order=order,
-                            status="PENDING_CONFIRM",
-                            created_at=random_datetime(day, 16, 19),
-                            confirmed_at=None,
-                            lines=rest_lines,
-                        )
-                        order.outbound_bills.append(rest_bill)
-                        outbound_bills.append(rest_bill)
-                else:
-                    order.status = "OUTBOUND_DONE"
+                        line.outbound_qty = confirmed
+                        if confirmed < line.quantity:
+                            # 部分出库后，剩余未出库数量继续锁定。
+                            line.locked_qty = line.quantity - confirmed
+                        else:
+                            # 全部出库后不再占用锁定量。
+                            line.locked_qty = 0
+                        add_stock(wi, line.product.id, -confirmed)
+                        moves.append(StockMove(
+                            ts=out_ts,
+                            warehouse_index=wi,
+                            product=line.product,
+                            change=-confirmed,
+                            bill_type="SALES_OUT",
+                            entry_mode="SOURCE_GENERATED",
+                            source_bill_id=order.id,
+                            source_no=order.no,
+                            source_item_id=out_lines[-1]["source_item_id"],
+                            work_bill_id=0,
+                            work_item_id=out_lines[-1]["id"],
+                            qualified_qty=0,
+                            defective_qty=0,
+                        ))
+                    out_bill = OutboundBill(
+                        id=ob_id.next(),
+                        no=ob_no.next(day),
+                        order=order,
+                        status="CONFIRMED",
+                        created_at=out_ts - timedelta(minutes=rng.randint(10, 60)),
+                        confirmed_at=out_ts,
+                        lines=out_lines,
+                    )
+                    # 回填本张出库单对应的库存流水凭证 ID。
+                    for move in moves[-len(out_lines):]:
+                        move.work_bill_id = out_bill.id
+                    order.outbound_bills.append(out_bill)
+                    outbound_bills.append(out_bill)
+                    if any(item["pending_qty"] > 0 for item in out_lines):
+                        order.status = "PARTIAL_OUTBOUND"
+                        # 剩余数量生成一张待确认出库单，并保持锁定。
+                        rest_lines = []
+                        for line, confirmed in zip(lines, out_qty_by_line):
+                            remaining = line.quantity - confirmed
+                            if remaining <= 0:
+                                continue
+                            rest_lines.append({
+                                "id": obi_id.next(),
+                                "product": line.product,
+                                "quantity": line.quantity,
+                                "current_qty": 0,
+                                "processed_qty": confirmed,
+                                "pending_qty": remaining,
+                                "unit_price": line.unit_price,
+                                "source_item_id": line.item_id,
+                                "stock_bill_item_id": None,
+                            })
+                        if rest_lines:
+                            rest_bill = OutboundBill(
+                                id=ob_id.next(),
+                                no=ob_no.next(day),
+                                order=order,
+                                status="PENDING_CONFIRM",
+                                created_at=random_datetime(day, 16, 19),
+                                confirmed_at=None,
+                                lines=rest_lines,
+                            )
+                            order.outbound_bills.append(rest_bill)
+                            outbound_bills.append(rest_bill)
+                    else:
+                        order.status = "OUTBOUND_DONE"
 
         # 2.3 补货：库存低于再订货点时，按供应商合并生成采购单。
         replenish: dict[tuple[int, int], list[tuple[SupplyRelation, int]]] = {}
         for product in products:
             if product.id in in_transit:
                 continue
-            # 每 5 天集中检查一次补货；同一供应商的商品同一天检查，提升多行采购单比例。
-            primary_supplier_id = relations[product.id][0].supplier_id
-            if (primary_supplier_id + day.toordinal()) % 5 != 0:
+            # 零销商品只保留期初库存，不再补货，形成死库存样本。
+            if product.zero_sales:
                 continue
-            target = target_roll[product.id]
+            # 慢销商品不套用期末清零目标，按正常再订货点补货，形成积压样本。
+            target = 0.5 if product.slow_mover else target_roll[product.id]
             wi = product.warehouses[0]
             current = get_stock(wi, product.id)
             daily = daily_demand(product, day)
-            relation = pick_supplier_relation(relations[product.id], day)
-            lead = max(2, relation.supplier.lead_days)
+            primary_relation = relations[product.id][0]
+            lead = max(2, primary_relation.supplier.lead_days)
             reorder_point = product.safety_stock * 1.5 + daily * (lead + 5)
             factor = 1.0
             if target < 0.10:              # 期末目标零库存
-                if day >= date(2026, 8, 15):
+                if day >= TODAY - timedelta(days=100):
                     continue
             elif target < 0.30:            # 期末目标低库存
-                if day >= date(2026, 10, 1):
+                if day >= TODAY - timedelta(days=52):
                     continue
                 factor = 0.55
             elif target >= 0.85:           # 期末目标积压
                 factor = 2.4
                 # 最后两个月每月一次强制补货，形成可演示的积压水位。
-                if day >= date(2026, 9, 1) and day.day == 1:
+                if day >= TODAY - timedelta(days=82) and day.day == 1:
+                    relation = pick_supplier_relation(relations[product.id], day)
                     qty = daily * 30 * 1.5
                     qty = max(qty, relation.min_order_qty, 1)
                     qty = int(round(qty / max(1, relation.min_order_qty)) * max(1, relation.min_order_qty))
@@ -1517,6 +1643,9 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                     continue
             if current >= reorder_point:
                 continue
+            # 确认需要补货后再选供应商，避免每日空转消耗随机序列。
+            relation = pick_supplier_relation(relations[product.id], day)
+            lead = max(2, relation.supplier.lead_days)
             qty = daily * (lead + rng.randint(18, 32)) * factor
             qty = max(qty, relation.min_order_qty, 1)
             qty = int(round(qty / max(1, relation.min_order_qty)) * max(1, relation.min_order_qty))
@@ -1691,17 +1820,20 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                 })
         if remaining_lines:
             created_day = WINDOW_END - timedelta(days=rng.randint(1, 5))
-            bill = InboundBill(
-                id=ib_id.next(),
-                no=ib_no.next(created_day),
-                order=order,
-                status="PENDING_CONFIRM",
-                created_at=random_datetime(created_day, 9, 16),
-                confirmed_at=None,
-                lines=remaining_lines,
-            )
-            inbound_bills.append(bill)
-            create_inbound_for_purchase(order, bill)
+            # 最近 5 天只保留约 30% 的在途入库单，避免待确认入库单堆积；
+            # 其余未到货采购单保持 APPROVED，由业务后续处理。
+            if rng.random() <= 0.30:
+                bill = InboundBill(
+                    id=ib_id.next(),
+                    no=ib_no.next(created_day),
+                    order=order,
+                    status="PENDING_CONFIRM",
+                    created_at=random_datetime(created_day, 9, 16),
+                    confirmed_at=None,
+                    lines=remaining_lines,
+                )
+                inbound_bills.append(bill)
+                create_inbound_for_purchase(order, bill)
         if order.lines and all(line.inbound_qty >= line.quantity for line in order.lines):
             order.status = "INBOUND_DONE"
             if order.fully_received_at is None:
@@ -1715,7 +1847,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
 
     # 5. 未完成销售单：最近 30 天生成草稿、待审核、已审核单据。
     pending_locked: dict[tuple[int, int], int] = {}
-    for day in day_range(WINDOW_END - timedelta(days=30), WINDOW_END):
+    for day in day_range(WINDOW_END - timedelta(days=17), WINDOW_END):
         for _ in range(rng.randint(3, 8)):
             product = rng.choice(products)
             wi = product.warehouses[0]
@@ -1729,8 +1861,8 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
             factor = rng.uniform(0.88, 1.0)
             unit_price = max(1, round(product.sale_price_cents * factor))
             status = weighted_pick(["DRAFT", "SUBMITTED", "APPROVED", "CANCELLED"],
-                                   [0.34, 0.24, 0.20, 0.22])
-            created = day - timedelta(days=rng.randint(0, 3))
+                                   [0.40, 0.22, 0.18, 0.20])
+            created = day - timedelta(days=rng.randint(0, 2))
             expected_delivery = max(TODAY + timedelta(days=1), day + timedelta(days=rng.randint(2, 15)))
             created_ts = random_datetime(created, 9, 18)
             submitted_at = None if status == "DRAFT" else created_ts + timedelta(minutes=30)
@@ -1929,11 +2061,15 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
         line_total = qty * order.lines[0].unit_price
         status = weighted_pick(
             ["DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED", "CANCELLED"],
-            [0.45, 0.15, 0.12, 0.08, 0.15, 0.05])
+            [0.24, 0.15, 0.12, 0.14, 0.27, 0.08])
         created_day = order.fully_received_at.date() + timedelta(days=rng.randint(5, 45)) if order.fully_received_at else WINDOW_END
         created_day = max(WINDOW_START, min(created_day, WINDOW_END - timedelta(days=2)))
         expected = max(TODAY + timedelta(days=rng.randint(2, 20)), created_day + timedelta(days=5))
         pr_reason_code, pr_reason_text = choose_return_reason("PURCHASE_RETURN")
+        # 未完成退货单只保留最近 20 天，历史退货单应已完成或已取消。
+        if status in ("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED"):
+            created_day = max(created_day, WINDOW_END - timedelta(days=19))
+            expected = max(expected, created_day + timedelta(days=5))
         ret = ReturnOrder(
             id=return_id.next(),
             no=pr_no.next(created_day),
@@ -1976,7 +2112,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
         wi = order.warehouse_index
         status = weighted_pick(
             ["DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED", "CANCELLED"],
-            [0.45, 0.15, 0.12, 0.08, 0.15, 0.05])
+            [0.24, 0.15, 0.12, 0.14, 0.27, 0.08])
         qty = max(1, int(line.outbound_qty * rng.uniform(0.03, 0.10)))
         if qty < 1:
             continue
@@ -1985,6 +2121,10 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
         created_day = max(WINDOW_START, min(created_day, WINDOW_END - timedelta(days=2)))
         expected = max(TODAY + timedelta(days=rng.randint(2, 20)), created_day + timedelta(days=5))
         sr_reason_code, sr_reason_text = choose_return_reason("SALES_RETURN")
+        # 未完成退货单只保留最近 20 天，历史退货单应已完成或已取消。
+        if status in ("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED"):
+            created_day = max(created_day, WINDOW_END - timedelta(days=19))
+            expected = max(expected, created_day + timedelta(days=5))
         ret = ReturnOrder(
             id=return_id.next(),
             no=sr_no.next(created_day),
@@ -2084,6 +2224,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                     "id": ret_out_item_id.next(),
                     "product": product,
                     "quantity": approved,
+                    "plan_qty": approved,
                     "current_qty": processed,
                     "processed_qty": 0,
                     "pending_qty": approved - processed,
@@ -2126,6 +2267,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                     "id": ret_in_item_id.next(),
                     "product": product,
                     "quantity": approved,
+                    "plan_qty": approved,
                     "current_qty": processed,
                     "processed_qty": 0,
                     "pending_qty": approved - processed,
@@ -2162,16 +2304,22 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
 
     # 11. 低库存目标商品在最后一周做清仓销售，形成安全库存以下的演示样本。
     for product in products:
+        # 零销商品保持整窗零出库，不参与清仓，保证死库存样本稳定。
+        if product.zero_sales:
+            continue
         if target_roll[product.id] >= 0.30:
             continue
         wi = product.warehouses[0]
-        need = get_stock(wi, product.id) - int(product.safety_stock * 0.6)
+        # 零库存目标商品清到 0，低库存目标清到安全库存的 60%，形成两类期末样本。
+        floor = 0 if target_roll[product.id] < 0.10 else int(product.safety_stock * 0.6)
+        need = get_stock(wi, product.id) - floor
         if need <= 0:
             continue
-        for _ in range(rng.randint(1, 3)):
-            if need <= 0:
-                break
-            qty = min(need, max(1, int(need * rng.uniform(0.45, 0.85))))
+        max_attempts = rng.randint(3, 5)
+        attempts = 0
+        while need > 0 and attempts < max_attempts:
+            attempts += 1
+            qty = min(need, max(1, int(need * rng.uniform(0.55, 0.90))))
             day = WINDOW_END
             created = day - timedelta(days=1)
             customer = rng.choice(customers)
@@ -2186,7 +2334,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                 expected_delivery=day + timedelta(days=1),
                 submitted_at=random_datetime(day, 6, 7),
                 approved_at=random_datetime(day, 7, 8),
-                locked_at=random_datetime(day, 6, 7),
+                locked_at=random_datetime(day, 7, 9),
                 lines=[SalesLine(
                     item_id=soi_id.next(),
                     product=product,
@@ -2204,7 +2352,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
                 no=ob_no.next(day),
                 order=order,
                 status="CONFIRMED",
-                created_at=random_datetime(day, 9, 16),
+                created_at=out_ts - timedelta(minutes=rng.randint(10, 60)),
                 confirmed_at=out_ts,
                 lines=[{
                     "id": obi_id.next(),
@@ -2383,13 +2531,70 @@ def sync_pending_outbound(order: SalesOrder) -> None:
             item["plan_qty"] = sales_line.quantity
             item["pending_qty"] = sales_line.quantity - item.get("processed_qty", 0)
             item["current_qty"] = 0
+            # 剩余量为 0 的明细不应留在待确认单里，否则后端逐条校验会拒绝整单确认。
+            if item["pending_qty"] <= 0:
+                continue
             kept.append(item)
         bill.lines = kept
+        if not kept:
+            bill.status = "CANCELLED"
+
+
+def expire_stale_pending_bills(result: SimulationResult) -> None:
+    """取消超过 20 天仍未确认的入库/出库单。
+
+    只处理后端允许取消的情况：销售单/采购单为 APPROVED 且未发生出入库事实，
+    退货单为 APPROVED 且 processed_qty=0。PARTIAL_* 状态后端不允许取消，保持原样。
+    """
+    cutoff = WINDOW_END - timedelta(days=19)
+
+    def return_cancellable(return_order) -> bool:
+        return (return_order is not None
+                and return_order.status == "APPROVED"
+                and all(line.get("processed_qty", 0) == 0 for line in return_order.lines))
+
+    for bill in result.inbound_bills:
+        if bill.status != "PENDING_CONFIRM" or bill.created_at.date() >= cutoff:
+            continue
+        cancelled = False
+        if bill.bill_type == "PURCHASE_IN" and bill.order is not None and bill.order.status == "APPROVED":
+            order = bill.order
+            order.status = "CANCELLED"
+            order.cancelled_at = bill.created_at + timedelta(days=20)
+            order.cancel_reason = "超过 20 天未入库，按业务规则取消"
+            order.cancel_affects_score = 0
+            cancelled = True
+        elif return_cancellable(bill.return_order):
+            bill.return_order.status = "CANCELLED"
+            bill.return_order.execution_bill = None
+            cancelled = True
+        if cancelled:
+            bill.status = "CANCELLED"
+            bill.lines = []
+
+    for bill in result.outbound_bills:
+        if bill.status != "PENDING_CONFIRM" or bill.created_at.date() >= cutoff:
+            continue
+        cancelled = False
+        if bill.bill_type == "SALES_OUT" and bill.order is not None and bill.order.status == "APPROVED":
+            order = bill.order
+            order.status = "CANCELLED"
+            for line in order.lines:
+                line.locked_qty = 0
+            cancelled = True
+        elif return_cancellable(bill.return_order):
+            bill.return_order.status = "CANCELLED"
+            bill.return_order.execution_bill = None
+            cancelled = True
+        if cancelled:
+            bill.status = "CANCELLED"
+            bill.lines = []
 
 
 def rebalance_locked(result: SimulationResult,
                      final_stock: dict[tuple[int, int], int]) -> dict[tuple[int, int], int]:
     """库存不足以支撑锁定量时，按占用顺序缩减未完成单据，保证 locked <= stock。"""
+    expire_stale_pending_bills(result)
     for _ in range(12):
         locked = calc_locked(result)
         changed = False
@@ -2490,6 +2695,31 @@ def rebalance_locked(result: SimulationResult,
                 if bill.status == "PENDING_CONFIRM":
                     bill.status = "CANCELLED"
                     bill.lines = []
+    # DRAFT 单提交时要求可用库存足够，按最终余额校准；无可用量的订单移出演示数据。
+    locked_final = calc_locked(result)
+    draft_used: dict[tuple[int, int], int] = {}
+    kept_orders: list[SalesOrder] = []
+    for order in result.sales_orders:
+        if order.status != "DRAFT":
+            kept_orders.append(order)
+            continue
+        wi = order.warehouse_index
+        kept_lines: list[SalesLine] = []
+        for line in order.lines:
+            key = (wi, line.product.id)
+            available = (final_stock.get(key, 0) - locked_final.get(key, 0)
+                         - draft_used.get(key, 0))
+            if available <= 0:
+                continue
+            if line.quantity > available:
+                line.quantity = available
+                line.total_amount = line.quantity * line.unit_price
+            draft_used[key] = draft_used.get(key, 0) + line.quantity
+            kept_lines.append(line)
+        order.lines = kept_lines
+        if kept_lines:
+            kept_orders.append(order)
+    result.sales_orders = kept_orders
     return calc_locked(result)
 
 
@@ -3007,8 +3237,6 @@ def dump_transactions(result: SimulationResult, stock_bills: list[StockBill],
     for wi, pid in keys:
         stock_qty = final_stock.get((wi, pid), 0)
         locked_qty = locked.get((wi, pid), 0)
-        if stock_qty == 0 and locked_qty == 0:
-            continue
         if locked_qty > stock_qty:
             raise ValueError(f"锁定量超过库存：仓库 {wi} 商品 {pid} stock={stock_qty} locked={locked_qty}")
         product = product_by_id.get(pid)
@@ -3018,7 +3246,7 @@ def dump_transactions(result: SimulationResult, stock_bills: list[StockBill],
         ws_rows.append([next_id, warehouse.id, warehouse.code, warehouse.name, product.id,
                         product.code, product.name, product.unit,
                         qty_to_stored(stock_qty), qty_to_stored(locked_qty),
-                        "2025-10-31 18:00:00", "2026-11-21 23:00:00", 0])
+                        f"{WINDOW_START - timedelta(days=1):%Y-%m-%d} 18:00:00", WINDOW_END_TS, 0])
         next_id += 1
     emit("warehouse_stock",
          ["id", "warehouse_id", "warehouse_code", "warehouse_name", "product_id", "product_code",
@@ -3036,6 +3264,8 @@ def main() -> int:
     suppliers = build_suppliers(categories)
     customers = build_customers(warehouses)
     products = build_products(seeds, categories)
+    assign_demand_tiers(products)
+    assign_customer_preferences(customers)
     relations = build_supply_relations(products, suppliers)
 
     result = simulate(products, relations, warehouses, customers)
@@ -3067,11 +3297,20 @@ def main() -> int:
 
     write_stats(result, stock_bills, final_stock, locked, relations, suppliers, products, warehouses)
 
-    # 同步检查脚本模板到输出目录。
+    # 同步检查脚本模板到输出目录，并注入本次生成的时间口径。
     verify_template = BASE_DIR / "verify-data-v2.sql"
     if verify_template.exists():
-        (OUT_DIR / "verify-data-v2.sql").write_text(
-            verify_template.read_text(encoding="utf-8"), encoding="utf-8")
+        verify_text = verify_template.read_text(encoding="utf-8")
+        replacements = {
+            "{{TODAY}}": f"{TODAY:%Y-%m-%d}",
+            "{{TODAY_MINUS_180}}": f"{TODAY - timedelta(days=180):%Y-%m-%d}",
+            "{{TODAY_MINUS_90}}": f"{TODAY - timedelta(days=90):%Y-%m-%d}",
+            "{{WINDOW_START}}": f"{WINDOW_START:%Y-%m-%d}",
+            "{{CURRENT_MONTH_START}}": f"{TODAY.replace(day=1):%Y-%m-%d}",
+        }
+        for key, value in replacements.items():
+            verify_text = verify_text.replace(key, value)
+        (OUT_DIR / "verify-data-v2.sql").write_text(verify_text, encoding="utf-8")
     return 0
 
 
@@ -3122,6 +3361,31 @@ def write_stats(result: SimulationResult, stock_bills: list[StockBill],
     add(f"综合分范围 {min(overalls) if overalls else '-'} ~ {max(overalls) if overalls else '-'}，"
         f"不同综合分 {len(set(overalls))}")
     add()
+    add("=== 商品销售档位 ===")
+    tier_counts = _count(p.demand_tier for p in products)
+    add("档位：" + "，".join(f"{k}:{v}" for k, v in sorted(tier_counts.items())))
+    add(f"慢销 {sum(1 for p in products if p.slow_mover)}，"
+        f"零销 {sum(1 for p in products if p.zero_sales)}")
+    add()
+    add("=== 销售连续性 ===")
+    sales_days: dict[int, set[date]] = {}
+    for move in result.moves:
+        if move.bill_type != "SALES_OUT":
+            continue
+        sales_days.setdefault(move.product.id, set()).add(move.ts.date())
+    active_products = len(sales_days)
+    add(f"有销商品 {active_products}/{len(products)}，零销 {len(products) - active_products}")
+    if sales_days:
+        day_counts = sorted(len(days) for days in sales_days.values())
+        gaps: list[int] = []
+        for days in sales_days.values():
+            ordered = sorted(days)
+            gaps.extend((later - earlier).days for earlier, later in zip(ordered, ordered[1:]))
+        add(f"出库天数 P25/P50/P75：{_percentile(day_counts, 0.25)}/"
+            f"{_percentile(day_counts, 0.50)}/{_percentile(day_counts, 0.75)}")
+        if gaps:
+            add(f"相邻出库间隔 P50/P95：{_percentile(gaps, 0.50)}/{_percentile(gaps, 0.95)} 天")
+    add()
     add("=== 库存水位 ===")
     zero = low = high = normal = 0
     for product in products:
@@ -3146,6 +3410,11 @@ def write_stats(result: SimulationResult, stock_bills: list[StockBill],
         key = order.created_at.strftime("%Y-%m")
         months[key] = months.get(key, 0) + 1
     add("月度采购单量：" + "，".join(f"{k}:{v}" for k, v in sorted(months.items())))
+    sales_months: dict[str, int] = {}
+    for order in result.sales_orders:
+        key = order.created_at.strftime("%Y-%m")
+        sales_months[key] = sales_months.get(key, 0) + 1
+    add("月度销售单量：" + "，".join(f"{k}:{v}" for k, v in sorted(sales_months.items())))
     add()
     add("=== 仓库负载 ===")
     for index, warehouse in enumerate(warehouses):
@@ -3155,6 +3424,15 @@ def write_stats(result: SimulationResult, stock_bills: list[StockBill],
 
     (OUT_DIR / "stats-v2.txt").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
+
+
+def _percentile(values: list[int], ratio: float) -> int:
+    """按最近秩取分位数，用于统计分布。"""
+    ordered = sorted(values)
+    if not ordered:
+        return 0
+    index = min(len(ordered) - 1, max(0, round((len(ordered) - 1) * ratio)))
+    return ordered[index]
 
 
 def _count(values) -> dict[str, int]:

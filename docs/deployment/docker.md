@@ -164,7 +164,7 @@ sudo docker build -f deploy/docker/Dockerfile.ai-sandbox \
   -t erp-ai-sandbox:local .
 ```
 
-后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。构建需要访问基础镜像及 Python 依赖，沙箱专用网络和资源限制应在目标环境验证。使用已有数据库时，应单独确认 `demand_forecast_result` 与 `demand_forecast_task` 结构并制定升级、备份方案，不用空库初始化脚本覆盖存量数据。
+后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。构建需要访问基础镜像及 Python 依赖，沙箱专用网络和资源限制应在目标环境验证。镜像固定 `numpy 1.26.4`、`pandas 2.2.3`、`scipy 1.17.1`、`lightgbm 4.5.0`；LightGBM 预测依赖这些版本，升级前先用回测确认结果。使用已有数据库时，应单独确认 `demand_forecast_result` 与 `demand_forecast_task` 结构并制定升级、备份方案，不用空库初始化脚本覆盖存量数据。
 
 ### 可选：启用 AI
 

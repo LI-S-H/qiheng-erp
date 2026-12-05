@@ -36,7 +36,7 @@ public class ForecastService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Logger log = LoggerFactory.getLogger(ForecastService.class);
     private static final String DATA_VERSION = "sales-out-confirmed-v1";
-    private static final Set<String> METHODS = Set.of("MOVING_AVERAGE", "HOLT", "SEASONAL_NAIVE", "CROSTON");
+    private static final Set<String> METHODS = ForecastMethod.codes();
     private final ForecastMapper mapper;
     private final ForecastAlgorithmRunner runner;
     private final PythonSandboxRuntime runtime;
@@ -200,8 +200,8 @@ public class ForecastService {
                                     }
                                     sandbox = runtime.openSession(taskId);
                                 }
-                                var result = runner.run(sandbox, methodHistory(input, method, horizon).stream().map(ForecastModels.Point::quantity).toList(),
-                                        method, horizon);
+                                var points = methodHistory(input, method, horizon);
+                                var result = runAlgorithm(sandbox, method, points, horizon);
                                 value = new CacheValue(result, OffsetDateTime.now(clock.withZone(BUSINESS_ZONE)));
                                 if ("COMPLETED".equals(result.status())) {
                                     writes.add(new ForecastMapper.CacheWrite(key, json.writeValueAsString(value)));
@@ -287,7 +287,7 @@ public class ForecastService {
             limitations.add("最近 30 天历史出库单位不一致，无法展示历史曲线");
         }
         limitations.add("历史无出库的日期按已确认销售出库为零统计，不能代表真实需求为零");
-        limitations.add("预测最多使用最近 " + historyDays + " 个完整自然日的已确认销售出库，销售退货未抵减");
+        limitations.add("预测查询最多使用最近 " + historyDays + " 个完整自然日，各算法只使用其训练窗口；销售退货未抵减");
         return new Input(selection, product, warehouse, history, List.copyOf(limitations), DATA_VERSION,
                 cutoff, List.copyOf(matching));
     }
@@ -338,12 +338,20 @@ public class ForecastService {
     }
 
     private int trainingDays(String method) {
-        return switch (method) {
-            case "MOVING_AVERAGE", "SEASONAL_NAIVE" -> 7;
-            case "HOLT" -> 90;
-            case "CROSTON" -> 180;
-            default -> throw new IllegalArgumentException("预测算法无效");
-        };
+        return ForecastMethod.fromCode(method).trainingDays();
+    }
+
+    /** LightGBM 需要日期生成星期特征；其余算法继续只用数量序列。 */
+    private ForecastAlgorithmResult runAlgorithm(PythonSandboxSession sandbox, String method,
+                                                  List<ForecastModels.Point> points, int horizon) throws IOException {
+        List<BigDecimal> history = points.stream().map(ForecastModels.Point::quantity).toList();
+        ForecastMethod selected = ForecastMethod.fromCode(method);
+        if (selected == ForecastMethod.LIGHTGBM) {
+            return runner.runWithDates(sandbox, history,
+                    points.stream().map(ForecastModels.Point::date).toList(),
+                    method, horizon, selected.trainingDays());
+        }
+        return runner.run(sandbox, history, method, horizon);
     }
 
     private String cacheKey(Input input, String method, int horizon) {
@@ -351,7 +359,9 @@ public class ForecastService {
             String value = json.writeValueAsString(List.of(DATA_VERSION, ForecastAlgorithmRunner.ALGORITHM_VERSION,
                     input.selection().productId(), input.selection().scope(),
                     input.selection().warehouseId() == null ? "ALL" : input.selection().warehouseId(),
-                    input.product().unitName(), method, horizon, methodHistory(input, method, horizon)));
+                    input.product().unitName(), ForecastMethod.fromCode(method).trainingDays(),
+                    ForecastMethod.fromCode(method).cacheVersion(),
+                    method, horizon, methodHistory(input, method, horizon)));
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (JsonProcessingException | NoSuchAlgorithmException error) {
             throw new IllegalStateException("无法生成预测输入标识", error);

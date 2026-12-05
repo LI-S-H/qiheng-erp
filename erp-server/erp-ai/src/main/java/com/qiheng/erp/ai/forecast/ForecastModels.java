@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -12,10 +13,15 @@ import java.util.Map;
 public final class ForecastModels {
     private ForecastModels() {}
 
-    /** 计算成功也需说明被隐藏的历史曲线，避免用户误以为没有历史数据。 */
+    /** 计算成功时同时说明隐藏的历史曲线与算法限制，避免用户误解结果。 */
     static String chartReason(ObjectResult item, MethodResult method) {
         if ("COMPLETED".equals(item.status())) {
-            return item.limitations().stream().filter(note -> note.contains("无法展示历史曲线")).findFirst().orElse(null);
+            var reasons = new ArrayList<String>();
+            item.limitations().stream().filter(note -> note.contains("无法展示历史曲线")).forEach(reasons::add);
+            if (method != null) {
+                method.limitations().stream().filter(note -> !reasons.contains(note)).forEach(reasons::add);
+            }
+            return reasons.isEmpty() ? null : String.join("；", reasons);
         }
         var reasons = method != null && !method.limitations().isEmpty() ? method.limitations() : item.limitations();
         return reasons.isEmpty() ? null : reasons.getFirst();

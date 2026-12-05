@@ -8,7 +8,9 @@ const { chromium, expect } = require('playwright/test');
 const source = fs.readFileSync(path.resolve(__dirname, '../src/modules/dashboard/api.ts'), 'utf8');
 const block = source.slice(source.indexOf('function formatMockDateTime'), source.indexOf('function normalizeMetric'));
 const fixture = JSON.parse(vm.runInNewContext(`${ts.transpile(block, { target: ts.ScriptTarget.ES2022 })}\nJSON.stringify({overview:mockOverview,inventory:mockInventoryStatus})`, { Date }));
-const output = path.resolve(__dirname, '../../docs/testing/evidence/forecast-20261203');
+const output = process.env.FORECAST_QA_OUTPUT
+  ? path.resolve(process.env.FORECAST_QA_OUTPUT)
+  : path.resolve(__dirname, '../../docs/testing/evidence/forecast-20261203');
 fs.mkdirSync(output, { recursive: true });
 
 (async () => {
@@ -40,7 +42,7 @@ fs.mkdirSync(output, { recursive: true });
       const references = body.objects.map((item,i) => {
         const taskId = `${calls.length}-${i}`;
         const points = (start, count) => Array.from({length:count}, (_, day) => ({ date:new Date(Date.UTC(2026,10,start+day)).toISOString().slice(0,10), quantity:5+i }));
-        tasks.set(taskId, failTasks || (partialFailure && i === 1) ? { status:'FAILED', message:'计算失败，请重试' } : { status:'COMPLETED',result:{status:'COMPLETED',dataCutoff:'2026-12-01',objects:[{ ...item,productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,warehouseId:item.warehouseId || null,warehouseName:item.warehouseId?'测试仓库':null,warehouseStatus:item.warehouseId?0:null,unitName:'件',status:'COMPLETED',history:longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],forecast:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],backtest:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},reason:null}]}});
+        tasks.set(taskId, failTasks || (partialFailure && i === 1) ? { status:'FAILED', message:'计算失败，请重试' } : { status:'COMPLETED',result:{status:'COMPLETED',dataCutoff:'2026-12-01',objects:[{ ...item,productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,warehouseId:item.warehouseId || null,warehouseName:item.warehouseId?'测试仓库':null,warehouseStatus:item.warehouseId?0:null,unitName:'件',status:'COMPLETED',history:body.method === 'HOLT_WINTERS' && i === 0 ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],forecast:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],backtest:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},reason:body.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null}]}});
         return { ...item, taskId };
       });
       return json({ tasks: references });
@@ -139,7 +141,7 @@ fs.mkdirSync(output, { recursive: true });
     await panel.locator('.forecast-tooltip').screenshot({path:path.join(output,'forecast-tooltip-long-name.png')});
     await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
     await expect(panel.locator('.forecast-table tbody tr').first().locator('td').last()).toHaveText('6.00');
-    await expect(panel.locator('.forecast-validation')).toContainText('平均每天相差约 3.42 件');
+    await expect(panel.locator('.forecast-validation')).toContainText('平均每天相差 3.42 件；整体偏低 0.61 件');
     await expect(panel.locator('.forecast-validation p')).toHaveCount(3);
     assert(await panel.evaluate(node => node.getBoundingClientRect().top > document.querySelector('.dashboard-secondary-grid').getBoundingClientRect().bottom));
     await expect(panel).toContainText('已停用');
@@ -156,9 +158,22 @@ fs.mkdirSync(output, { recursive: true });
     assert.equal(calls[3].method, 'SEASONAL_NAIVE');
     assert.equal(calls[3].forceRefresh, false, '切换算法不应继承强制刷新');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
+    await panel.getByRole('combobox').nth(2).click();
+    await page.locator('[data-anchored-select-content]').getByText('Holt-Winters 周季节', { exact:true }).click();
+    await expect.poll(() => calls.length).toBe(5);
+    assert.equal(calls[4].method, 'HOLT_WINTERS');
+    await expect(panel.locator('.forecast-validation-line').filter({hasText:'负数预测截断为零'})).toBeVisible();
+    await expect(panel.locator('.forecast-validation-line').filter({hasText:'负数预测截断为零'})).toContainText('无法展示历史曲线');
+    await panel.screenshot({path:path.join(output,'forecast-holt-winters.png')});
+    await panel.locator('.forecast-validation-line').filter({hasText:'负数预测截断为零'}).screenshot({path:path.join(output,'forecast-holt-winters-note.png')});
+    await panel.getByRole('combobox').nth(2).click();
+    await page.locator('[data-anchored-select-content]').getByText('TSB 间歇需求', { exact:true }).click();
+    await expect.poll(() => calls.length).toBe(6);
+    assert.equal(calls[5].method, 'TSB');
+    await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     longTasks = true;
     await panel.getByRole('button',{name:'重新计算'}).click();
-    await expect.poll(() => calls.length).toBe(5);
+    await expect.poll(() => calls.length).toBe(7);
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     await assertEvenLabels(panel.locator('.forecast-trend-chart'), 60);
     await expect(panel.locator('.forecast-trend-chart .dashboard-trend-labels text').first()).toHaveText('11-02');

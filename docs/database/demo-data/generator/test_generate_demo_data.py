@@ -27,6 +27,27 @@ def make_product(product_id: int, parent_name: str = "乳制品", monthly: int =
     )
 
 
+class PackUnitTest(unittest.TestCase):
+    def test_pack_variant_switches_to_group_and_scales_values(self):
+        unit, pack_size, price, sale, safety, monthly = g.apply_pack_unit(
+            "瓶", "500ml/瓶×3装", 459, 656, 44, 300)
+        self.assertEqual(unit, "组")
+        self.assertEqual(pack_size, 3)
+        self.assertEqual(price, 1377)
+        self.assertEqual(sale, 1968)
+        self.assertEqual(safety, 15)
+        self.assertEqual(monthly, 100)
+
+    def test_two_pack_and_base_spec(self):
+        unit, pack_size, price, sale, safety, monthly = g.apply_pack_unit(
+            "盒", "750g/盒×2装", 100, 150, 10, 51)
+        self.assertEqual((unit, pack_size), ("组", 2))
+        self.assertEqual((price, sale), (200, 300))
+        self.assertEqual((safety, monthly), (5, 26))
+        base = g.apply_pack_unit("瓶", "500ml/瓶", 459, 656, 44, 300)
+        self.assertEqual(base, ("瓶", 1, 459, 656, 44, 300))
+
+
 class DemandTierTest(unittest.TestCase):
     def setUp(self):
         self.products = [make_product(index) for index in range(2000)]

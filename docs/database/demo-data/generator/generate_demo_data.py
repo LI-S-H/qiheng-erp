@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import sys
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -602,10 +603,11 @@ class Product:
     barcode: str
     price_cents: int               # 参考采购价（分）
     sale_price_cents: int          # 参考销售价（分）
-    safety_stock: int              # 件
-    monthly_demand: int            # 月均销量（件）
+    safety_stock: int              # 销售单位
+    monthly_demand: int            # 月均销量（销售单位）
     seasonal: dict[int, float]     # 月份季节系数
     warehouses: list[int]          # 库存仓库索引
+    pack_size: int = 1             # 销售单位包含的基础单位数；1 表示按基础单位销售
     demand_tier: str = "B"         # 销售频次档位：A 高频、B 中频、C 低频
     slow_mover: bool = False       # 慢销商品：出库频次显著低于档位
     zero_sales: bool = False       # 整窗零销商品：用于死库存与冷启动演示
@@ -887,6 +889,26 @@ def build_customers(warehouses: list[Warehouse]) -> list[Customer]:
     return result
 
 
+PACK_SPEC_PATTERN = re.compile(r"×([23])装$")
+
+
+def apply_pack_unit(unit: str, specification: str, price_cents: int, sale_cents: int,
+                    safety_stock: int, monthly_demand: int) -> tuple[str, int, int, int, int, int]:
+    """把 ×2/×3 包装规格商品改为按组销售，并换算价格、安全库存和月需求。
+
+    规格只描述包装，单位统一为“组”；数量、价格、库存和预测都按组计算，
+    不再让订单出现“单位瓶、规格三瓶装”的冲突。
+    """
+    match = PACK_SPEC_PATTERN.search(specification)
+    if match is None:
+        return unit, 1, price_cents, sale_cents, safety_stock, monthly_demand
+    pack_size = int(match.group(1))
+    return ("组", pack_size,
+            price_cents * pack_size, sale_cents * pack_size,
+            max(1, round(safety_stock / pack_size)),
+            max(1, round(monthly_demand / pack_size)))
+
+
 def build_products(seeds: list[ProductSeed], categories: list[Category]) -> list[Product]:
     category_by_id = {c.id: c for c in categories}
     parent_by_id = {c.id: c for c in categories if c.parent_id == 0}
@@ -906,7 +928,7 @@ def build_products(seeds: list[ProductSeed], categories: list[Category]) -> list
             continue
         price_low, price_high = profile["price"]
         monthly_low, monthly_high = profile["monthly"]
-        unit, specs = SUB_SPECS.get(category.name, (profile["unit"], profile["specs"]))
+        base_unit, specs = SUB_SPECS.get(category.name, (profile["unit"], profile["specs"]))
         # 品牌 × 修饰 × 规格的笛卡尔积打乱后取用，保证同分类商品名不重复。
         flavors = ["", "精选", "家庭装", "经典", "优选", "经济装", "量贩装",
                    "便携装", "礼盒装", "升级款"]
@@ -950,6 +972,9 @@ def build_products(seeds: list[ProductSeed], categories: list[Category]) -> list
                       "蔬菜与豆制品": (10, 50), "医药用品": (3, 15), "蛋类": (10, 40),
                       "杂志": (1, 6)}[parent_by_id[category.parent_id].name]
             safety_stock = rng.randint(safety[0], safety[1])
+            # 包装规格商品按组销售：价格按组放大，库存、安全库存和月需求按组缩小。
+            unit, pack_size, price_cents, sale_cents, safety_stock, monthly = apply_pack_unit(
+                base_unit, spec, price_cents, sale_cents, safety_stock, monthly)
             # 仓库分配：70% 单仓，22% 双仓，8% 三仓；主仓按区域权重分配，刻意保留仓库负载差异。
             warehouse_count = 1 if rng.random() < 0.70 else (2 if rng.random() < 0.75 else 3)
             primary = weighted_pick(range(len(WAREHOUSE_DEFS)), [0.32, 0.24, 0.18, 0.15, 0.11])
@@ -973,6 +998,7 @@ def build_products(seeds: list[ProductSeed], categories: list[Category]) -> list
                 monthly_demand=monthly,
                 seasonal=seasonal,
                 warehouses=warehouses,
+                pack_size=pack_size,
             ))
     if len(result) != 1560:
         raise ValueError(f"商品生成数量错误：{len(result)}")
@@ -2061,7 +2087,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
         line_total = qty * order.lines[0].unit_price
         status = weighted_pick(
             ["DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED", "CANCELLED"],
-            [0.24, 0.15, 0.12, 0.14, 0.27, 0.08])
+            [0.27, 0.15, 0.12, 0.14, 0.24, 0.08])
         created_day = order.fully_received_at.date() + timedelta(days=rng.randint(5, 45)) if order.fully_received_at else WINDOW_END
         created_day = max(WINDOW_START, min(created_day, WINDOW_END - timedelta(days=2)))
         expected = max(TODAY + timedelta(days=rng.randint(2, 20)), created_day + timedelta(days=5))
@@ -2112,7 +2138,7 @@ def simulate(products: list[Product], relations: dict[int, list[SupplyRelation]]
         wi = order.warehouse_index
         status = weighted_pick(
             ["DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED", "CANCELLED"],
-            [0.24, 0.15, 0.12, 0.14, 0.27, 0.08])
+            [0.27, 0.15, 0.12, 0.14, 0.24, 0.08])
         qty = max(1, int(line.outbound_qty * rng.uniform(0.03, 0.10)))
         if qty < 1:
             continue
@@ -2547,6 +2573,14 @@ def expire_stale_pending_bills(result: SimulationResult) -> None:
     退货单为 APPROVED 且 processed_qty=0。PARTIAL_* 状态后端不允许取消，保持原样。
     """
     cutoff = WINDOW_END - timedelta(days=19)
+
+    # 超 20 天仍未提交/未审核的采购单按业务规则取消，避免长期挂起。
+    for order in result.purchase_orders:
+        if order.status in ("DRAFT", "SUBMITTED") and order.created_at.date() < cutoff:
+            order.status = "CANCELLED"
+            order.cancelled_at = order.created_at + timedelta(days=20)
+            order.cancel_reason = "超过 20 天未提交或未审核，按业务规则取消"
+            order.cancel_affects_score = 0
 
     def return_cancellable(return_order) -> bool:
         return (return_order is not None

@@ -13,13 +13,13 @@
 | `product_name` | `varchar(200)` | 否 | — | 产品名称 |
 | `category_id` | `bigint` | 是 | NULL | 产品分类ID |
 | `brand_name` | `varchar(100)` | 否 | '' | 品牌名称 |
-| `unit_name` | `varchar(32)` | 否 | '件' | 单位名称 |
+| `unit_name` | `varchar(32)` | 否 | '件' | 销售/库存单位；数量、价格、库存和预测均按此单位计算 |
 | `quantity_precision` | `tinyint` | 否 | '0' | 数量小数位：0-2，离散单位通常为0 |
-| `specification` | `varchar(255)` | 否 | '' | 规格型号 |
+| `specification` | `varchar(255)` | 否 | '' | 包装规格；仅用于展示，不参与数量或价格换算 |
 | `barcode` | `varchar(64)` | 是 | NULL | 条码 |
-| `reference_purchase_price` | `bigint` | 否 | `0` | 参考采购价，按分存储 |
-| `reference_sale_price` | `bigint` | 否 | `0` | 参考销售价，按分存储 |
-| `safety_stock_qty` | `bigint` | 否 | '0' | 安全库存数量，按100倍整数存储，例如12.50存1250 |
+| `reference_purchase_price` | `bigint` | 否 | `0` | 参考采购价，按销售单位、分存储 |
+| `reference_sale_price` | `bigint` | 否 | `0` | 参考销售价，按销售单位、分存储 |
+| `safety_stock_qty` | `bigint` | 否 | '0' | 安全库存数量，按销售单位 ×100 存储，例如12.50存1250 |
 | `status` | `tinyint` | 否 | '1' | 状态：1启用，0禁用 |
 | `create_time` | `datetime` | 否 | CURRENT_TIMESTAMP | 创建时间 |
 | `update_time` | `datetime` | 否 | CURRENT_TIMESTAMP / ON UPDATE CURRENT_TIMESTAMP | 更新时间 |

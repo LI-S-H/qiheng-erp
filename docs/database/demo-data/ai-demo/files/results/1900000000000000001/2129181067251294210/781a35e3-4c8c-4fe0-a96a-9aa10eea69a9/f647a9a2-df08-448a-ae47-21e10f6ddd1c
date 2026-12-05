@@ -1,0 +1,12 @@
+处理方式 {'REFUND': 175}
+仓库 {'上海浦东中心仓': 51, '广州白云分拨仓': 46, '北京顺义北仓': 30, '成都双流西仓': 27, '武汉江夏南仓': 21}
+                    Top商品  单商品最大占比%  客户数
+reason_code                             
+DAMAGED           P000694      7.96   30
+NO_LONGER_NEEDED  P000899     12.75   42
+OTHER             P001154     18.30   13
+QUALITY_ISSUE     P000783      9.77   31
+QUANTITY_ERROR    P001236     16.96   14
+SPEC_MISMATCH     P001152     32.67    9
+WRONG_ITEM        P001042     12.85   18
+原因金额合计 13845.21

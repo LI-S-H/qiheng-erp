@@ -23,11 +23,11 @@ DEFAULT_AI_DIR = BASE_DIR.parent / "ai-demo"
 
 EXPECTED = {
     "ai_conversation": 6,
-    "ai_message": 109,
-    "ai_agent_trace": 1047,
-    "ai_dataset": 51,
-    "ai_analysis_result": 50,
-    "ai_report": 4,
+    "ai_message": 119,
+    "ai_agent_trace": 1119,
+    "ai_dataset": 61,
+    "ai_analysis_result": 64,
+    "ai_report": 3,
     "ai_agent_experience": 117,
     "ai_agent_experience_summary": 2,
     "ai_data_table_relation": 29,

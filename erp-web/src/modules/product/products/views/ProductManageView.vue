@@ -53,8 +53,7 @@ const statusFilterOptions = [
   { value: 1, label: '启用' },
   { value: 0, label: '停用' },
 ];
-const unitOptions = ['件', '箱', '盒', '包', '瓶', '卷', '本', '卡', '个', 'kg'];
-const unitSelectOptions = unitOptions.map(unit => ({ value: unit, label: unit }));
+const unitOptions = ['件', '箱', '盒', '包', '瓶', '袋', '罐', '桶', '组', '支', '提', '板', '副', '杯', '把', '卷', '本', '卡', '个', 'kg'];
 const uncategorizedValue = '__uncategorized__';
 const categoryBadgePalette = [
   'border-sky-200 bg-sky-50 text-sky-700',
@@ -97,6 +96,13 @@ const query = reactive<ProductQuery>({
 const form = reactive<ProductFormPayload>({
   productName: '', categoryId: null, brandName: '', unitName: '件', specification: '', barcode: null,
   quantityPrecision: 0, referencePurchasePrice: 0, referenceSalePrice: 0, safetyStockQty: 0, status: 1, remark: '',
+});
+// 单位允许历史数据或后续新增口径；当前值不在预置列表时也要能正常显示和保存。
+const unitSelectOptions = computed(() => {
+  const units = [...unitOptions];
+  const current = form.unitName?.trim();
+  if (current && !units.includes(current)) units.push(current);
+  return units.map(unit => ({ value: unit, label: unit }));
 });
 const formErrors = reactive<Record<string, string>>({});
 const confirmState = reactive({

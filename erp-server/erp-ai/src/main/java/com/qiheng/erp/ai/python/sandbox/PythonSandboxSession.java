@@ -93,11 +93,6 @@ public final class PythonSandboxSession implements AutoCloseable {
         return artifacts;
     }
 
-    /** 列出沙箱输入目录中的文件；用于确认已准备的数据集是否还在。 */
-    public synchronized List<SandboxArtifact> listInputs() throws IOException {
-        return listArtifacts(INPUT_DIRECTORY);
-    }
-
     /**
      * 判断沙箱输入目录中是否仍有指定文件；只查存在性，不读取内容。
      *

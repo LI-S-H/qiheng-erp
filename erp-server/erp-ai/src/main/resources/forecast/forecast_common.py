@@ -6,7 +6,7 @@ import math
 from decimal import Decimal, ROUND_HALF_UP
 
 VERSION = 'forecast-v3'
-TRAINING_WINDOWS = {'NAIVE': 1, 'MOVING_AVERAGE': 7, 'SEASONAL_NAIVE': 7, 'HOLT': 90, 'CROSTON': 180}
+TRAINING_WINDOWS = {'MOVING_AVERAGE': 7, 'SEASONAL_NAIVE': 7, 'HOLT': 90, 'CROSTON': 180}
 
 
 def _backtest(values, horizon):

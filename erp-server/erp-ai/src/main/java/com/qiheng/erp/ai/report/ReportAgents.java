@@ -175,22 +175,6 @@ public final class ReportAgents {
         }
     }
 
-    /** 兼容旧入口，新的任务流程使用 Task 维持上下文。 */
-    public String writeReport(String input, String previousContent, Object review,
-                              AgentToolContext identity) throws Exception {
-        String request = input;
-        if (review != null) {
-            request += "\n上一版报告：\n" + previousContent + "\n审核意见：\n" + mapper.writeValueAsString(review);
-        }
-        try (Task task = openTask(identity)) {
-            var output = task.write(request, null);
-            if (output instanceof ReportWriterOutputConverter.Completed completed) {
-                return completed.content();
-            }
-            throw new IllegalStateException("报告所需资料不可用");
-        }
-    }
-
     /** 保留旧图接口，内部转换为新的审核结构。 */
     public ReportGraph.Review review(Map<String, Object> material, AgentToolContext identity) throws Exception {
         try (Task task = openTask(identity)) {

@@ -84,7 +84,7 @@ onBeforeUnmount(() => observer?.disconnect());
 <template>
   <div ref="host" class="dashboard-trend-chart-wrap forecast-trend-chart" tabindex="0" role="group" aria-label="销量预测趋势图，使用左右方向键查看每日数据" @mousemove="move" @mouseleave="cursor = null" @blur="cursor = null" @keydown="key">
     <svg class="dashboard-trend-chart" :viewBox="`0 0 ${width} ${height}`" :width="width" :height="height" role="img" aria-label="历史销量与预测数量">
-      <g class="dashboard-grid-lines"><template v-for="n in 5" :key="n"><line :x1="left" :x2="right" :y1="y((n - 1) * max / 4)" :y2="y((n - 1) * max / 4)" /><text :x="left - 10" :y="y((n - 1) * max / 4) + 4" text-anchor="end">{{ Number(((n - 1) * max / 4).toFixed(2)) }}</text></template></g>
+      <g class="dashboard-grid-lines"><text :x="left - 10" y="8" text-anchor="end" class="forecast-axis-title">数量</text><template v-for="n in 5" :key="n"><line :x1="left" :x2="right" :y1="y((n - 1) * max / 4)" :y2="y((n - 1) * max / 4)" /><text :x="left - 10" :y="y((n - 1) * max / 4) + 4" text-anchor="end">{{ Number(((n - 1) * max / 4).toFixed(2)) }}</text></template></g>
       <line v-if="dates.some(date => date > cutoff)" :x1="x(dates.findIndex(date => date > cutoff))" :x2="x(dates.findIndex(date => date > cutoff))" :y1="top" :y2="bottom" stroke="#9aa9b8" stroke-dasharray="3 4" />
       <template v-for="(item, index) in objects" :key="`${item.productId}-${item.warehouseId}`">
         <path v-if="item.history.length" class="dashboard-trend-line" :stroke="colors[index]" :d="linePath(item.history)" />
@@ -104,7 +104,7 @@ onBeforeUnmount(() => observer?.disconnect());
 </template>
 
 <style scoped>
-.forecast-trend-chart { margin: 0; }
+.forecast-trend-chart { margin: 12px 0 0; }
 .forecast-tooltip-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 4px 0; color: #78859a; }
 .forecast-tooltip-name { min-width: 0; overflow-wrap: anywhere; }.forecast-tooltip-name i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: middle; }
 .forecast-tooltip-row b { color: #26354a; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }

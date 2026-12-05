@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import AnchoredSelect from '@/components/common/AnchoredSelect.vue';
 import RemoteSearchSelect, { type RemoteSearchOption } from '@/components/common/RemoteSearchSelect.vue';
 import { Button } from '@/components/ui/button';
@@ -8,26 +9,20 @@ import { getApiErrorMessage } from '@/api/http';
 import { listProducts } from '@/modules/product/products/api';
 import { listWarehouses } from '@/modules/warehouse/warehouses/api';
 import { useAuthStore } from '@/modules/auth/stores/authStore';
+import { useDashboardForecastStore, type DashboardForecastSelection } from '@/stores/dashboardForecastStore';
 import DashboardForecastChart from './DashboardForecastChart.vue';
-import { getDashboardForecast } from '../forecast-api';
-import { buildForecastRequest, describeForecastBacktest, forecastUnitsComparable, type ForecastMethod, type ForecastObjectRequest, type ForecastChartResponse, type ForecastChartObject } from '../forecast-contract';
+import { describeForecastBacktest, forecastUnitsComparable, type ForecastMethod, type ForecastChartObject } from '../forecast-contract';
 
-type Selection = ForecastObjectRequest & { productLabel: string; warehouseLabel: string };
 const authStore = useAuthStore();
+const forecastStore = useDashboardForecastStore();
+const { selections, method, days, result, error, busy, hasRun, fetchedAt } = storeToRefs(forecastStore);
 const canForecast = computed(() => ['dashboard:overview:query', 'product:query', 'warehouse:query'].every(code => authStore.hasPermission(code)));
-const selections = ref<Selection[]>([]);
 const product = ref('');
 const productLabel = ref('');
 const warehouse = ref('all');
 const warehouseLabel = ref('全部仓库');
-const method = ref<ForecastMethod>('MOVING_AVERAGE');
-const days = ref(30);
-const result = ref<ForecastChartResponse | null>(null);
-const error = ref('');
-const busy = ref(false);
-const hasRun = ref(false);
-let sequence = 0;
 const colors = ['#3575ca', '#15977f', '#d89432'];
+const fetchedAtText = computed(() => fetchedAt.value ? new Date(fetchedAt.value).toLocaleString('zh-CN', { hour12: false }) : '');
 const algorithmLimitations = computed(() => {
   const parts = (result.value?.objects ?? [])
     .filter(item => item.status === 'COMPLETED')
@@ -58,43 +53,18 @@ async function warehouseOptions(keyword: string): Promise<RemoteSearchOption[]> 
   } catch (e) { error.value = getApiErrorMessage(e) || '仓库查询失败，请检查权限后重试'; return []; }
 }
 function addSelection() {
-  const next: Selection = warehouse.value === 'all'
+  const next: DashboardForecastSelection = warehouse.value === 'all'
     ? { productId: product.value, productLabel: productLabel.value, warehouseScope: 'ALL', warehouseLabel: '全部仓库' }
     : { productId: product.value, productLabel: productLabel.value, warehouseScope: 'SPECIFIC', warehouseId: warehouse.value, warehouseLabel: warehouseLabel.value };
   try {
-    buildForecastRequest([...selections.value, next], method.value, days.value);
-    selections.value.push(next);
-    error.value = '';
+    forecastStore.addSelection(next);
   } catch (e) { error.value = e instanceof Error ? e.message : '请选择预测对象'; }
 }
-function removeSelection(index: number) { selections.value.splice(index, 1); }
-// 条件改变后不能展示旧结果；序号阻止迟到的响应覆盖当前选择。
-function invalidateResult() { sequence++; busy.value = false; result.value = null; error.value = ''; }
-watch([selections, days], () => { invalidateResult(); hasRun.value = false; }, { deep: true });
-watch(method, () => { const shouldRun = hasRun.value; invalidateResult(); hasRun.value = false; if (shouldRun && selections.value.length) void calculate(false); });
-onBeforeUnmount(() => { sequence++; });
-async function calculate(forceRefresh = false) {
-  try {
-    const request = buildForecastRequest(selections.value, method.value, Number(days.value), forceRefresh);
-    const current = ++sequence;
-    busy.value = true;
-    error.value = '';
-    try {
-      const response = await getDashboardForecast(request, () => current === sequence);
-      if (current === sequence) {
-        result.value = { ...response, objects: response.objects.map(item => {
-          const selected = selections.value.find(entry => entry.productId === item.productId && entry.warehouseScope === item.warehouseScope
-            && (entry.warehouseId ?? null) === item.warehouseId);
-          return { ...item, productName: item.productName || selected?.productLabel || '',
-            warehouseName: item.warehouseName || selected?.warehouseLabel || null };
-        }) };
-        hasRun.value = response.objects.some(item => item.status === 'COMPLETED' || item.status === 'PARTIAL');
-      }
-    } catch (e) {
-      if (current === sequence) { result.value = null; error.value = getApiErrorMessage(e) || '预测暂时不可用，请稍后重试'; }
-    } finally { if (current === sequence) busy.value = false; }
-  } catch (e) { error.value = e instanceof Error ? e.message : '请检查预测条件'; }
-}
+function removeSelection(index: number) { forecastStore.removeSelection(index); }
+// 条件改变后不能展示旧结果；store 内部序号阻止迟到的响应覆盖当前选择。
+watch([selections, days], () => { forecastStore.invalidateResult(); hasRun.value = false; }, { deep: true });
+watch(method, () => { const shouldRun = hasRun.value; forecastStore.invalidateResult(); hasRun.value = false; if (shouldRun && selections.value.length) void calculate(false); });
+function calculate(forceRefresh = false) { void forecastStore.calculate(forceRefresh); }
 const chartDates = computed(() => [...new Set(result.value?.objects.flatMap(item => [...item.history, ...item.forecast].map(point => point.date)) ?? [])].sort());
 const mixedUnits = computed(() => {
   const units = result.value?.objects.filter(item => item.history.length || item.forecast.length).map(item => item.unitName) ?? [];
@@ -103,7 +73,8 @@ const mixedUnits = computed(() => {
 function quantity(item: ForecastChartObject, date: string) {
   const value = [...item.history, ...item.forecast].find(point => point.date === date)?.quantity;
   if (value === undefined) return '—';
-  return date > (result.value?.dataCutoff ?? '') ? value.toFixed(2) : String(value);
+  const text = date > (result.value?.dataCutoff ?? '') ? value.toFixed(2) : String(value);
+  return item.unitName ? `${text} ${item.unitName}` : text;
 }
 </script>
 
@@ -129,11 +100,11 @@ function quantity(item: ForecastChartObject, date: string) {
     <p v-if="!result && !busy" class="forecast-empty">选择商品与仓库范围后，开始预测</p>
     <p v-if="busy" class="forecast-empty" aria-live="polite">正在计算预测，请稍候…</p>
     <template v-if="result && !busy">
-      <p v-if="result.dataCutoff" class="forecast-note">预测计算时的历史快照，截至 {{ result.dataCutoff }} · 实线为历史，虚线为预测</p>
-      <p v-if="mixedUnits" class="forecast-error" role="status">对比对象单位不一致，无法在同一坐标轴展示；请移除不同单位的对象。</p>
-      <template v-if="chartDates.length && !mixedUnits">
+      <p v-if="result.dataCutoff" class="forecast-note">预测计算时的历史快照，截至 {{ result.dataCutoff }}<template v-if="fetchedAtText"> · 上次预测 {{ fetchedAtText }}</template> · 实线为历史，虚线为预测</p>
+      <p v-if="mixedUnits && chartDates.length" class="forecast-unit-note" role="status">对比对象单位不一致，图表按数量趋势展示，表格按各商品单位展示。</p>
+      <template v-if="chartDates.length">
         <DashboardForecastChart :objects="result.objects" :cutoff="result.dataCutoff" :colors="colors" />
-        <div class="forecast-legend"><span v-for="(item, index) in result.objects" :key="index"><i :style="{ background: colors[index] }" />{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}{{ item.warehouseStatus === 0 ? '（已停用）' : '' }}</span><span>实线：历史　虚线：预测</span></div>
+        <div class="forecast-legend"><span v-for="(item, index) in result.objects" :key="index"><i :style="{ background: colors[index] }" />{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }} · {{ item.unitName }}{{ item.warehouseStatus === 0 ? '（已停用）' : '' }}</span><span>实线：历史　虚线：预测</span></div>
         <div class="dashboard-trend-values-scroll forecast-table" tabindex="0" role="region" aria-label="每日销量与预测数量，左右滚动查看更多日期"><table class="dashboard-trend-values"><thead><tr><th class="dashboard-trend-values__label">日期 / 数量</th><th v-for="date in chartDates" :key="date" :class="{ 'forecast-future': date > result.dataCutoff }">{{ date.slice(-5) }}{{ date > result.dataCutoff ? ' 预测' : '' }}</th></tr></thead><tbody><tr v-for="(item, index) in result.objects" :key="index"><th class="dashboard-trend-values__label" scope="row">{{ item.productName || item.productId }} · {{ item.warehouseName || (item.warehouseScope === 'ALL' ? '全部仓库' : item.warehouseId) }}</th><td v-for="date in chartDates" :key="date">{{ quantity(item, date) ?? '—' }}</td></tr></tbody></table></div>
       </template>
       <div v-if="result.objects.some(item => item.backtest) || algorithmLimitations || result.objects.some(item => item.reason && item.status !== 'COMPLETED')" class="forecast-validation" aria-label="历史验证与算法限制">
@@ -163,7 +134,7 @@ function quantity(item: ForecastChartObject, date: string) {
 .forecast-comparison .forecast-controls label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .forecast-days { min-width: 0; max-width: 100%; }.forecast-days > div { flex-wrap: wrap; }.forecast-days button, .forecast-days small { white-space: nowrap; }
 .forecast-controls--method label.forecast-custom-days { width: 118px; }
-.forecast-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 0; color: #758398; font-size: 12px; }.forecast-legend i { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }.forecast-table { margin: 0; }.forecast-table .forecast-future { background: #edf4ff; }.forecast-note { margin-bottom: 12px; }
+.forecast-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 0; color: #758398; font-size: 12px; }.forecast-legend i { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; }.forecast-table { margin: 0; }.forecast-table .forecast-future { background: #edf4ff; }.forecast-note { margin-bottom: 12px; }.forecast-unit-note { margin: 0 0 10px; color: #8a6d3b; font-size: 12px; line-height: 1.6; }
 .forecast-tick { fill: #758398; font-size: 11px; }
 .forecast-inspection { display: flex; flex-wrap: wrap; gap: 6px 16px; min-height: 26px; padding: 8px 3.75%; color: #52647a; font-size: 12px; }
 .forecast-inspection strong { color: #25364c; }.forecast-inspection i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; }

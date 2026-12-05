@@ -81,7 +81,7 @@ const pass = name => { cases.push(name); console.log('PASS', name); };
     await page.mouse.move(rect.x+rect.width*.36,rect.y+80);await expect(page.locator('[data-dashboard-trend-tooltip]')).toBeVisible();const first=await page.locator('[data-dashboard-trend-tooltip]').boundingBox();
     await page.mouse.move(rect.x+rect.width*.38,rect.y+95);const second=await page.locator('[data-dashboard-trend-tooltip]').boundingBox();assert(Math.abs(second.x-first.x)>2||Math.abs(second.y-first.y)>2);assert.equal(await page.locator('.dashboard-chart-cursor circle').count(),3);await shot('trend-hover');await page.mouse.move(0,0);await expect(page.locator('[data-dashboard-trend-tooltip]')).toHaveCount(0);
     await chart.focus();await page.keyboard.press('End');await expect(page.locator('[data-dashboard-trend-tooltip]')).toBeVisible();await page.keyboard.press('Tab');await expect(page.locator('[data-dashboard-trend-tooltip]')).toHaveCount(0);
-    await page.getByRole('button',{name:'30天',exact:true}).click();await expect(page.locator('.dashboard-trend-values thead th')).toHaveCount(31);assert(await page.locator('.dashboard-trend-labels text').count()>=8);await page.getByRole('button',{name:'7天',exact:true}).click();pass('Tooltip同日期跟随、竖线与三点、键盘定位、30天密集刻度与完整矩阵');
+    await page.locator('.dashboard-trend-panel').getByRole('button',{name:'30天',exact:true}).click();await expect(page.locator('.dashboard-trend-values thead th')).toHaveCount(31);assert(await page.locator('.dashboard-trend-labels text').count()>=8);await page.locator('.dashboard-trend-panel').getByRole('button',{name:'7天',exact:true}).click();pass('Tooltip同日期跟随、竖线与三点、键盘定位、30天密集刻度与完整矩阵');
     for(const todo of fixture.overview.todos){
       await page.getByRole('tab',{name:/^全部/}).click();await page.locator('.dashboard-todo-row').filter({hasText:todo.title}).click();await expect(page.locator('.dashboard-detail-drawer')).toBeVisible();await expect(page.locator('[data-slot=dialog-title]')).toContainText(todo.title);
       for(const record of todo.detail?.items||[]){if(record.documentNo)await expect(page.locator('.dashboard-drawer-body')).toContainText(record.documentNo);if(record.sourceDocumentNo)await expect(page.locator('.dashboard-drawer-body')).toContainText(record.sourceDocumentNo);if(record.productCode)await expect(page.locator('.dashboard-drawer-body')).toContainText(record.productCode);if(record.exceptionNo)await expect(page.locator('.dashboard-drawer-body')).toContainText(record.exceptionNo);}
@@ -131,7 +131,7 @@ const pass = name => { cases.push(name); console.log('PASS', name); };
     for(const width of [1115,390]){
       await page.setViewportSize({width,height:900});
       for(const days of [15,30]){
-        await page.getByRole('button',{name:days+'天',exact:true}).click();await chart.scrollIntoViewIfNeeded();await page.waitForTimeout(120);
+        await page.locator('.dashboard-trend-panel').getByRole('button',{name:days+'天',exact:true}).click();await chart.scrollIntoViewIfNeeded();await page.waitForTimeout(120);
         const axis=await page.locator('.dashboard-trend-labels text').allTextContents();assert.equal(axis[0],fixture.overview.trend.at(-days).date.slice(-5));assert.equal(axis.at(-1),fixture.overview.trend.at(-1).date.slice(-5));
         const geometry=await page.locator('.dashboard-trend-labels text').evaluateAll(nodes=>nodes.map(node=>({text:node.textContent,x:+node.getAttribute('x'),left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right})));for(let i=1;i<geometry.length;i++)assert(geometry[i].left>=geometry[i-1].right+3);
         const chartRect=await chart.boundingBox();
@@ -143,7 +143,7 @@ const pass = name => { cases.push(name); console.log('PASS', name); };
       }
     }
     pass('1115/390在15/30天首末日期保留、刻度与原日期一致、Tooltip四角跟随且不越界');
-    await page.setViewportSize({width:1440,height:900});await page.getByRole('button',{name:'7天',exact:true}).click();await page.locator('.inventory-status-panel').scrollIntoViewIfNeeded();await page.locator('.inventory-status-panel [role=combobox]').click();
+    await page.setViewportSize({width:1440,height:900});await page.locator('.dashboard-trend-panel').getByRole('button',{name:'7天',exact:true}).click();await page.locator('.inventory-status-panel').scrollIntoViewIfNeeded();await page.locator('.inventory-status-panel [role=combobox]').click();
     await page.getByPlaceholder('输入仓库编码或名称').fill('华东');await page.locator('[data-select-option]').filter({hasText:'华东中心仓'}).click();await settled();
     assert(requests.some(request=>request.path==='/dashboard/inventory-status'&&request.query.warehouseId==='1900000000000000301'));assert(requests.some(request=>request.path==='/warehouse/warehouses'&&request.query.warehouseName==='华东'&&request.query.pageSize==='10'));pass('仓库远程搜索10条、明确仓库名参数与warehouseId接口刷新');
     delay=700;failed=true;await page.getByRole('button',{name:'刷新',exact:true}).click();await expect(page.locator('.dashboard-content>[data-list-loading]')).toBeVisible();await expect(page.locator('[data-page-loading]')).toHaveCount(0);await expect(page.getByRole('button',{name:'刷新中',exact:true})).toBeDisabled();await expect(page.locator('.dashboard-refresh-error')).toContainText('上次数据');assert.equal(await page.locator('.dashboard-metric').count(),4);delay=0;failed=false;pass('刷新只复用局部加载、按钮锁定、失败保留旧数据');

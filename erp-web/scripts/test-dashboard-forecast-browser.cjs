@@ -19,7 +19,7 @@ fs.mkdirSync(output, { recursive: true });
   await context.addInitScript(() => { localStorage.setItem('erp_auth_token', 'forecast-qa'); localStorage.setItem('erp_auth_token_name', 'x-erp-session'); });
   const page = await context.newPage();
   const errors = [], calls = [], tasks = new Map();
-  let denied = false, failTasks = false, partialFailure = false, longTasks = false;
+  let denied = false, failTasks = false, partialFailure = false, longTasks = false, mixedUnit = false;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url());
@@ -36,13 +36,14 @@ fs.mkdirSync(output, { recursive: true });
     }
     if (name === '/dashboard/inventory-status') return json(fixture.inventory);
     if (name === '/products') return json({ records: [1,2,3].map(i => ({ productId:String(i),productCode:`P00${i}`,productName:`测试商品${i}${i === 1 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,categoryId:null,status:1,quantityPrecision:0,referencePurchasePrice:'1.00',referenceSalePrice:'2.00',safetyStockQty:0 })),total:3,pageNum:1,pageSize:10 });
+    if (name === '/product/categories') return json([]);
     if (name === '/warehouse/warehouses') return json({ records: [{warehouseId:'11',warehouseCode:'W01',warehouseName:'测试仓库',status:0,version:0}],total:1,pageNum:1,pageSize:10 });
     if (name === '/dashboard/forecast/tasks' && request.method() === 'POST') {
       const body = request.postDataJSON(); calls.push(body);
       const references = body.objects.map((item,i) => {
         const taskId = `${calls.length}-${i}`;
         const points = (start, count) => Array.from({length:count}, (_, day) => ({ date:new Date(Date.UTC(2026,10,start+day)).toISOString().slice(0,10), quantity:5+i }));
-        tasks.set(taskId, failTasks || (partialFailure && i === 1) ? { status:'FAILED', message:'计算失败，请重试' } : { status:'COMPLETED',result:{status:'COMPLETED',dataCutoff:'2026-12-01',objects:[{ ...item,productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,warehouseId:item.warehouseId || null,warehouseName:item.warehouseId?'测试仓库':null,warehouseStatus:item.warehouseId?0:null,unitName:'件',status:'COMPLETED',history:body.method === 'HOLT_WINTERS' && i === 0 ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],forecast:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],backtest:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},reason:body.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null}]}});
+        tasks.set(taskId, failTasks || (partialFailure && i === 1) ? { status:'FAILED', message:'计算失败，请重试' } : { status:'COMPLETED',result:{status:'COMPLETED',dataCutoff:'2026-12-01',objects:[{ ...item,productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,warehouseId:item.warehouseId || null,warehouseName:item.warehouseId?'测试仓库':null,warehouseStatus:item.warehouseId?0:null,unitName:mixedUnit && i === 1 ? '箱' : '件',status:'COMPLETED',history:body.method === 'HOLT_WINTERS' && i === 0 ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],forecast:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],backtest:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},reason:body.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null}]}});
         return { ...item, taskId };
       });
       return json({ tasks: references });
@@ -140,7 +141,7 @@ fs.mkdirSync(output, { recursive: true });
     }), '长名称与预测值不得互相遮挡');
     await panel.locator('.forecast-tooltip').screenshot({path:path.join(output,'forecast-tooltip-long-name.png')});
     await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
-    await expect(panel.locator('.forecast-table tbody tr').first().locator('td').last()).toHaveText('6.00');
+    await expect(panel.locator('.forecast-table tbody tr').first().locator('td').last()).toHaveText('6.00 件');
     await expect(panel.locator('.forecast-validation')).toContainText('平均每天相差 3.42 件；整体偏低 0.61 件');
     await expect(panel.locator('.forecast-validation p')).toHaveCount(3);
     assert(await panel.evaluate(node => node.getBoundingClientRect().top > document.querySelector('.dashboard-secondary-grid').getBoundingClientRect().bottom));
@@ -197,6 +198,25 @@ fs.mkdirSync(output, { recursive: true });
     await expect(panel.locator('.forecast-note')).toHaveCount(0);
     await expect(panel).toContainText('计算失败，请重试');
     failTasks = false;
+    // 单位不一致时不再隐藏图表，只提示纵轴仅作趋势参考。
+    mixedUnit = true;
+    await panel.getByRole('button',{name:'开始预测'}).click();
+    await expect(panel.locator('.forecast-unit-note')).toContainText('单位不一致');
+    await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
+    await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
+    await expect(panel.locator('.forecast-table tbody tr').nth(1)).toContainText('箱');
+    await panel.screenshot({path:path.join(output,'forecast-mixed-units.png')});
+    mixedUnit = false;
+    // 切换页面再返回时，已选对象和上次预测结果必须保留。
+    await page.getByRole('button',{name:'产品中心',exact:true}).click();
+    await page.locator('[data-menu-path="/product/products"]').click();
+    await expect(page.getByRole('heading',{name:'产品档案'})).toBeVisible();
+    await page.getByRole('button',{name:'工作台',exact:true}).click();
+    await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
+    await expect(panel.getByRole('button',{name:'重新计算'})).toBeVisible();
+    await expect(panel.locator('.forecast-chip')).toHaveCount(3);
+    await expect(panel.locator('.forecast-note')).toContainText('上次预测');
+    await expect(panel.locator('.forecast-unit-note')).toContainText('单位不一致');
     await panel.getByRole('combobox').first().click();
     await page.locator('[data-select-option]').filter({hasText:'P001 测试商品1'}).click();
     for (const [width,height] of [[1440,1000],[1115,838],[390,844],[320,800]]) {

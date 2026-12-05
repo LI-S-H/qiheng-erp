@@ -3,6 +3,7 @@ import { AUTH_TOKEN_NAME_STORAGE_KEY, AUTH_TOKEN_STORAGE_KEY } from '@/shared/co
 import { getCurrentUserApi, loginApi, logoutApi } from '../api';
 import type { CurrentUser, LoginRequest } from '../types';
 import { useDashboardOverviewStore } from '@/stores/dashboardOverviewStore';
+import { useDashboardForecastStore } from '@/stores/dashboardForecastStore';
 
 interface AuthState {
   token: string;
@@ -29,6 +30,7 @@ export const useAuthStore = defineStore('auth', {
     async login(payload: LoginRequest) {
       const loginResult = await loginApi(payload);
       useDashboardOverviewStore().reset();
+      useDashboardForecastStore().reset();
       this.token = loginResult.token;
       this.tokenName = loginResult.tokenName || 'satoken';
       this.user = loginResult.user;
@@ -50,6 +52,7 @@ export const useAuthStore = defineStore('auth', {
     async logout() {
       // 注销请求发出前即隐藏原账号的业务数据，不能等待网络完成才清空。
       useDashboardOverviewStore().reset();
+      useDashboardForecastStore().reset();
       if (this.token) {
         await logoutApi().catch(() => undefined);
       }
@@ -59,6 +62,7 @@ export const useAuthStore = defineStore('auth', {
 
     clearSession() {
       useDashboardOverviewStore().reset();
+      useDashboardForecastStore().reset();
       this.token = '';
       this.tokenName = 'satoken';
       this.user = null;

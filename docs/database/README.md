@@ -3,6 +3,7 @@
 - [数据库结构](schema/README.md)：40 张表的字段、默认值、主键、索引和检查约束。
 - [数据库业务关系](relations.md)：主数据、业务单据、库存和 AI 表之间的逻辑关联。
 - [空测试库初始化](init/README.md)：建表 SQL、系统测试数据、导入步骤及验证范围。
+- [增量脚本与历史结构](sql/README.md)：经验任务表、删列脚本及历史结构快照说明。
 - [模拟数据](demo-data/README.md)：可选的业务演示数据、检查和 Redis 编号同步。
 - [数据库开发约定](database-design-conventions.md)：开发规范；实际结构以当前建表文件为准。
 

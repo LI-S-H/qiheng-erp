@@ -158,7 +158,7 @@ class ExperienceMergeServiceTest {
 
     private static AiExperience item(Long id, String text) {
         return new AiExperience().setId(id).setAgentType("MAIN").setExperienceText(text)
-                .setStatus("PUBLISHED").setDeleted(0);
+                .setStatus("PUBLISHED");
     }
 
     private static ChatResponse response(String text) {

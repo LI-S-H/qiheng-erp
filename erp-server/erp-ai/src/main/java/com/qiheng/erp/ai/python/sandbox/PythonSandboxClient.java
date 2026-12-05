@@ -33,8 +33,10 @@ final class PythonSandboxClient {
     private final BaseSandbox sandbox;
     private final ObjectMapper mapper;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    private ContainerModel connection;
+    private volatile ContainerModel connection;
+    private volatile boolean containerCreated;
     private final Consumer<String> onCreated;
+    private final Runnable afterInitialization;
 
     /** 绑定单个任务沙箱，并准备 HTTP 请求所需的序列化器。 */
     PythonSandboxClient(BaseSandbox sandbox, ObjectMapper mapper) {
@@ -42,9 +44,20 @@ final class PythonSandboxClient {
     }
 
     PythonSandboxClient(BaseSandbox sandbox, ObjectMapper mapper, Consumer<String> onCreated) {
+        this(sandbox, mapper, onCreated, () -> {});
+    }
+
+    PythonSandboxClient(BaseSandbox sandbox, ObjectMapper mapper, Consumer<String> onCreated,
+                        Runnable afterInitialization) {
         this.sandbox = sandbox;
         this.mapper = mapper;
         this.onCreated = onCreated;
+        this.afterInitialization = afterInitialization;
+    }
+
+    /** 容器信息可用后，取消方才可以尝试关闭容器。 */
+    boolean isInitialized() {
+        return containerCreated;
     }
 
     /** 初始化容器后调用 Python 入口，错误信息不包含请求正文或认证信息。 */
@@ -66,11 +79,18 @@ final class PythonSandboxClient {
         try {
             if (connection == null) {
                 connection = sandbox.getInfo();
+                containerCreated = true;
                 try {
                     onCreated.accept(connection.getContainerId());
+                    afterInitialization.run();
                     awaitHealthy();
                 } catch (RuntimeException | InterruptedException error) {
-                    connection = null;
+                    try {
+                        // 即使登记或健康检查失败，也要处理其间发生的取消。
+                        afterInitialization.run();
+                    } finally {
+                        connection = null;
+                    }
                     throw error;
                 }
             }

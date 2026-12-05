@@ -3,6 +3,34 @@
 -- 不包含 DROP TABLE、建库或业务数据。MySQL DDL 可能隐式提交。
 SET NAMES utf8mb4;
 
+CREATE TABLE `demand_forecast_result` (
+  `user_id` bigint NOT NULL COMMENT '计算结果所属用户，复用时仍须校验当前业务权限',
+  `cache_key` char(64) NOT NULL COMMENT '数据口径、对象、规范化历史、算法版本与参数指纹',
+  `result_json` longtext NOT NULL COMMENT '逐期预测、算法参数、回测和计算时间的 JSON',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最近写入时间',
+  PRIMARY KEY (`user_id`, `cache_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='商品需求预测结果缓存';
+
+CREATE TABLE `demand_forecast_task` (
+  `id` bigint NOT NULL COMMENT '雪花任务ID',
+  `fingerprint` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '计算输入指纹',
+  `product_id` bigint NOT NULL COMMENT '商品ID',
+  `warehouse_scope` varchar(16) NOT NULL COMMENT '仓库范围',
+  `warehouse_id` bigint DEFAULT NULL COMMENT '指定仓库ID',
+  `method` varchar(32) NOT NULL COMMENT '预测算法',
+  `forecast_periods` int NOT NULL COMMENT '预测天数',
+  `status` varchar(32) NOT NULL COMMENT '任务状态',
+  `is_active` tinyint GENERATED ALWAYS AS (CASE WHEN `status` IN ('PENDING', 'RUNNING') THEN 1 ELSE 0 END) STORED COMMENT '活动标记',
+  `result_json` longtext DEFAULT NULL COMMENT '预测、回测或错误结果',
+  `deadline` datetime(3) NOT NULL COMMENT '任务截止时间',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
+  `started_at` datetime(3) DEFAULT NULL COMMENT '开始时间',
+  `completed_at` datetime(3) DEFAULT NULL COMMENT '结束时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_forecast_active` (`fingerprint`, (CASE WHEN `status` IN ('PENDING', 'RUNNING') THEN 1 ELSE NULL END)),
+  KEY `idx_forecast_fingerprint` (`fingerprint`,`status`,`completed_at`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商品需求预测任务';
+
 CREATE TABLE `ai_agent_experience` (
   `id` bigint NOT NULL COMMENT '经验ID',
   `agent_type` varchar(32) NOT NULL COMMENT '智能体类型：MAIN 主智能体 / ANALYSIS 分析智能体 / SQL_GENERATE SQL 生成 / SQL_INSPECT 结果校验',

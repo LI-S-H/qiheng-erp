@@ -153,7 +153,18 @@ sudo docker exec qiheng-erp-infra-mysql-1 \
 
 当前演示数据应得到 29 条关系。该数据描述业务表之间的关系，不包含真实凭据；如果 SQL 文件版本发生变化，先重新审查并验证字段兼容性。
 
-## 4. 可选：启用 AI
+## 4. 准备预测沙箱；可选启用 AI
+
+工作台商品需求预测使用独立 Python 沙箱，**即使 `ERP_AI_ENABLED=false` 也需要先准备镜像**。在仓库根目录构建：
+
+```bash
+sudo docker build -f deploy/docker/Dockerfile.ai-sandbox \
+  -t erp-ai-sandbox:local .
+```
+
+后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。构建需要访问基础镜像及 Python 依赖，沙箱专用网络和资源限制应在目标环境验证。使用已有数据库时，应单独确认 `demand_forecast_result` 与 `demand_forecast_task` 结构并制定升级、备份方案，不用空库初始化脚本覆盖存量数据。
+
+### 可选：启用 AI
 
 在私有 `.env` 中启用 `ERP_AI_ENABLED`，配置 `DEEPSEEK_API_KEY`、`OPENAI_COMPAT_BASE_URL`、`OPENAI_COMPAT_MODEL_PRO` 和 `OPENAI_COMPAT_MODEL_FLASH`。其中 `DEEPSEEK_API_KEY` 是当前代码使用的密钥变量名，也用于 OpenAI 兼容接口；密钥不要写进源码或日志。
 
@@ -181,14 +192,7 @@ sudo bash -c '
 '
 ```
 
-Python 分析使用独立沙箱镜像。在仓库根目录构建：
-
-```bash
-sudo docker build -f deploy/docker/Dockerfile.ai-sandbox \
-  -t erp-ai-sandbox:local .
-```
-
-构建需要访问基础镜像及 Python 依赖。后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。沙箱专用网络、资源限制和应用功能都要在目标环境验证。
+通用 Python 分析复用上面准备的沙箱镜像；AI 数据查询仍需前述只读账号。
 
 ## 5. 初始化技能目录并启动应用
 

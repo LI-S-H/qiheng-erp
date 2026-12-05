@@ -49,7 +49,13 @@
    npm run dev
    ```
 
-   Vite 默认端口为 `5173`；未设置 `VITE_PROXY_TARGET` 时代理目标为本机 `8080`。前端 `/api` 前缀由代理去除。
-5. 用隔离测试账号验证登录及相关业务；如导入模拟数据，按[模拟数据包说明](../database/demo-data/README.md)检查数据库版本、导入、校验及 Redis 序列同步。启用 AI 时，从 `erp-server` 目录启动可使用默认的 `./skills`；需要 Python 分析时，还要准备项目所需沙箱镜像并验证 Docker 访问。
+   Vite 默认端口为 `5173`；仓库的 `.env.development` 将代理目标设为 `http://localhost:8081`，若该配置和环境变量均未提供，代码回退到本机 `8080`。前端 `/api` 前缀由代理去除。
+5. 用隔离测试账号验证登录及相关业务；如导入模拟数据，按[模拟数据包说明](../database/demo-data/README.md)检查数据库版本、导入、校验及 Redis 序列同步。**工作台商品需求预测即使不启用 AI，也需要 Python 沙箱镜像及后端对 Docker 的访问能力。** 在仓库根目录构建镜像后，验证一次预测：
+
+   ```powershell
+   docker build -f deploy/docker/Dockerfile.ai-sandbox -t erp-ai-sandbox:local .
+   ```
+
+   启用 AI 时，从 `erp-server` 目录启动可使用默认的 `./skills`；通用 Python 分析也使用该沙箱。已有业务库需检查预测结果表与任务表是否已按目标库升级方案建立，不要直接套用空库初始化脚本覆盖数据。
 
 本指南不提供固定密码或实际服务器地址。启动成功仅表示进程可访问，不代表业务测试通过。

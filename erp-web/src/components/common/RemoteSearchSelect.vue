@@ -159,7 +159,7 @@ watch(keyword, () => {
                 <CircleHelp :class="compact ? 'size-3.5' : 'size-4'" />
               </button>
             </TooltipTrigger>
-            <TooltipContent class="max-w-[260px] !animate-none">{{ resolvedSearchHint }}</TooltipContent>
+            <TooltipContent class="!z-[70] max-w-[260px] !animate-none">{{ resolvedSearchHint }}</TooltipContent>
           </Tooltip>
         </div>
       </div>

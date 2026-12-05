@@ -16,6 +16,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -33,7 +34,9 @@ public final class PythonSandboxSession implements AutoCloseable {
     private final PythonExecutionProtocol protocol;
     private final ObjectMapper mapper;
     private final Consumer<PythonSandboxSession> onClose;
-    private boolean closed;
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private volatile Thread runningThread;
 
     /** 绑定任务沙箱和管理器的会话释放回调。 */
     PythonSandboxSession(BaseSandbox sandbox, PythonExecutionProtocol protocol, ObjectMapper mapper,
@@ -47,7 +50,7 @@ public final class PythonSandboxSession implements AutoCloseable {
         this.protocol = protocol;
         this.mapper = mapper;
         this.onClose = onClose;
-        this.client = new PythonSandboxClient(sandbox, mapper, onCreated);
+        this.client = new PythonSandboxClient(sandbox, mapper, onCreated, this::checkCancelled);
     }
 
     /** 列出任务输出文件及内容摘要，供执行前后判断文件是否变化。 */
@@ -268,22 +271,56 @@ public final class PythonSandboxSession implements AutoCloseable {
      * @return 沙箱原始响应
      */
     synchronized String runBootstrap(String code, int timeoutSeconds) {
-        if (closed) {
+        if (closed.get() || cancelled.get()) {
             throw new IllegalStateException("Python 沙箱会话已关闭");
         }
-        return client.run(code, timeoutSeconds);
+        runningThread = Thread.currentThread();
+        try {
+            checkCancelled();
+            return client.run(code, timeoutSeconds);
+        } finally {
+            runningThread = null;
+        }
     }
 
     /** 会话是否已关闭；任务上下文据此重建沙箱。 */
-    public synchronized boolean isClosed() {
-        return closed;
+    public boolean isClosed() {
+        return closed.get() || cancelled.get();
     }
 
-    /** 释放本任务容器及其临时文件。 */
+    /** 取消运行中的任务；容器仍在创建时由创建线程返回后负责清理。 */
+    public void cancel() {
+        cancelled.set(true);
+        Thread worker = runningThread;
+        if (worker != null && worker != Thread.currentThread()) {
+            worker.interrupt();
+        }
+        if (client.isInitialized()) {
+            Thread.ofVirtual().start(this::closeNow);
+        }
+    }
+
+    private void checkCancelled() {
+        if (cancelled.get()) {
+            if (client.isInitialized()) {
+                closeNow();
+            }
+            throw new IllegalStateException("Python 沙箱任务已取消");
+        }
+    }
+
+    /** 释放本任务容器及其临时文件；创建中的容器要等创建返回后释放。 */
     @Override
-    public synchronized void close() {
-        if (!closed) {
-            closed = true;
+    public void close() {
+        if (runningThread != null && !client.isInitialized()) {
+            cancel();
+            return;
+        }
+        closeNow();
+    }
+
+    private void closeNow() {
+        if (closed.compareAndSet(false, true)) {
             try {
                 sandbox.close();
             } finally {

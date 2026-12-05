@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -30,9 +31,40 @@ public final class PythonSandboxRuntime implements AutoCloseable {
     private final String image;
     private final String sandboxNetwork;
     private final Set<PythonSandboxSession> sessions = new HashSet<>();
+    private final Map<String, CancellableTask> cancellableTasks = new ConcurrentHashMap<>();
     private SandboxService service;
     private boolean closed;
     private SandboxRetention retention;
+
+    private static final class CancellableTask {
+        private boolean cancelled;
+        private Thread worker;
+        private PythonSandboxSession session;
+    }
+
+    /** 在任务入队前登记，以便排队期间也可以响应超时。 */
+    public void registerCancellableTask(String taskId) {
+        if (taskId == null || taskId.isBlank() || cancellableTasks.putIfAbsent(taskId, new CancellableTask()) != null) {
+            throw new IllegalArgumentException("Python 沙箱任务登记无效或重复");
+        }
+    }
+
+    /** 非阻塞请求取消；尚未创建完毕的容器将在创建返回后清理。 */
+    public void cancelTask(String taskId) {
+        CancellableTask task = cancellableTasks.get(taskId);
+        if (task == null) {
+            return;
+        }
+        synchronized (task) {
+            task.cancelled = true;
+            if (task.worker != null && task.worker != Thread.currentThread()) {
+                task.worker.interrupt();
+            }
+            if (task.session != null) {
+                task.session.cancel();
+            }
+        }
+    }
 
     /** 注入单实例沙箱登记；测试中可使用未启用登记的独立运行时。 */
     @Autowired
@@ -41,6 +73,15 @@ public final class PythonSandboxRuntime implements AutoCloseable {
     }
 
     public void startTask(String taskId) {
+        CancellableTask task = cancellableTasks.get(taskId);
+        if (task != null) {
+            synchronized (task) {
+                if (task.cancelled) {
+                    throw new IllegalStateException("Python 沙箱任务已取消");
+                }
+                task.worker = Thread.currentThread();
+            }
+        }
         if (retention != null) {
             retention.start(taskId);
         }
@@ -58,6 +99,14 @@ public final class PythonSandboxRuntime implements AutoCloseable {
     }
 
     public void finishTask(String taskId) {
+        CancellableTask task = cancellableTasks.get(taskId);
+        if (task != null) {
+            synchronized (task) {
+                task.worker = null;
+                task.session = null;
+                cancellableTasks.remove(taskId, task);
+            }
+        }
         if (retention != null) {
             try {
                 retention.finish(taskId);
@@ -92,6 +141,14 @@ public final class PythonSandboxRuntime implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("Python 沙箱管理器已关闭");
         }
+        CancellableTask task = taskId == null ? null : cancellableTasks.get(taskId);
+        if (task != null) {
+            synchronized (task) {
+                if (task.cancelled) {
+                    throw new IllegalStateException("Python 沙箱任务已取消");
+                }
+            }
+        }
         if (service == null) {
             // 首个任务初始化管理服务；之后的任务复用服务，但分别创建沙箱。
             var config = new SandboxConfig.Builder()
@@ -121,6 +178,15 @@ public final class PythonSandboxRuntime implements AutoCloseable {
         var session = new PythonSandboxSession(sandbox, new PythonExecutionProtocol(mapper), mapper, this::forget,
                 id -> { if (retention != null && taskId != null) { retention.register(taskId, id); } });
         sessions.add(session);
+        if (task != null) {
+            synchronized (task) {
+                if (task.cancelled) {
+                    session.close();
+                    throw new IllegalStateException("Python 沙箱任务已取消");
+                }
+                task.session = session;
+            }
+        }
         return session;
     }
 

@@ -86,3 +86,7 @@ erp-web/work-process.png
 # 数据库导出快照（含业务数据，不入库）
 docs/database/sql/erp-schema-*.sql
 docs/database/sql/erp-system-data-*.sql
+
+# Python 缓存
+__pycache__/
+*.pyc

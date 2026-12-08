@@ -61,6 +61,14 @@ const chartPayload = { status: 'PARTIAL', dataCutoff: '2026-12-02', objects: pay
 delete chartPayload.objects[0].methods;
 delete chartPayload.objects[1].methods;
 const chartResult = normalizeForecastChartResponse(chartPayload);
+const resultPayload = { status: 'PARTIAL', dataCutoff: chartPayload.dataCutoff,
+  forecastResults: chartPayload.objects.map(item => ({ ...item, method: 'MOVING_AVERAGE' })) };
+const resultResponse = loaded.exports.normalizeForecastResultResponse(resultPayload);
+assert.equal(resultResponse.objects[0].forecast[0].quantity, 1.25);
+assert.equal(resultResponse.objects[0].method, 'MOVING_AVERAGE');
+assert.equal(resultResponse.objects[1].reason, '历史不足');
+assert.equal(loaded.exports.normalizeForecastResultResponse({ ...resultPayload, status: 'FAILED', forecastResults: [resultPayload.forecastResults[1]] }).dataCutoff, chartPayload.dataCutoff);
+assert.throws(() => loaded.exports.normalizeForecastResultResponse({ ...resultPayload, forecastResults: null }), /forecastResults/);
 assert.equal(chartResult.objects[0].forecast[0].quantity, 1.25);
 assert.equal(chartResult.objects[1].reason, '历史不足');
 assert.equal(chartResult.objects[0].backtest.mae, 3.42);
@@ -72,60 +80,29 @@ console.log('FORECAST_CONTRACT_OK: 输入校验、精度、部分成功和缺失
 
 const apiSource = fs.readFileSync(path.join(__dirname, '../src/modules/dashboard/forecast-api.ts'), 'utf8');
 const apiOutput = ts.transpileModule(apiSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-const apiModule = { exports: {} };
-let requestConfig;
-const mockRequire = name => name === '@/api/http' ? { http: { post: async (_url, _data, config) => {
-  requestConfig = config;
-  return { data: { data: { tasks: objects.map((item, index) => ({ ...item, taskId: String(index + 1) })) } } };
-}, get: async url => {
-  const index = Number(url.split('/').pop()) - 1;
-  return { data: { data: index === 0 ? { status: 'COMPLETED', result: { ...chartPayload, objects: [chartPayload.objects[index]] } } : { status: 'FAILED', message: '计算失败' } } };
-} } } : loaded.exports;
-new Function('exports', 'require', 'module', apiOutput)(apiModule.exports, mockRequire, apiModule);
-apiModule.exports.getDashboardForecast({ objects, method: 'MOVING_AVERAGE', forecastPeriods: 30, forceRefresh: false }).then(result => {
-  assert.equal(requestConfig.skipPageLoading, true);
-  assert.equal(requestConfig.suppressErrorToast, true);
-  assert.equal(result.objects[0].forecast[0].quantity, 1.25);
-  assert.equal(result.objects[1].reason, '计算失败', '单个失败不应丢弃其他对象');
-  assert.equal(result.dataCutoff, '2026-12-02');
-  console.log('FORECAST_REQUEST_OK: 异步任务和部分失败');
-}).catch(error => { console.error(error); process.exitCode = 1; });
-
-async function testTaskLifecycle() {
-  let now = 0, polls = 0;
+async function testResult() {
   const module = { exports: {} };
+  let submitted, posts = 0, badMethod = false;
   const mockHttp = { http: {
-    post: async () => ({ data: { data: { tasks: [{ ...objects[0], taskId: 'task-1' }] } } }),
-    get: async () => {
-      polls++;
-      return { data: { data: polls === 1 ? { status: 'PENDING' } : polls === 2 ? { status: 'RUNNING' }
-        : { status: 'COMPLETED', result: { ...chartPayload, objects: [chartPayload.objects[0]] } } } };
+    post: async (url, data, config) => {
+      assert.equal(url, '/dashboard/forecast/results');
+      assert.equal(config.signal, signal);
+      assert.equal(config.timeout, 660000);
+      posts++; submitted = data;
+      const forecastResults = resultPayload.forecastResults.map(item => ({ ...item, method: badMethod ? 'HOLT' : item.method }));
+      return { data: { data: { ...resultPayload, forecastResults } } };
     },
   } };
-  new Function('exports', 'require', 'module', 'Date', 'setTimeout', apiOutput)(module.exports, name => name === '@/api/http' ? mockHttp : loaded.exports, module,
-    { now: () => now }, (callback, delay) => { now += delay; callback(); });
-  const request = { objects: [objects[0]], method: 'NAIVE', forecastPeriods: 7, forceRefresh: false };
-  const success = await module.exports.getDashboardForecast(request);
-  assert.equal(polls, 3, '进行中的任务应继续查询至完成');
-  assert.equal(now, 4000, '每次轮询相隔 2 秒');
-  assert.equal(success.status, 'COMPLETED');
-
-  mockHttp.http.get = async () => ({ data: { data: { status: 'FAILED', message: '任务失败' } } });
-  const failed = await module.exports.getDashboardForecast(request);
-  assert.equal(failed.status, 'FAILED', '所有对象失败不得标记为部分成功');
-  assert.equal(failed.objects[0].reason, '任务失败');
-
-  now = 0;
-  mockHttp.http.post = async () => { now = 449000; return { data: { data: { tasks: [{ ...objects[0], taskId: 'task-2' }] } } }; };
-  mockHttp.http.get = async (_url, config) => {
-    assert(config.timeout <= 1000, '最后一次查询的超时不能超过总剩余时间');
-    now += config.timeout;
-    return { data: { data: { status: 'RUNNING' } } };
-  };
-  const timeout = await module.exports.getDashboardForecast(request);
-  assert.equal(now, 450000, '总等待时间应包括创建任务及最后一次查询');
-  assert.equal(timeout.status, 'FAILED');
-  assert.match(timeout.objects[0].reason, /超时/);
-  console.log('FORECAST_LIFECYCLE_OK: 进行中、全部失败和等待总时限');
+  new Function('exports', 'require', 'module', apiOutput)(module.exports, name => name === '@/api/http' ? mockHttp : loaded.exports, module);
+  const request = buildForecastRequest(objects, 'MOVING_AVERAGE', 30);
+  const signal = new AbortController().signal;
+  const response = await module.exports.getDashboardForecast(request, () => true, signal);
+  assert.equal(posts, 1);
+  assert.deepEqual(submitted.forecastItems, objects.map(item => ({ ...item, method: 'MOVING_AVERAGE' })));
+  assert.equal(submitted.forceRefresh, false);
+  assert.equal(response.objects[1].reason, '历史不足');
+  badMethod = true;
+  await assert.rejects(() => module.exports.getDashboardForecast(request, () => true, signal), /方法/);
+  console.log('FORECAST_RESULT_OK: 单次提交、等待、方法校验和部分失败');
 }
-testTaskLifecycle().catch(error => { console.error(error); process.exitCode = 1; });
+testResult().catch(error => { console.error(error); process.exitCode = 1; });

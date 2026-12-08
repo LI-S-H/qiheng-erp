@@ -33,11 +33,18 @@ public final class ForecastModels {
     /** 工作台异步预测请求；强制刷新只影响结果复用，不影响计算指纹。 */
     public record TaskRequest(List<ObjectRequest> objects, String method, int forecastPeriods, boolean forceRefresh) {}
     public record TaskReference(String productId, String warehouseScope, String warehouseId, String taskId) {}
-    public record TaskSubmission(List<TaskReference> tasks) {}
+    public record TaskSubmission(List<TaskReference> tasks, @JsonIgnore LocalDate dataCutoff) {
+        public TaskSubmission(List<TaskReference> tasks) { this(tasks, null); }
+    }
     public record TaskStatus(String taskId, String status, ChartResponse result, String message) {}
 
     /** ALL 汇总可查询仓库；SPECIFIC 使用指定仓库。 */
     public record ObjectRequest(String productId, String warehouseScope, String warehouseId) {}
+
+    /** 一条独立预测需求：商品、仓库范围及算法。 */
+    public record ForecastItem(String productId, String warehouseScope, String warehouseId, String method) {
+        ObjectRequest object() { return new ObjectRequest(productId, warehouseScope, warehouseId); }
+    }
 
     /** 按日的真实数量或预测数量。 */
     public record Point(LocalDate date, BigDecimal quantity) {}

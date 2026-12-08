@@ -18,7 +18,7 @@ fs.mkdirSync(output, { recursive: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'Asia/Shanghai' });
   await context.addInitScript(() => { localStorage.setItem('erp_auth_token', 'forecast-qa'); localStorage.setItem('erp_auth_token_name', 'x-erp-session'); });
   const page = await context.newPage();
-  const errors = [], calls = [], tasks = new Map();
+  const errors = [], calls = [];
   let denied = false, failTasks = false, partialFailure = false, longTasks = false, mixedUnit = false;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', async route => {
@@ -38,17 +38,21 @@ fs.mkdirSync(output, { recursive: true });
     if (name === '/products') return json({ records: [1,2,3].map(i => ({ productId:String(i),productCode:`P00${i}`,productName:`测试商品${i}${i === 1 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,categoryId:null,status:1,quantityPrecision:0,referencePurchasePrice:'1.00',referenceSalePrice:'2.00',safetyStockQty:0 })),total:3,pageNum:1,pageSize:10 });
     if (name === '/product/categories') return json([]);
     if (name === '/warehouse/warehouses') return json({ records: [{warehouseId:'11',warehouseCode:'W01',warehouseName:'测试仓库',status:0,version:0}],total:1,pageNum:1,pageSize:10 });
-    if (name === '/dashboard/forecast/tasks' && request.method() === 'POST') {
+    if (name === '/dashboard/forecast/results' && request.method() === 'POST') {
       const body = request.postDataJSON(); calls.push(body);
-      const references = body.objects.map((item,i) => {
-        const taskId = `${calls.length}-${i}`;
+      const forecastResults = body.forecastItems.map((item, i) => {
         const points = (start, count) => Array.from({length:count}, (_, day) => ({ date:new Date(Date.UTC(2026,10,start+day)).toISOString().slice(0,10), quantity:5+i }));
-        tasks.set(taskId, failTasks || (partialFailure && i === 1) ? { status:'FAILED', message:'计算失败，请重试' } : { status:'COMPLETED',result:{status:'COMPLETED',dataCutoff:'2026-12-01',objects:[{ ...item,productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,warehouseId:item.warehouseId || null,warehouseName:item.warehouseId?'测试仓库':null,warehouseStatus:item.warehouseId?0:null,unitName:mixedUnit && i === 1 ? '箱' : '件',status:'COMPLETED',history:body.method === 'HOLT_WINTERS' && i === 0 ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],forecast:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],backtest:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},reason:body.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null}]}});
-        return { ...item, taskId };
+        const failed = failTasks || (partialFailure && i === 1);
+        return { ...item, productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,
+          warehouseId:item.warehouseId || null, warehouseName:item.warehouseId?'测试仓库':null, warehouseStatus:item.warehouseId?0:null,
+          unitName:mixedUnit && i === 1 ? '箱' : '件', status:failed?'FAILED':'COMPLETED',
+          history:failed || (item.method === 'HOLT_WINTERS' && i === 0) ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],
+          forecast:failed?[]:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],
+          backtest:failed?null:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},
+          reason:failed?'计算失败，请重试':item.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null };
       });
-      return json({ tasks: references });
+      return json({ status:failTasks?'FAILED':partialFailure?'PARTIAL':'COMPLETED', dataCutoff:'2026-12-01', forecastResults });
     }
-    if (name.startsWith('/dashboard/forecast/tasks/') && request.method() === 'GET') return json(tasks.get(name.split('/').pop()));
     return route.fulfill({ status:403, contentType:'application/json', body:JSON.stringify({code:403,message:'测试范围之外'}) });
   });
   try {
@@ -122,8 +126,8 @@ fs.mkdirSync(output, { recursive: true });
     await expect(panel.locator('.forecast-trend-chart .dashboard-trend-labels text').last()).toHaveText('12-03');
     await panel.screenshot({path:path.join(output,'forecast-even-axis.png')});
     await expect(panel.locator('.forecast-note')).toContainText('预测计算时的历史快照');
-    assert.equal(calls[0].objects.length,3);
-    assert.equal(calls[0].objects[1].warehouseScope,'SPECIFIC');
+    assert.equal(calls[0].forecastItems.length,3);
+    assert.equal(calls[0].forecastItems[1].warehouseScope,'SPECIFIC');
     assert.equal(calls[0].forceRefresh, false, '首次预测不应强制刷新');
     await panel.getByRole('button',{name:'重新计算'}).click();
     await expect.poll(() => calls.length).toBe(2);
@@ -149,20 +153,20 @@ fs.mkdirSync(output, { recursive: true });
     await panel.getByRole('combobox').nth(2).click();
     await page.locator('[data-anchored-select-content]').getByText('Holt 趋势', { exact:true }).click();
     await expect.poll(() => calls.length).toBe(3);
-    assert.equal(calls[2].method, 'HOLT');
+    assert.equal(calls[2].forecastItems[0].method, 'HOLT');
     assert.equal(calls[2].forceRefresh, false, '切换算法应正常复用结果');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     await panel.getByRole('combobox').nth(2).click();
     await expect(page.locator('[data-anchored-select-content]').getByText('最近值', { exact:true })).toHaveCount(0);
     await page.locator('[data-anchored-select-content]').getByText('季节性最近值', { exact:true }).click();
     await expect.poll(() => calls.length).toBe(4);
-    assert.equal(calls[3].method, 'SEASONAL_NAIVE');
+    assert.equal(calls[3].forecastItems[0].method, 'SEASONAL_NAIVE');
     assert.equal(calls[3].forceRefresh, false, '切换算法不应继承强制刷新');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     await panel.getByRole('combobox').nth(2).click();
     await page.locator('[data-anchored-select-content]').getByText('Holt-Winters 周季节', { exact:true }).click();
     await expect.poll(() => calls.length).toBe(5);
-    assert.equal(calls[4].method, 'HOLT_WINTERS');
+    assert.equal(calls[4].forecastItems[0].method, 'HOLT_WINTERS');
     await expect(panel.locator('.forecast-validation-line').filter({hasText:'负数预测截断为零'})).toBeVisible();
     await expect(panel.locator('.forecast-validation-line').filter({hasText:'负数预测截断为零'})).toContainText('无法展示历史曲线');
     await panel.screenshot({path:path.join(output,'forecast-holt-winters.png')});
@@ -170,7 +174,7 @@ fs.mkdirSync(output, { recursive: true });
     await panel.getByRole('combobox').nth(2).click();
     await page.locator('[data-anchored-select-content]').getByText('TSB 间歇需求', { exact:true }).click();
     await expect.poll(() => calls.length).toBe(6);
-    assert.equal(calls[5].method, 'TSB');
+    assert.equal(calls[5].forecastItems[0].method, 'TSB');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     longTasks = true;
     await panel.getByRole('button',{name:'重新计算'}).click();
@@ -188,14 +192,14 @@ fs.mkdirSync(output, { recursive: true });
     longTasks = false;
     partialFailure = true;
     await panel.getByRole('button',{name:'重新计算'}).click();
-    await expect(panel.locator('.forecast-error').filter({hasText:'计算失败，请重试'})).toContainText('P002 测试商品2 · W01 测试仓库');
+    await expect(panel.locator('.forecast-error').filter({hasText:'计算失败，请重试'})).toContainText('测试商品2 · 测试仓库');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
     await panel.screenshot({path:path.join(output,'forecast-partial-failure.png')});
     partialFailure = false;
     failTasks = true;
     await panel.getByRole('button',{name:'重新计算'}).click();
     await expect(panel.getByRole('button',{name:'开始预测'})).toBeVisible();
-    await expect(panel.locator('.forecast-note')).toHaveCount(0);
+    await expect(panel.locator('.forecast-note')).toContainText('2026-12-01');
     await expect(panel).toContainText('计算失败，请重试');
     failTasks = false;
     // 单位不一致时不再隐藏图表，只提示纵轴仅作趋势参考。

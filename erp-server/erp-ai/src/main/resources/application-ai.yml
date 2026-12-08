@@ -108,3 +108,12 @@ erp:
       # 单实例沙箱回收：一小时无活动后检查，每五分钟重试。
       sandbox-idle-timeout: ${ERP_AI_SANDBOX_IDLE_TIMEOUT:PT1H}
       sandbox-cleanup-interval-ms: ${ERP_AI_SANDBOX_CLEANUP_INTERVAL_MS:300000}
+
+# 商品需求预测等待链路：任务截止 420s <= 等待截止 420s < HTTP 等待 450s < nginx 600s < 前端 660s。
+# 调整时必须保持该顺序，否则会出现任务仍在计算但 HTTP 已断开。
+forecast:
+  task-deadline-seconds: ${FORECAST_TASK_DEADLINE_SECONDS:420}
+  waiter-timeout-seconds: ${FORECAST_WAITER_TIMEOUT_SECONDS:420}
+  waiter-limit: ${FORECAST_WAITER_LIMIT:1024}
+  queue-capacity: ${FORECAST_QUEUE_CAPACITY:8}
+  http-wait-timeout-ms: ${FORECAST_HTTP_WAIT_TIMEOUT_MS:450000}

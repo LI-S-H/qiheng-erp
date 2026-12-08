@@ -43,7 +43,7 @@ class ForecastDevIT {
         try (var runtime = new PythonSandboxRuntime(json, "erp-ai-sandbox:local")) {
             var service = new ForecastService(mapper, new ForecastAlgorithmRunner(json), runtime, json);
             var taskService = new ForecastTaskService(tasks, service, json, runtime);
-            var mvc = MockMvcBuilders.standaloneSetup(new ForecastController(service, taskService)).build();
+            var mvc = MockMvcBuilders.standaloneSetup(new ForecastController((ForecastLegacyService) null, taskService)).build();
             var user = new LoginUser();
             user.setUserId(1L);
             String method = System.getenv().getOrDefault("ERP_FORECAST_DEV_METHOD", "MOVING_AVERAGE");

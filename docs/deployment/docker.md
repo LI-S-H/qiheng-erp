@@ -164,7 +164,11 @@ sudo docker build -f deploy/docker/Dockerfile.ai-sandbox \
   -t erp-ai-sandbox:local .
 ```
 
-后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。构建需要访问基础镜像及 Python 依赖，沙箱专用网络和资源限制应在目标环境验证。镜像固定 `numpy 1.26.4`、`pandas 2.2.3`、`scipy 1.17.1`、`lightgbm 4.5.0`；LightGBM 预测依赖这些版本，升级前先用回测确认结果。使用已有数据库时，应单独确认 `demand_forecast_result` 与 `demand_forecast_task` 结构并制定升级、备份方案，不用空库初始化脚本覆盖存量数据。
+后端通过宿主机 Docker Socket 创建沙箱，拥有较高的宿主管理权限；只在授权的隔离环境使用。构建需要访问基础镜像及 Python 依赖，沙箱专用网络和资源限制应在目标环境验证。镜像固定 `numpy 1.26.4`、`pandas 2.2.3`、`scipy 1.17.1`、`lightgbm 4.5.0`；LightGBM 预测依赖这些版本，升级前先用回测确认结果。使用已有数据库时，应单独确认 `demand_forecast_task` 结构并制定升级、备份方案，不用空库初始化脚本覆盖存量数据；旧 `demand_forecast_result` 已停止使用；批量接口移除后不再有 `demand_forecast_batch` 表。
+
+预测等待链路超时从短到长为：任务截止与等待截止（默认 420s）< 服务端 HTTP 等待（450s）< 反向代理 `proxy_read_timeout`（600s）< 前端请求超时（660s）。调整任一配置时必须保持该顺序，否则会出现任务仍在执行但请求已断开。
+
+升级已有数据库时先用 `SHOW COLUMNS FROM demand_forecast_task LIKE 'full_result_json'` 检查字段：**仅在缺失时**执行 [demand_forecast_task_full_result.sql](../../erp-server/erp-ai/src/main/resources/db/demand_forecast_task_full_result.sql)；该脚本是 `ADD COLUMN`，重复执行会报字段重复。缺少 `full_result_json` 会让任务结果写入失败并最终等待超时，迁移完成后再启动新版本。
 
 ### 可选：启用 AI
 

@@ -2,3 +2,11 @@
 ARG SANDBOX_IMAGE=agentscope-registry.ap-southeast-1.cr.aliyuncs.com/agentscope/runtime-sandbox-base@sha256:0923ab99a5a7367b314edd7c1c31d5639023913a8a87b1865113d5cb4930440a
 FROM ${SANDBOX_IMAGE}
 RUN python -m pip install --no-cache-dir 'numpy==1.26.4' 'pandas==2.2.3' 'scipy==1.17.1' 'lightgbm==4.5.0'
+
+# 分析代码使用专用低权限用户；固定 UID/GID 便于进程和文件清理，且避免与容器内 nginx worker(nobody/65534) 冲突。
+# 构建时若 UID/GID 已被占用则直接失败，部署时需换一个固定空闲值并同步代码与测试。
+RUN set -eux; \
+    if getent group 64100 >/dev/null; then echo 'GID 64100 already used'; exit 1; fi; \
+    if getent passwd 64100 >/dev/null; then echo 'UID 64100 already used'; exit 1; fi; \
+    groupadd -g 64100 analysis; \
+    useradd -u 64100 -g 64100 -M -d /tmp/erp-analysis/home -s /usr/sbin/nologin analysis

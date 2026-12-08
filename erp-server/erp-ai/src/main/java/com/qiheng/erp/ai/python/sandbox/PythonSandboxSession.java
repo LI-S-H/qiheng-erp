@@ -189,6 +189,24 @@ public final class PythonSandboxSession implements AutoCloseable {
         }
     }
 
+    /**
+     * 在分析沙箱中执行模型代码：降权到专用 UID，由 supervisor 管理超时并回收后代进程。
+     *
+     * <p>只有 supervisor 返回明确成功/普通 Python 错误时容器才可能复用；
+     * 超时、清理未确认或通信失败由调用方标记租约失效并销毁容器。</p>
+     */
+    public synchronized PythonExecutionResult executeAnalysis(String code, int timeoutSeconds, int previewBytes) {
+        String wrapped = protocol.wrapAnalysis(code, UUID.randomUUID().toString(), timeoutSeconds, previewBytes);
+        try {
+            return protocol.parse(runBootstrap(wrapped, timeoutSeconds));
+        } catch (RuntimeException error) {
+            if (error.getMessage() != null && error.getMessage().contains("沙箱执行超时")) {
+                close();
+            }
+            throw error;
+        }
+    }
+
     /** 将本次授权数据按块写入任务目录，避免一次请求携带完整大文件。 */
     public synchronized void writeFile(String fileName, byte[] bytes) throws IOException {
         writeFile(fileName, new ByteArrayInputStream(bytes));
@@ -266,13 +284,25 @@ public final class PythonSandboxSession implements AutoCloseable {
      * @return 沙箱原始响应
      */
     synchronized String runBootstrap(String code, int timeoutSeconds) {
+        return runBootstrap(code, timeoutSeconds, 0L);
+    }
+
+    /**
+     * 执行服务端脚本，并把容器创建和健康检查限制在调用方给出的总截止时间内。
+     *
+     * @param code 固定脚本
+     * @param timeoutSeconds 子进程执行超时
+     * @param deadlineNanos 创建/健康检查总截止时间；0 表示沿用默认上限
+     * @return 沙箱原始响应
+     */
+    synchronized String runBootstrap(String code, int timeoutSeconds, long deadlineNanos) {
         if (closed.get() || cancelled.get()) {
             throw new IllegalStateException("Python 沙箱会话已关闭");
         }
         runningThread = Thread.currentThread();
         try {
             checkCancelled();
-            return client.run(code, timeoutSeconds);
+            return client.run(code, timeoutSeconds, deadlineNanos);
         } finally {
             runningThread = null;
         }

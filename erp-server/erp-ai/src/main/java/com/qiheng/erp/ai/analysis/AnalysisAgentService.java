@@ -22,6 +22,7 @@ import com.qiheng.erp.ai.dataset.tool.ListDatasetsTool;
 import com.qiheng.erp.ai.dataset.tool.ReadDatasetTool;
 import com.qiheng.erp.ai.mapper.AiAgentTraceMapper;
 import com.qiheng.erp.ai.python.result.AnalysisResultStore;
+import com.qiheng.erp.ai.python.sandbox.AnalysisSandboxPool;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxRuntime;
 import com.qiheng.erp.ai.python.tool.AnalysisResultTool;
 import com.qiheng.erp.ai.python.tool.PythonAnalysisTool;
@@ -66,11 +67,17 @@ public final class AnalysisAgentService {
     private final AnalysisResultStore resultStore;
     private final AnalysisDatasetSummaryService datasetSummaries;
     private final AnalysisHandoffValidationHook handoffValidation;
+    private AnalysisSandboxPool sandboxPool;
     private ExperienceTaskService experienceTasks;
 
     /** 装配经验终态登记；未启用经验服务时保持原任务执行行为。 */
     public void setExperienceTasks(ExperienceTaskService experienceTasks) {
         this.experienceTasks = experienceTasks;
+    }
+
+    /** 注入分析专用沙箱池；未注入时保留按任务创建容器的兼容路径。 */
+    public void setSandboxPool(AnalysisSandboxPool sandboxPool) {
+        this.sandboxPool = sandboxPool;
     }
 
     /**
@@ -356,7 +363,7 @@ public final class AnalysisAgentService {
         var identity = command.identity();
         var recorder = traceRecorder(identity, run.taskId());
         recorder.recordText("INPUT", command.goal());
-        var task = new AnalysisTaskContext(identity, run.taskId(), sandboxRuntime);
+        var task = new AnalysisTaskContext(identity, run.taskId(), sandboxRuntime, sandboxPool);
         try (task) {
             var config = buildConfig(run, task, recorder);
             String answer = agent.call(run.modelInput(), config).getText();

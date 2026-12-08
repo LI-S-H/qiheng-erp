@@ -230,7 +230,7 @@ class PythonAnalysisToolTest {
 
         assertEquals("FAILED", response.get("status"));
         assertEquals("SANDBOX_UNAVAILABLE", response.get("errorType"));
-        assertTrue(((String) response.get("message")).contains("已登记的结果不受影响"));
+        assertTrue(((String) response.get("message")).contains("已保存到服务端的结果不受影响"));
         var files = (Map<?, ?>) response.get("sandboxFiles");
         var registered = (List<?>) files.get("registeredResults");
         assertEquals(1, registered.size());

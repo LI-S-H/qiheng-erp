@@ -111,6 +111,31 @@ class SandboxRetentionTest {
     }
 
     @Test
+    void taskFinishDoesNotDeleteActivePoolOwnerRecord() {
+        var redis = mock(RedissonClient.class);
+        @SuppressWarnings("unchecked")
+        RMap<String, String> records = mock(RMap.class);
+        Map<String, String> stored = new HashMap<>();
+        when(redis.<String, String>getMap(anyString(), eq(StringCodec.INSTANCE))).thenReturn(records);
+        when(records.readAllMap()).thenAnswer(call -> new HashMap<>(stored));
+        when(records.put(anyString(), anyString())).thenAnswer(call -> stored.put(call.getArgument(0), call.getArgument(1)));
+        when(records.remove(anyString(), anyString())).thenAnswer(call -> stored.remove(call.getArgument(0), call.getArgument(1)));
+        var retention = new SandboxRetention(redis, Duration.ZERO, id -> true);
+        String taskContainer = "a".repeat(64);
+        String poolContainer = "b".repeat(64);
+        retention.start("task");
+        retention.start("analysis-pool-instance");
+        retention.register("task", taskContainer);
+        retention.register("analysis-pool-instance", poolContainer);
+        retention.finish("task");
+        assertThat(stored).containsKey(poolContainer).doesNotContainKey(taskContainer);
+        retention.cleanup();
+        assertThat(stored).containsKey(poolContainer);
+        retention.finish("analysis-pool-instance");
+        assertThat(stored).isEmpty();
+    }
+
+    @Test
     void keepsActiveAndRetriesFailedDeletionForEachContainer() {
         var redis = mock(RedissonClient.class);
         @SuppressWarnings("unchecked")

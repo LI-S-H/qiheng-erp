@@ -10,6 +10,7 @@ import com.qiheng.erp.ai.dataset.DatasetManager;
 import com.qiheng.erp.ai.dataset.DatasetRecord;
 import com.qiheng.erp.ai.domain.entity.AiAnalysisResult;
 import com.qiheng.erp.ai.python.result.AnalysisResultStore;
+import com.qiheng.erp.ai.python.sandbox.AnalysisSandboxPool;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxRuntime;
 import com.qiheng.erp.ai.python.tool.PythonAnalysisTool;
 import org.springframework.ai.chat.model.ToolContext;
@@ -331,6 +332,7 @@ class RealAnalysisAgentIT {
     private static final class Fixture implements AutoCloseable {
         final AgentToolContext identity = new AgentToolContext(91001, 92001);
         final PythonSandboxRuntime runtime;
+        AnalysisSandboxPool pool;
         PythonAnalysisTool tool;
         final AnalysisAgentService service;
         final AiAgentTraceMapper traces = mock(AiAgentTraceMapper.class);
@@ -378,7 +380,8 @@ class RealAnalysisAgentIT {
                         savedId.set(result.getResultId());
                         return result;
                     });
-            runtime = new PythonSandboxRuntime(mapper, "erp-ai-sandbox-probe:local");
+            runtime = new PythonSandboxRuntime(mapper, "erp-ai-sandbox:local");
+            pool = new AnalysisSandboxPool(runtime, 2);
             tool = spy(new PythonAnalysisTool(new PythonDatasetPreparer(datasets), store));
             doAnswer(invocation -> {
                 Object result = invocation.callRealMethod();
@@ -410,6 +413,7 @@ class RealAnalysisAgentIT {
             service = new AnalysisAgentService(model, tool, runtime, prompt, traces, mapper, null, null,
                     new ToolJsonInterceptor(mapper), null, mock(AnalysisResultTool.class), null, null, null, null, null,
                     interceptors.toArray(com.alibaba.cloud.ai.graph.agent.interceptor.Interceptor[]::new));
+            service.setSandboxPool(pool);
         }
 
         /** 核对真实模型调用后，各关键事件都关联同一个分析任务。 */
@@ -427,6 +431,7 @@ class RealAnalysisAgentIT {
         /** 测试结束时清理任务容器并恢复日志级别。 */
         @Override
         public void close() {
+            pool.close();
             runtime.close();
             sdkLogger.setLevel(previousLevel);
         }

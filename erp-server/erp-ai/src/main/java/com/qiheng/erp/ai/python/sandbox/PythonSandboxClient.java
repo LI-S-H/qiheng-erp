@@ -12,6 +12,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -62,28 +63,34 @@ final class PythonSandboxClient {
 
     /** 初始化容器后调用 Python 入口，错误信息不包含请求正文或认证信息。 */
     String run(String code) {
-        return run(code, DEFAULT_TIMEOUT_SECONDS);
+        return run(code, DEFAULT_TIMEOUT_SECONDS, 0L);
+    }
+
+    /** 执行包装后的代码；传输层按执行超时加余量设置硬 deadline。 */
+    String run(String code, int timeoutSeconds) {
+        return run(code, timeoutSeconds, 0L);
     }
 
     /**
-     * 执行包装后的代码；传输层按执行超时加余量设置硬 deadline。
+     * 执行包装后的代码，并把容器创建和健康检查限制在调用方给出的总截止时间内。
      *
-     * <p>HttpClient 的请求超时只覆盖到响应开始，响应体流式不结束时不会触发，
-     * 因此用 Future 超时兜底。超时后销毁容器，避免后续调用复用挂死的会话。</p>
+     * <p>容器创建超时后，创建任务可能仍在后台返回；此时必须关闭迟到的容器，
+     * 不能让下一次借用误把它当作健康容器。</p>
      *
      * @param code 包装后的完整代码
      * @param timeoutSeconds Python 子进程执行超时
+     * @param deadlineNanos 创建/健康检查总截止时间；0 表示沿用默认上限
      * @return 沙箱原始响应
      */
-    String run(String code, int timeoutSeconds) {
+    String run(String code, int timeoutSeconds, long deadlineNanos) {
         try {
             if (connection == null) {
-                connection = sandbox.getInfo();
+                connection = createContainer(deadlineNanos);
                 containerCreated = true;
                 try {
                     onCreated.accept(connection.getContainerId());
                     afterInitialization.run();
-                    awaitHealthy();
+                    awaitHealthy(deadlineNanos);
                 } catch (RuntimeException | InterruptedException error) {
                     try {
                         // 即使登记或健康检查失败，也要处理其间发生的取消。
@@ -99,8 +106,13 @@ final class PythonSandboxClient {
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
             HttpResponse<String> response;
             try {
+                long waitSeconds = Math.max(timeoutSeconds, 1) + TRANSFER_GRACE_SECONDS;
+                if (deadlineNanos > 0) {
+                    long remainingSeconds = TimeUnit.NANOSECONDS.toSeconds(deadlineNanos - System.nanoTime());
+                    waitSeconds = Math.max(1, Math.min(waitSeconds, remainingSeconds));
+                }
                 response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                        .orTimeout(Math.max(timeoutSeconds, 1) + TRANSFER_GRACE_SECONDS, TimeUnit.SECONDS)
+                        .orTimeout(waitSeconds, TimeUnit.SECONDS)
                         .get();
             } catch (ExecutionException error) {
                 if (error.getCause() instanceof TimeoutException) {
@@ -132,6 +144,48 @@ final class PythonSandboxClient {
         }
     }
 
+    /** 在总截止时间内创建容器；超时的创建结果由回调关闭，不能回填给会话。 */
+    private ContainerModel createContainer(long deadlineNanos) throws InterruptedException {
+        if (deadlineNanos <= 0) {
+            return sandbox.getInfo();
+        }
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0) {
+            throw new IllegalStateException("沙箱创建超时");
+        }
+        var creating = CompletableFuture.supplyAsync(sandbox::getInfo);
+        try {
+            return creating.get(remaining, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException error) {
+            creating.whenComplete((container, failure) -> closeLateContainer(container));
+            throw new IllegalStateException("沙箱创建超时", error);
+        } catch (InterruptedException error) {
+            // 创建线程被取消/停机中断时，迟到的容器也必须关闭，不能留在池外。
+            creating.whenComplete((container, failure) -> closeLateContainer(container));
+            Thread.currentThread().interrupt();
+            throw error;
+        } catch (ExecutionException error) {
+            throw new IllegalStateException("沙箱创建失败", error.getCause());
+        }
+    }
+
+    /** 关闭超时后才返回的容器，避免它绕过池容量继续存活。 */
+    private void closeLateContainer(ContainerModel container) {
+        if (container == null) {
+            return;
+        }
+        try {
+            onCreated.accept(container.getContainerId());
+        } catch (RuntimeException error) {
+            // 登记失败不影响后面的强制关闭。
+        }
+        try {
+            sandbox.close();
+        } catch (RuntimeException error) {
+            // 容器可能已被管理器回收。
+        }
+    }
+
     /** 超时或通信失败后销毁容器，下一次调用重新创建。 */
     private void destroySandbox() {
         connection = null;
@@ -143,18 +197,32 @@ final class PythonSandboxClient {
     }
 
     /** 容器启动后等待内部服务就绪；只在任务首次执行时调用。 */
-    private void awaitHealthy() throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(120).toNanos();
+    private void awaitHealthy(long deadlineNanos) throws InterruptedException {
+        long now = System.nanoTime();
+        long defaultDeadline = now + Duration.ofSeconds(120).toNanos();
+        long deadline = deadlineNanos <= 0 ? defaultDeadline : Math.min(deadlineNanos, defaultDeadline);
         while (System.nanoTime() < deadline) {
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
+                break;
+            }
             try {
-                var response = http.send(request("/healthz").GET().build(), HttpResponse.BodyHandlers.discarding());
+                var response = http.sendAsync(request("/healthz").GET().build(),
+                                HttpResponse.BodyHandlers.discarding())
+                        .get(remainingNanos, TimeUnit.NANOSECONDS);
                 if (response.statusCode() == 200) {
                     return;
                 }
-            } catch (IOException ignored) {
+            } catch (TimeoutException error) {
+                break;
+            } catch (ExecutionException error) {
                 // 沙箱服务启动期间端口可能尚未就绪，稍后重试。
             }
-            Thread.sleep(250);
+            remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0) {
+                break;
+            }
+            Thread.sleep(Math.min(250, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos))));
         }
         throw new IllegalStateException("沙箱服务启动超时");
     }

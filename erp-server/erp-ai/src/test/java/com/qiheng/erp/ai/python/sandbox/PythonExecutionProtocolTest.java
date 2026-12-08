@@ -33,6 +33,13 @@ class PythonExecutionProtocolTest {
     }
 
     @Test
+    void analysisWrapperAlwaysReportsCleanupUnconfirmedWithoutLosingOriginalError() {
+        String wrapped = protocol.wrapAnalysis("print('x')", UUID.randomUUID().toString(), 3, 100);
+        assertTrue(wrapped.contains("result['errorType'] = 'CLEANUP_UNCONFIRMED'"));
+        assertTrue(wrapped.contains("SUPERVISOR_CLEANUP_UNCONFIRMED originalErrorType="));
+    }
+
+    @Test
     void encodesCodeInsteadOfEmbeddingItInTheWrapper() {
         String code = "print('中文 \\\" and quotes')";
         String wrapped = protocol.wrap(code, UUID.randomUUID().toString(), 3, 100);

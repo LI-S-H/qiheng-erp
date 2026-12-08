@@ -4,6 +4,8 @@ import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.qiheng.erp.ai.analysis.AnalysisTaskContext;
 import com.qiheng.erp.ai.context.AgentToolContext;
 import com.qiheng.erp.ai.python.result.AnalysisResultStore;
+import com.qiheng.erp.ai.python.sandbox.AnalysisSandboxBusyException;
+import com.qiheng.erp.ai.python.sandbox.AnalysisSandboxUnavailableException;
 import com.qiheng.erp.ai.python.sandbox.PythonExecutionResult;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxSession;
 import org.slf4j.Logger;
@@ -61,31 +63,53 @@ public final class PythonAnalysisTool {
             List<String> datasetIds, ToolContext context) throws IOException {
         var task = task(context);
         synchronized (task) {
+            if (datasetIds == null || datasetIds.isEmpty()) {
+                // 没有数据集时不需要占用沙箱；避免纯 SQL 分析任务借走池容量。
+                return Map.of("status", "SUCCESS", "files", List.of());
+            }
+            PythonSandboxSession sandbox;
+            try {
+                sandbox = task.sandbox();
+            } catch (AnalysisSandboxBusyException error) {
+                return sandboxFailure(task, error);
+            } catch (AnalysisSandboxUnavailableException error) {
+                return sandboxFailure(task, error);
+            }
+            boolean sandboxRecreated = task.sandboxRecreated();
             var prepared = task.preparedDatasets();
             var identity = task.identity();
             List<Map<String, Object>> files = new ArrayList<>();
-            for (String id : datasetIds) {
-                Map<String, Object> file = prepared.get(id);
-                boolean reprepared = false;
-                if (file != null) {
-                    preparer.verify(id, identity);
-                    // 沙箱容器可能被回收重建：内存里的记录不代表文件还在，核对后按需重写。
-                    if (!task.sandbox().hasInput(preparer.inputFileName(id))) {
-                        prepared.remove(id);
-                        file = preparer.prepare(task.sandbox(), identity, id);
+            try {
+                for (String id : datasetIds) {
+                    Map<String, Object> file = prepared.get(id);
+                    boolean reprepared = false;
+                    if (file != null) {
+                        preparer.verify(id, identity);
+                        // 沙箱容器可能被回收重建：内存里的记录不代表文件还在，核对后按需重写。
+                        if (!sandbox.hasInput(preparer.inputFileName(id))) {
+                            prepared.remove(id);
+                            file = preparer.prepare(sandbox, identity, id);
+                            prepared.put(id, file);
+                            reprepared = true;
+                        }
+                    } else {
+                        // 首次准备时 openReady 已经检查归属和当前权限。
+                        file = preparer.prepare(sandbox, identity, id);
                         prepared.put(id, file);
-                        reprepared = true;
                     }
-                } else {
-                    // 首次准备时 openReady 已经检查归属和当前权限。
-                    file = preparer.prepare(task.sandbox(), identity, id);
-                    prepared.put(id, file);
+                    Map<String, Object> item = new LinkedHashMap<>(file);
+                    item.put("reprepared", reprepared);
+                    files.add(item);
                 }
-                Map<String, Object> item = new LinkedHashMap<>(file);
-                item.put("reprepared", reprepared);
-                files.add(item);
+            } catch (IllegalArgumentException error) {
+                throw error;
+            } catch (IOException | RuntimeException error) {
+                prepared.clear();
+                task.invalidateSandbox();
+                log.warn("分析数据集准备失败 taskId={} errorType={}", task.taskId(), error.getClass().getName());
+                return dataPrepareFailure();
             }
-            return Map.of("status", "SUCCESS", "files", files);
+            return Map.of("status", "SUCCESS", "files", files, "sandboxRecreated", sandboxRecreated);
         }
     }
 
@@ -117,33 +141,67 @@ public final class PythonAnalysisTool {
             Integer timeoutSeconds, ToolContext context) throws IOException {
         var task = task(context);
         int timeout = timeoutSeconds == null ? 60 : Math.min(Math.max(timeoutSeconds, 10), 300);
+        var requestedDatasets = datasetIds == null ? List.<String>of() : datasetIds;
         synchronized (task) {
             var prepared = task.preparedDatasets();
             var identity = task.identity();
             var taskId = task.taskId();
-            if (!prepared.keySet().containsAll(datasetIds)) {
+            if (!prepared.keySet().containsAll(requestedDatasets)) {
                 throw new IllegalArgumentException("请先准备本次使用的数据集");
             }
-            // 已加载的文件都可被代码读取，保守记录并复核全部来源。
-            for (String id : prepared.keySet()) {
-                preparer.verify(id, identity);
+            PythonSandboxSession sandbox;
+            try {
+                sandbox = task.sandbox();
+            } catch (AnalysisSandboxBusyException error) {
+                return sandboxFailure(task, error);
+            } catch (AnalysisSandboxUnavailableException error) {
+                return sandboxFailure(task, error);
             }
-            var sandbox = task.sandbox();
+            var reprepared = new ArrayList<String>();
+            var recreated = task.sandboxRecreated();
+            try {
+                // 已加载的文件都可被代码读取；容器换新后按已知数据集逐个恢复，不重跑上次代码。
+                for (String id : prepared.keySet()) {
+                    preparer.verify(id, identity);
+                    if (!sandbox.hasInput(preparer.inputFileName(id))) {
+                        prepared.put(id, preparer.prepare(sandbox, identity, id));
+                        reprepared.add(id);
+                    }
+                }
+            } catch (IllegalArgumentException error) {
+                throw error;
+            } catch (IOException | RuntimeException error) {
+                prepared.clear();
+                task.invalidateSandbox();
+                log.warn("分析数据集重备失败 taskId={} errorType={}", taskId, error.getClass().getName());
+                return dataPrepareFailure();
+            }
             var scope = new ExecutionScope(identity, taskId, UUID.randomUUID().toString(),
                     List.copyOf(prepared.keySet()), sandbox);
             var before = readArtifactsBefore(scope);
             PythonExecutionResult execution;
             try {
-                execution = sandbox.execute(code, timeout, 8000);
+                execution = task.usesAnalysisPool()
+                        ? sandbox.executeAnalysis(code, timeout, 8000)
+                        : sandbox.execute(code, timeout, 8000);
             } catch (RuntimeException error) {
                 // 沙箱不可用：容器丢失或通信失败，本次没有任何文件产出。
                 log.warn("Python 沙箱不可用 taskId={} errorType={}", taskId, error.getClass().getName());
+                task.invalidateSandbox();
+                Map<String, Object> response = sandboxFailure(task, error);
+                response.put("sandboxFiles", sandboxFiles(task, identity, sandbox));
+                applyReprepared(response, reprepared);
+                return response;
+            }
+            if (isSandboxTerminalFailure(execution.errorType())) {
+                task.invalidateSandbox();
                 Map<String, Object> response = new LinkedHashMap<>();
                 response.put("status", "FAILED");
-                response.put("errorType", "SANDBOX_UNAVAILABLE");
-                response.put("message", "运行环境不可用，沙箱内文件与未交付结果全部丢失；已登记的结果不受影响。"
-                        + "如需继续，请重新调用 prepareAnalysisData 准备数据后再执行。");
-                response.put("sandboxFiles", sandboxFiles(task, identity));
+                response.put("errorType", execution.errorType());
+                response.put("message", sandboxTerminalMessage(execution.errorType()));
+                response.put("stderr", execution.stderr());
+                response.put("sandboxFiles", sandboxFiles(task, identity, sandbox));
+                applyReprepared(response, reprepared);
                 return response;
             }
             var textOutput = new LinkedHashMap<String, Object>();
@@ -152,12 +210,82 @@ public final class PythonAnalysisTool {
                 response.put("errorType", execution.errorType());
                 response.put("stderr", execution.stderr());
                 response.put("message", "执行失败，本次生成的文件不会保存；请根据错误修正代码并使用新文件名。");
-                response.put("sandboxFiles", sandboxFiles(task, identity));
+                response.put("sandboxFiles", sandboxFiles(task, identity, sandbox));
+                applyReprepared(response, reprepared);
+                applySandboxState(response, recreated);
                 return response;
             }
             var run = new ExecutionRun(scope, execution, before);
-            return collectResults(response, textOutput, run, saveResult, outputTextName);
+            var result = collectResults(response, textOutput, run, saveResult, outputTextName);
+            applyReprepared(result, reprepared);
+            applySandboxState(result, recreated);
+            return result;
         }
+    }
+
+    /** 数据集写入中途失败时丢弃整份准备状态并销毁沙箱，避免半文件被下一次当作完整数据。 */
+    private Map<String, Object> dataPrepareFailure() {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", "FAILED");
+        response.put("errorType", "DATA_PREPARE_FAILED");
+        response.put("message", "数据集准备失败，已丢弃当前沙箱中的不完整文件；请重新准备数据后再执行。");
+        return response;
+    }
+
+    /** 沙箱池繁忙、创建失败或租约失效时转换成模型可读的工具结果。 */
+    private Map<String, Object> sandboxFailure(AnalysisTaskContext task, RuntimeException error) {
+        boolean busy = error instanceof AnalysisSandboxBusyException;
+        if (!busy) {
+            task.invalidateSandbox();
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("status", "FAILED");
+        response.put("errorType", busy ? "SANDBOX_BUSY" : "SANDBOX_UNAVAILABLE");
+        response.put("message", busy
+                ? "分析环境繁忙，本次未执行，请稍后重试。"
+                : "分析环境不可用；本次未产生新的服务端结果，沙箱中未保存的文件可能已丢失；"
+                        + "已保存到服务端的结果不受影响。继续分析时请重新准备数据。");
+        return response;
+    }
+
+    /** 超时和清理未确认必须销毁容器，不能把旧容器归还给下一任务。 */
+    private boolean isSandboxTerminalFailure(String errorType) {
+        return "TIMEOUT".equals(errorType) || "CLEANUP_UNCONFIRMED".equals(errorType)
+                || "SUPERVISOR_UNAVAILABLE".equals(errorType);
+    }
+
+    private String sandboxTerminalMessage(String errorType) {
+        if ("TIMEOUT".equals(errorType)) {
+            return "本次 Python 执行超时，已停止本次执行；旧容器不会归还，正在销毁并补回。"
+                    + "已保存到服务端的结果不受影响。";
+        }
+        if ("CLEANUP_UNCONFIRMED".equals(errorType)) {
+            return "Python 已结束，但无法确认后代进程已清理；旧容器不会归还，正在销毁并补回。"
+                    + "已保存到服务端的结果不受影响。";
+        }
+        return "分析环境无法建立受控执行；旧容器不会归还，正在重新创建。已保存到服务端的结果不受影响。";
+    }
+
+    /** 只提示实际重新准备过的已知数据集；未保存的中间文件不会自动恢复。 */
+    private void applyReprepared(Map<String, Object> response, List<String> reprepared) {
+        if (reprepared.isEmpty()) {
+            return;
+        }
+        response.put("reprepared", List.copyOf(reprepared));
+        String note = "分析环境中的数据文件已重新准备：" + String.join("、", reprepared) + "。";
+        Object current = response.get("message");
+        response.put("message", current instanceof String text && !text.isBlank() ? text + note : note);
+    }
+
+    /** 容器换新后明确提示未保存的中间文件可能丢失，不能只说数据已重备。 */
+    private void applySandboxState(Map<String, Object> response, boolean recreated) {
+        if (!recreated) {
+            return;
+        }
+        response.put("sandboxRecreated", true);
+        String note = "分析环境已重建，原沙箱中未保存的中间文件可能已丢失。";
+        Object current = response.get("message");
+        response.put("message", current instanceof String text && !text.isBlank() ? text + note : note);
     }
 
     /**
@@ -170,31 +298,35 @@ public final class PythonAnalysisTool {
      * @param identity 可信身份
      * @return 三类文件的现状
      */
-    private Map<String, Object> sandboxFiles(AnalysisTaskContext task, AgentToolContext identity) {
+    private Map<String, Object> sandboxFiles(AnalysisTaskContext task, AgentToolContext identity,
+                                              PythonSandboxSession sandbox) {
         Map<String, Object> files = new LinkedHashMap<>();
-        files.put("inputs", inputFiles(task));
-        files.put("outputs", outputFiles(task));
+        files.put("inputs", inputFiles(task, sandbox));
+        files.put("outputs", outputFiles(task, sandbox));
         files.put("registeredResults", registeredResults(task, identity));
         return files;
     }
 
     /** 输入文件的现状；沙箱重建后已准备的数据集会显示为不在。 */
-    private List<Map<String, Object>> inputFiles(AnalysisTaskContext task) {
+    private List<Map<String, Object>> inputFiles(AnalysisTaskContext task, PythonSandboxSession sandbox) {
         List<Map<String, Object>> inputs = new ArrayList<>();
         for (var entry : task.preparedDatasets().entrySet()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("datasetId", entry.getKey());
             item.put("filePath", entry.getValue().get("filePath"));
-            item.put("present", inputPresent(task, entry.getKey()));
+            item.put("present", inputPresent(task, sandbox, entry.getKey()));
             inputs.add(item);
         }
         return inputs;
     }
 
     /** 判断沙箱里该数据集的文件是否还在；读不到时按不在处理。 */
-    private boolean inputPresent(AnalysisTaskContext task, String datasetId) {
+    private boolean inputPresent(AnalysisTaskContext task, PythonSandboxSession sandbox, String datasetId) {
+        if (sandbox == null || sandbox.isClosed()) {
+            return false;
+        }
         try {
-            return task.sandbox().hasInput(preparer.inputFileName(datasetId));
+            return sandbox.hasInput(preparer.inputFileName(datasetId));
         } catch (IOException | RuntimeException error) {
             log.warn("沙箱输入文件状态读取失败 taskId={} datasetId={}", task.taskId(), datasetId);
             return false;
@@ -202,10 +334,13 @@ public final class PythonAnalysisTool {
     }
 
     /** 沙箱输出目录里的文件；读不到时返回空列表，不让失败路径再抛一次。 */
-    private List<Map<String, Object>> outputFiles(AnalysisTaskContext task) {
+    private List<Map<String, Object>> outputFiles(AnalysisTaskContext task, PythonSandboxSession sandbox) {
         List<Map<String, Object>> outputs = new ArrayList<>();
+        if (sandbox == null || sandbox.isClosed()) {
+            return outputs;
+        }
         try {
-            for (var artifact : task.sandbox().listArtifacts(PythonSandboxSession.OUTPUT_DIRECTORY)) {
+            for (var artifact : sandbox.listArtifacts(PythonSandboxSession.OUTPUT_DIRECTORY)) {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("fileName", artifact.name());
                 item.put("size", artifact.size());

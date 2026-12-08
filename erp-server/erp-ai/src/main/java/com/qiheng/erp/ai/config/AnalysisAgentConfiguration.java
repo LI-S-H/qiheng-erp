@@ -4,6 +4,7 @@ import com.alibaba.cloud.ai.graph.skills.registry.SkillRegistry;
 import com.qiheng.erp.ai.analysis.AnalysisAgentService;
 import com.qiheng.erp.ai.skill.tool.ReadSkillFileTool;
 import com.qiheng.erp.ai.python.tool.PythonAnalysisTool;
+import com.qiheng.erp.ai.python.sandbox.AnalysisSandboxPool;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxRuntime;
 import com.qiheng.erp.ai.mapper.AiAgentTraceMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -31,6 +33,7 @@ import org.springframework.core.io.ClassPathResource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import com.qiheng.erp.ai.experience.ExperienceTaskService;
 
 /** 配置独立数据分析智能体；暂不向主智能体注册。 */
@@ -41,6 +44,15 @@ public class AnalysisAgentConfiguration {
     private ExperienceInjectionFactory experienceInjection;
     @Autowired(required = false)
     private SearchExperienceToolFactory experienceTools;
+
+    /** 分析专用双容器池；预测池独立管理，不复用这里的容器。 */
+    @Bean(destroyMethod = "close")
+    public AnalysisSandboxPool analysisSandboxPool(
+            PythonSandboxRuntime sandboxRuntime,
+            @Value("${erp.ai.python.analysis-pool-size:2}") int size,
+            @Value("${erp.ai.python.sandbox-idle-timeout:PT1H}") Duration idleTimeout) {
+        return new AnalysisSandboxPool(sandboxRuntime, size, idleTimeout);
+    }
 
     /** 使用基础 Pro 模型和独立任务工具创建分析入口。 */
     @Bean
@@ -53,7 +65,7 @@ public class AnalysisAgentConfiguration {
             BusinessGraphProvider businessGraph, ContextCompressionFactory compression,
             @Qualifier("analysisSkillRegistry") SkillRegistry skills,
             @Qualifier("analysisReadSkillFileTool") ReadSkillFileTool skillFileTool,
-            ExperienceTaskService experienceTasks) throws IOException {
+            ExperienceTaskService experienceTasks, AnalysisSandboxPool sandboxPool) throws IOException {
         String prompt = new ClassPathResource("prompts/analysis-agent.md")
                 .getContentAsString(StandardCharsets.UTF_8);
         AnalysisAgentService service = new AnalysisAgentService(model, tools, sandboxRuntime, prompt, traces, mapper,
@@ -62,6 +74,7 @@ public class AnalysisAgentConfiguration {
                 experienceInjection, experienceTools, skills, skillFileTool,
                 new BusinessGraphInterceptor(businessGraph));
         service.setExperienceTasks(experienceTasks);
+        service.setSandboxPool(sandboxPool);
         return service;
     }
 }

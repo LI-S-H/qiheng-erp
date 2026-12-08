@@ -50,14 +50,10 @@ class ForecastMysqlIT {
             var mapper = session.getMapper(ForecastMapper.class);
             var start = LocalDateTime.of(2026, 11, 1, 0, 0);
             var end = LocalDateTime.of(2026, 12, 1, 0, 0);
-            assertThat(mapper.history(List.of(id), start, end, List.of()))
+            assertThat(mapper.history(id, start, end, null))
                     .extracting(ForecastMapper.HistoryRow::quantity).containsExactly(100L, 200L);
-            assertThat(mapper.history(List.of(id), start, end, List.of(id + 1)))
+            assertThat(mapper.history(id, start, end, id + 1))
                     .extracting(ForecastMapper.HistoryRow::quantity).containsExactly(200L);
-            String key = "a".repeat(64);
-            mapper.save(id, List.of(new ForecastMapper.CacheWrite(key, "{\"value\":1}")));
-            assertThat(mapper.cached(id, List.of(key))).hasSize(1);
-            assertThat(mapper.cached(id + 1, List.of(key))).isEmpty();
             session.commit();
             if ("true".equals(System.getenv("ERP_FORECAST_SANDBOX_IT"))) {
                 var json = new ObjectMapper().registerModule(new JavaTimeModule());

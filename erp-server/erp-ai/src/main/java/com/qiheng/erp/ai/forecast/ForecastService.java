@@ -7,6 +7,9 @@ import com.qiheng.erp.ai.forecast.algorithm.ForecastAlgorithmRunner;
 import com.qiheng.erp.ai.mapper.ForecastMapper;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxRuntime;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxSession;
+import com.qiheng.erp.ai.python.sandbox.PredictionSandboxPool;
+import jakarta.annotation.PreDestroy;
+import java.time.Duration;
 import com.qiheng.erp.common.util.IdUtil;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -23,6 +26,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -42,6 +46,8 @@ public class ForecastService {
     private final PythonSandboxRuntime runtime;
     private final ObjectMapper json;
     private final Clock clock;
+    private final PredictionSandboxPool predictionPool;
+    private final ForecastLeaseRegistry leases;
 
     @Autowired
     public ForecastService(ForecastMapper mapper, ForecastAlgorithmRunner runner, PythonSandboxRuntime runtime,
@@ -56,6 +62,8 @@ public class ForecastService {
         this.runtime = runtime;
         this.json = json;
         this.clock = clock;
+        this.predictionPool = new PredictionSandboxPool(runtime, 2);
+        this.leases = new ForecastLeaseRegistry(predictionPool);
     }
 
     private record Selection(String productId, long productKey, String scope, String warehouseId, Long warehouseKey) {}
@@ -80,32 +88,85 @@ public class ForecastService {
         return forecastSnapshot(userId, prepareSnapshot(objects, methods, horizon));
     }
 
+    /**
+     * 按“商品 + 仓库范围 + 仓库”分组准备快照。
+     *
+     * <p>同组对象共享一次历史查询，查询窗口取组内算法所需的最大历史；每个“对象 + 算法”在计算指纹
+     * 和执行时再分别截取该算法自己的历史，组内互不影响。不同仓库范围不会共用查询条件。</p>
+     */
+    List<Snapshot> prepareItemSnapshots(List<ForecastModels.ForecastItem> items, int horizon) {
+        if (items == null || items.isEmpty() || items.stream().anyMatch(Objects::isNull)
+                || items.stream().distinct().count() != items.size()
+                || items.stream().anyMatch(item -> item.method() == null)) {
+            throw new IllegalArgumentException("预测项不能为空或重复");
+        }
+        LocalDate cutoff = LocalDate.now(clock.withZone(BUSINESS_ZONE)).minusDays(1);
+        var methodsByObject = new LinkedHashMap<ForecastModels.ObjectRequest, List<String>>();
+        for (var item : items) {
+            methodsByObject.computeIfAbsent(item.object(), key -> new ArrayList<>()).add(item.method());
+        }
+        var objects = List.copyOf(methodsByObject.keySet());
+        var allMethods = methodsByObject.values().stream().flatMap(List::stream).distinct().toList();
+        List<Selection> selections = validate(objects, allMethods, horizon);
+        Map<ForecastModels.ObjectRequest, Selection> selectionByObject = new HashMap<>();
+        for (int index = 0; index < objects.size(); index++) {
+            selectionByObject.put(objects.get(index), selections.get(index));
+        }
+        Map<Long, ForecastMapper.ProductRow> products = loadProducts(selections);
+        Map<Long, ForecastMapper.WarehouseRow> warehouses = loadWarehouses(selections);
+        Map<ForecastModels.ObjectRequest, Input> inputs = new HashMap<>();
+        for (var entry : methodsByObject.entrySet()) {
+            Selection selection = selectionByObject.get(entry.getKey());
+            int historyDays = historyDays(entry.getValue().stream().distinct().toList(), horizon);
+            List<ForecastMapper.HistoryRow> rows = queryHistory(selection, cutoff, historyDays);
+            inputs.put(entry.getKey(), prepare(selection, products.get(selection.productKey()),
+                    warehouses.get(selection.warehouseKey()), rows, cutoff, historyDays));
+        }
+        return items.stream().map(item -> new Snapshot(List.of(inputs.get(item.object())),
+                List.of(item.method()), horizon, cutoff)).toList();
+    }
+
     Snapshot prepareSnapshot(List<ForecastModels.ObjectRequest> objects, List<String> methods, int horizon) {
         List<Selection> selections = validate(objects, methods, horizon);
         LocalDate cutoff = LocalDate.now(clock.withZone(BUSINESS_ZONE)).minusDays(1);
         int historyDays = historyDays(methods, horizon);
+        Map<Long, ForecastMapper.ProductRow> products = loadProducts(selections);
+        Map<Long, ForecastMapper.WarehouseRow> warehouses = loadWarehouses(selections);
+        List<Input> inputs = new ArrayList<>();
+        for (Selection selection : selections) {
+            List<ForecastMapper.HistoryRow> rows = queryHistory(selection, cutoff, historyDays);
+            inputs.add(prepare(selection, products.get(selection.productKey()),
+                    warehouses.get(selection.warehouseKey()), rows, cutoff, historyDays));
+        }
+        return new Snapshot(List.copyOf(inputs), List.copyOf(methods), horizon, cutoff);
+    }
+
+    /** 每个对象单独查询，指定仓库使用精确组合，ALL 不限制仓库。 */
+    private List<ForecastMapper.HistoryRow> queryHistory(Selection selection, LocalDate cutoff, int historyDays) {
         LocalDate start = cutoff.minusDays(historyDays - 1L);
+        return mapper.history(selection.productKey(), start.atStartOfDay(),
+                cutoff.plusDays(1).atStartOfDay(), selection.warehouseKey());
+    }
+
+    private Map<Long, ForecastMapper.ProductRow> loadProducts(List<Selection> selections) {
         List<Long> productIds = selections.stream().map(Selection::productKey).distinct().toList();
-        List<Long> warehouseIds = selections.stream().map(Selection::warehouseKey).filter(id -> id != null).distinct().toList();
         Map<Long, ForecastMapper.ProductRow> products = new HashMap<>();
         for (var row : mapper.products(productIds)) {
             products.put(row.id(), row);
         }
+        return products;
+    }
+
+    private Map<Long, ForecastMapper.WarehouseRow> loadWarehouses(List<Selection> selections) {
+        List<Long> warehouseIds = selections.stream().map(Selection::warehouseKey)
+                .filter(id -> id != null).distinct().toList();
         Map<Long, ForecastMapper.WarehouseRow> warehouses = new HashMap<>();
         if (!warehouseIds.isEmpty()) {
             for (var row : mapper.warehouses(warehouseIds)) {
                 warehouses.put(row.id(), row);
             }
         }
-        boolean hasAll = selections.stream().anyMatch(item -> item.warehouseKey() == null);
-        List<ForecastMapper.HistoryRow> rows = mapper.history(productIds, start.atStartOfDay(),
-                cutoff.plusDays(1).atStartOfDay(), hasAll ? List.of() : warehouseIds);
-        List<Input> inputs = new ArrayList<>();
-        for (Selection selection : selections) {
-            inputs.add(prepare(selection, products.get(selection.productKey()), warehouses.get(selection.warehouseKey()),
-                    rows, cutoff, historyDays));
-        }
-        return new Snapshot(List.copyOf(inputs), List.copyOf(methods), horizon, cutoff);
+        return warehouses;
     }
 
     /** 单对象单算法计算标识，不包含用户或刷新轮次；历史无效时不生成标识。 */
@@ -117,12 +178,6 @@ public class ForecastService {
         String method = snapshot.methods().getFirst();
         return input.cacheKey() == null || methodIssue(input, method, snapshot.horizon()) != null
                 ? null : cacheKey(input, method, snapshot.horizon());
-    }
-
-    List<Snapshot> splitSnapshot(Snapshot snapshot) {
-        return snapshot.inputs().stream()
-                .map(input -> new Snapshot(List.of(input), snapshot.methods(), snapshot.horizon(), snapshot.cutoff()))
-                .toList();
     }
 
     /** 结果计算内容不受名称变更影响；展示元数据使用当前名称，原单位和历史保持快照。 */
@@ -155,30 +210,29 @@ public class ForecastService {
 
     /** 请求结束对应任务的 Python 执行；具体资源清理由运行时负责。 */
     void cancelTask(String taskId) {
-        runtime.cancelTask(taskId);
+        leases.cancel(taskId);
     }
+
+    void registerPooledTask(String taskId) { leases.register(taskId); }
+
+    void finishPooledTask(String taskId) { leases.finish(taskId); }
+
+    @PreDestroy
+    public void closePredictionPool() { predictionPool.close(); }
 
     ForecastModels.Response forecastSnapshot(long userId, Snapshot snapshot) {
-        return forecastSnapshot(userId, snapshot, true);
+        return forecastSnapshot(userId, snapshot, "forecast_" + UUID.randomUUID().toString().replace("-", ""));
     }
 
-    ForecastModels.Response forecastSnapshot(long userId, Snapshot snapshot, boolean useCache) {
-        return forecastSnapshot(userId, snapshot, useCache, "forecast_" + UUID.randomUUID().toString().replace("-", ""));
-    }
-
-    ForecastModels.Response forecastSnapshot(long userId, Snapshot snapshot, boolean useCache, String taskId) {
+    ForecastModels.Response forecastSnapshot(long userId, Snapshot snapshot, String taskId) {
         List<Input> inputs = snapshot.inputs();
         List<String> methods = snapshot.methods();
         int horizon = snapshot.horizon();
         LocalDate cutoff = snapshot.cutoff();
-        List<String> keys = inputs.stream().filter(input -> input.cacheKey() != null)
-                .flatMap(input -> methods.stream().filter(method -> methodIssue(input, method, horizon) == null)
-                        .map(method -> cacheKey(input, method, horizon))).distinct().toList();
-        Map<String, CacheValue> cached = useCache ? readCache(userId, keys) : Map.of();
         List<ForecastModels.ObjectResult> results = new ArrayList<>();
-        List<ForecastMapper.CacheWrite> writes = new ArrayList<>();
         PythonSandboxSession sandbox = null;
         boolean taskStarted = false;
+        boolean pooled = leases.contains(taskId);
         try {
             for (Input input : inputs) {
                 List<ForecastModels.MethodResult> methodResults = new ArrayList<>();
@@ -189,31 +243,35 @@ public class ForecastService {
                             methodResults.add(insufficientMethod(method, horizon, issue));
                             continue;
                         }
-                        String key = cacheKey(input, method, horizon);
-                        CacheValue value = cached.get(key);
-                        if (value == null) {
-                            try {
-                                if (sandbox == null) {
-                                    if (!taskStarted) {
-                                        runtime.startTask(taskId);
-                                        taskStarted = true;
+                        CacheValue value;
+                        try {
+                            if (sandbox == null) {
+                                if (!taskStarted) {
+                                    runtime.startTask(taskId);
+                                    taskStarted = true;
+                                }
+                                if (pooled) {
+                                    try {
+                                        sandbox = leases.borrow(taskId, Duration.ofSeconds(420)).session();
+                                    } catch (InterruptedException interrupted) {
+                                        Thread.currentThread().interrupt();
+                                        throw new IllegalStateException("预测任务等待沙箱被中断", interrupted);
                                     }
+                                } else {
                                     sandbox = runtime.openSession(taskId);
                                 }
-                                var points = methodHistory(input, method, horizon);
-                                var result = runAlgorithm(sandbox, method, points, horizon);
-                                value = new CacheValue(result, OffsetDateTime.now(clock.withZone(BUSINESS_ZONE)));
-                                if ("COMPLETED".equals(result.status())) {
-                                    writes.add(new ForecastMapper.CacheWrite(key, json.writeValueAsString(value)));
-                                }
-                            } catch (IOException | RuntimeException error) {
-                                log.warn("预测算法执行失败 method={} errorType={}", method, error.getClass().getName());
-                                if (sandbox != null && sandbox.isClosed()) {
-                                    sandbox = null;
-                                }
-                                methodResults.add(failedMethod(method, horizon, "预测计算失败，请稍后重试"));
-                                continue;
                             }
+                            var points = methodHistory(input, method, horizon);
+                            var result = runAlgorithm(sandbox, method, points, horizon);
+                            value = new CacheValue(result, OffsetDateTime.now(clock.withZone(BUSINESS_ZONE)));
+                        } catch (IOException | RuntimeException error) {
+                            if (pooled) leases.cancel(taskId);
+                            log.warn("预测算法执行失败 method={} errorType={}", method, error.getClass().getName());
+                            if (sandbox != null && sandbox.isClosed()) {
+                                sandbox = null;
+                            }
+                            methodResults.add(failedMethod(method, horizon, "预测计算失败，请稍后重试"));
+                            continue;
                         }
                         methodResults.add(toMethodResult(value, cutoff));
                     }
@@ -221,15 +279,12 @@ public class ForecastService {
                 results.add(toObjectResult(input, methodResults));
             }
         } finally {
-            if (sandbox != null) {
+            if (sandbox != null && !pooled) {
                 sandbox.close();
             }
             if (taskStarted) {
                 runtime.finishTask(taskId);
             }
-        }
-        if (useCache && !writes.isEmpty()) {
-            mapper.save(userId, writes);
         }
         String status = results.stream().allMatch(item -> "COMPLETED".equals(item.status())) ? "COMPLETED"
                 : results.stream().allMatch(item -> "INSUFFICIENT_DATA".equals(item.status())) ? "INSUFFICIENT_DATA"
@@ -366,21 +421,6 @@ public class ForecastService {
         } catch (JsonProcessingException | NoSuchAlgorithmException error) {
             throw new IllegalStateException("无法生成预测输入标识", error);
         }
-    }
-
-    private Map<String, CacheValue> readCache(long userId, List<String> keys) {
-        Map<String, CacheValue> values = new HashMap<>();
-        if (keys.isEmpty()) {
-            return values;
-        }
-        for (var row : mapper.cached(userId, keys)) {
-            try {
-                values.put(row.cacheKey(), json.readValue(row.resultJson(), CacheValue.class));
-            } catch (JsonProcessingException error) {
-                // 缓存无法解析时重新计算，不能当成有效预测。
-            }
-        }
-        return values;
     }
 
     private ForecastModels.MethodResult toMethodResult(CacheValue value, LocalDate cutoff) {

@@ -158,24 +158,11 @@ class ForecastServiceTest {
     }
 
     @Test
-    void cachesIdenticalInputsPerUserAndRecomputesWhenHistoryChanges() throws Exception {
+    void synchronousCalculationDoesNotUseUserScopedCache() throws Exception {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
         var history = new ArrayList<ForecastMapper.HistoryRow>();
         history.add(new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 2), "件", 0, 1000L));
         when(mapper.history(any(), any(), any(), any())).thenAnswer(ignored -> List.copyOf(history));
-        Map<String, String> cache = new java.util.HashMap<>();
-        doAnswer(call -> {
-            long user = call.getArgument(0);
-            List<ForecastMapper.CacheWrite> rows = call.getArgument(1);
-            rows.forEach(row -> cache.put(user + ":" + row.cacheKey(), row.resultJson()));
-            return rows.size();
-        }).when(mapper).save(anyLong(), any());
-        when(mapper.cached(anyLong(), any())).thenAnswer(call -> {
-            long user = call.getArgument(0);
-            List<String> keys = call.getArgument(1);
-            return keys.stream().filter(key -> cache.containsKey(user + ":" + key))
-                    .map(key -> new ForecastMapper.CacheRow(key, cache.get(user + ":" + key))).toList();
-        });
         when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
         when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
@@ -184,11 +171,11 @@ class ForecastServiceTest {
         var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1);
         service.forecast(7L, request);
         service.forecast(7L, request);
-        verify(runner, times(1)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(runner, times(2)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
         service.forecast(8L, request);
         history.add(new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 1), "件", 0, 500L));
         service.forecast(7L, request);
-        verify(runner, times(3)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
+        verify(runner, times(4)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test

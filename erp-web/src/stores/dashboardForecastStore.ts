@@ -17,8 +17,8 @@ export type DashboardForecastSelection = ForecastObjectRequest & {
 /**
  * 工作台商品预测状态。
  *
- * <p>预测轮询放在 store 里而不是面板组件里，切换页面时面板会卸载，但 store
- * 仍然保留已选对象、上次结果和进行中的任务；返回工作台后直接恢复展示。</p>
+ * <p>预测请求放在 store 里而不是面板组件里，切换页面时面板会卸载，但 store
+ * 仍然保留已选对象、上次结果和进行中的等待；返回工作台后直接恢复展示。</p>
  */
 export const useDashboardForecastStore = defineStore('dashboardForecast', () => {
   const selections = ref<DashboardForecastSelection[]>([]);
@@ -30,10 +30,13 @@ export const useDashboardForecastStore = defineStore('dashboardForecast', () => 
   const hasRun = ref(false);
   const fetchedAt = ref(0);
   let sequence = 0;
+  let controller: AbortController | null = null;
 
   /** 条件变化后立刻作废旧请求和旧结果，避免返回页面时看到过期预测。 */
   function invalidateResult() {
     sequence++;
+    controller?.abort();
+    controller = null;
     busy.value = false;
     result.value = null;
     error.value = '';
@@ -42,6 +45,8 @@ export const useDashboardForecastStore = defineStore('dashboardForecast', () => 
   /** 注销、切换账号或重置工作台时清空全部预测状态。 */
   function reset() {
     sequence++;
+    controller?.abort();
+    controller = null;
     selections.value = [];
     method.value = 'MOVING_AVERAGE';
     days.value = 30;
@@ -63,19 +68,22 @@ export const useDashboardForecastStore = defineStore('dashboardForecast', () => 
   }
 
   /**
-   * 创建并轮询预测任务。
+   * 发起一次预测请求并等待服务端返回全部对象结果。
    *
-   * <p>组件卸载后继续执行，完成时把结果写回 store；用户切换页面回来仍能看到上次结果。
-   * 条件变化或注销会递增序号，旧请求在下一轮检查时自行退出，不覆盖新状态。</p>
+   * <p>组件卸载后继续等待，完成时把结果写回 store；用户切换页面回来仍能看到上次结果。
+   * 条件变化或注销会递增序号，旧请求返回后自行丢弃，不覆盖新状态。</p>
    */
   async function calculate(forceRefresh = false): Promise<void> {
     try {
       const request = buildForecastRequest(selections.value, method.value, Number(days.value), forceRefresh);
       const current = ++sequence;
+      controller?.abort();
+      const activeController = new AbortController();
+      controller = activeController;
       busy.value = true;
       error.value = '';
       try {
-        const response = await getDashboardForecast(request, () => current === sequence);
+        const response = await getDashboardForecast(request, () => current === sequence, activeController.signal);
         if (current !== sequence) return;
         result.value = {
           ...response,
@@ -98,6 +106,7 @@ export const useDashboardForecastStore = defineStore('dashboardForecast', () => 
           error.value = getApiErrorMessage(e) || '预测暂时不可用，请稍后重试';
         }
       } finally {
+        if (controller === activeController) controller = null;
         if (current === sequence) busy.value = false;
       }
     } catch (e) {

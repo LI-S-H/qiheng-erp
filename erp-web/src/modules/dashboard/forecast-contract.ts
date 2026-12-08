@@ -23,6 +23,8 @@ export interface ForecastChartObject {
   productId: string; productName: string; warehouseScope: 'ALL' | 'SPECIFIC'; warehouseId: string | null;
   warehouseName: string | null; warehouseStatus: number | null; unitName: string; status: string;
   history: ForecastPoint[]; forecast: ForecastPoint[]; backtest: ForecastBacktest | null; reason: string | null;
+  /** 仅统一结果接口携带：该对象使用的预测算法。 */
+  method?: ForecastMethod;
 }
 export interface ForecastChartResponse { status: string; dataCutoff: string; objects: ForecastChartObject[] }
 
@@ -129,6 +131,23 @@ export function normalizeForecastChartResponse(value: unknown): ForecastChartRes
         unitName: typeof item.unitName === 'string' ? item.unitName : '', status: text(item.status, 'object.status'),
         history: points(item.history), forecast: points(item.forecast), backtest: normalizeBacktest(item.backtest), reason: item.reason == null ? null : text(item.reason, 'reason') };
     }) };
+}
+
+/** 统一结果每项对应一个“对象 + 方法”；工作台只选择一个方法，转换为现有图表结构。 */
+export function normalizeForecastResultResponse(value: unknown): ForecastChartResponse {
+  const raw = object(value, 'response');
+  const entries = list(raw.forecastResults, 'forecastResults');
+  const usedMethods = entries.map(entry => {
+    const item = object(entry, 'forecastResult');
+    const method = text(item.method, 'method') as ForecastMethod;
+    if (!methods.includes(method)) throw new Error('预测数据 method 无效');
+    return method;
+  });
+  // 截止日由后端始终返回；展示层再决定是否隐藏说明，契约层不能把它清空。
+  const cutoff = raw.dataCutoff == null || raw.dataCutoff === '' ? '' : text(raw.dataCutoff, 'dataCutoff');
+  const chart = normalizeForecastChartResponse({ status: raw.status, dataCutoff: cutoff || '1970-01-01', objects: entries });
+  return { ...chart, dataCutoff: cutoff,
+    objects: chart.objects.map((item, index) => ({ ...item, method: usedMethods[index] })) };
 }
 function normalizeMethod(value: unknown): ForecastMethodResult {
   const item = object(value, 'method');

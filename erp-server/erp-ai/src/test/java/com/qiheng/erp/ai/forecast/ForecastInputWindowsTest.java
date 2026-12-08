@@ -130,6 +130,32 @@ class ForecastInputWindowsTest {
     }
 
     @Test
+    void sharesOneHistoryQueryPerObjectAndWarehouseGroup() {
+        var cutoff = LocalDate.of(2026, 12, 3);
+        when(mapper.products(any())).thenReturn(List.of(
+                new ForecastMapper.ProductRow(101L, "甲", "件"),
+                new ForecastMapper.ProductRow(102L, "乙", "件")));
+        var calls = new ArrayList<String>();
+        when(mapper.history(any(), any(), any(), any())).thenAnswer(call -> {
+            calls.add(call.getArgument(0) + "/" + call.getArgument(3) + "/"
+                    + ((LocalDateTime) call.getArgument(1)).toLocalDate());
+            return List.of();
+        });
+        var items = List.of(
+                new ForecastModels.ForecastItem("101", "ALL", null, "HOLT"),
+                new ForecastModels.ForecastItem("101", "ALL", null, "MOVING_AVERAGE"),
+                new ForecastModels.ForecastItem("101", "SPECIFIC", "201", "HOLT"),
+                new ForecastModels.ForecastItem("102", "ALL", null, "MOVING_AVERAGE"));
+        var result = service.prepareItemSnapshots(items, 30);
+        assertThat(result).hasSize(4);
+        // 同商品同仓库范围的不同算法共用一次查询，并取组内最长历史窗口。
+        assertThat(calls).containsExactly(
+                "101/null/" + cutoff.minusDays(133),
+                "101/201/" + cutoff.minusDays(133),
+                "102/null/" + cutoff.minusDays(50));
+    }
+
+    @Test
     void oldSalesOutsideMethodWindowDoNotBecomeArtificialZeroHistoryInBatch() throws Exception {
         var cutoff = LocalDate.of(2026, 12, 3);
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
@@ -152,6 +178,23 @@ class ForecastInputWindowsTest {
         assertThat(result.objects().getFirst().methods().getFirst().limitations())
                 .contains("该算法所需历史范围内没有销售出库");
         verify(runner, never()).run(any(), any(), eq("MOVING_AVERAGE"), anyInt());
+    }
+
+    @Test
+    void preparesOnlyRequestedObjectAndMethodPairsUsingOneQueryPerGroup() {
+        when(mapper.products(any())).thenReturn(List.of(
+                new ForecastMapper.ProductRow(101L, "甲", "件"),
+                new ForecastMapper.ProductRow(102L, "乙", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(List.of());
+        var items = List.of(
+                new ForecastModels.ForecastItem("101", "ALL", null, "HOLT"),
+                new ForecastModels.ForecastItem("102", "ALL", null, "TSB"));
+        var result = service.prepareItemSnapshots(items, 30);
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).methods()).containsExactly("HOLT");
+        assertThat(result.get(1).methods()).containsExactly("TSB");
+        assertThat(result).allSatisfy(snapshot -> assertThat(snapshot.inputs()).hasSize(1));
+        verify(mapper, org.mockito.Mockito.times(2)).history(any(), any(), any(), any());
     }
 
     @Test
@@ -181,8 +224,8 @@ class ForecastInputWindowsTest {
         var batch = service.prepareSnapshot(objects, List.of("MOVING_AVERAGE", "CROSTON"), 30);
         var batchMoving = new ForecastService.Snapshot(batch.inputs(), List.of("MOVING_AVERAGE"), batch.horizon(), batch.cutoff());
         assertThat(service.fingerprint(single)).isEqualTo(service.fingerprint(batchMoving));
-        service.forecastSnapshot(7L, single, false);
-        service.forecastSnapshot(7L, batch, false);
+        service.forecastSnapshot(7L, single);
+        service.forecastSnapshot(7L, batch);
         assertThat(captured).hasSize(2);
         assertThat(captured.get(0)).hasSize(21).containsExactlyElementsOf(captured.get(1));
     }
@@ -209,7 +252,7 @@ class ForecastInputWindowsTest {
         var batch = service.prepareSnapshot(objects, List.of("MOVING_AVERAGE", "CROSTON"), 30);
         var batchMoving = new ForecastService.Snapshot(batch.inputs(), List.of("MOVING_AVERAGE"), batch.horizon(), batch.cutoff());
         assertThat(service.fingerprint(single)).isNotNull().isEqualTo(service.fingerprint(batchMoving));
-        var methods = service.forecastSnapshot(7L, batch, false).objects().getFirst().methods();
+        var methods = service.forecastSnapshot(7L, batch).objects().getFirst().methods();
         assertThat(methods).extracting(ForecastModels.MethodResult::status).containsExactly("COMPLETED", "INSUFFICIENT_DATA");
         assertThat(methods.get(1).limitations()).contains("历史出库单位不一致，无法直接合并");
         verify(runner, never()).run(any(), any(), eq("CROSTON"), anyInt());

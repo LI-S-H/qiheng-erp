@@ -80,7 +80,7 @@ paths:
       description: |
         使用当前用户权限查询已确认销售出库，包含手工补录，不抵减销售退货；历史默认截止上海时间昨天。
         工作台每次最多比较三个商品和仓库范围。ALL 汇总未删除的启用与停用仓库，SPECIFIC 必须提供仓库 ID。
-        每个对象独立返回预测或不足原因；输入一致的成功计算按用户隔离复用。该接口需要 dashboard:overview:query、product:query 和 warehouse:query。
+        每个对象独立返回预测或不足原因；输入一致的成功计算按计算指纹跨用户复用。该接口需要 dashboard:overview:query、product:query 和 warehouse:query。
         已确认出库不等于客户的全部真实需求，历史零出库不代表需求必为零。
       operationId: dashboardForecast
       security: [{ SaTokenAuth: [] }]
@@ -131,6 +131,39 @@ paths:
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
 
+  /dashboard/forecast/results:
+    post:
+      tags: [Dashboard]
+      summary: 提交商品需求预测并等待统一结果
+      description: |
+        每项指定商品、仓库范围和一种预测方法；工作台最多选择三组不同商品及仓库范围。
+        历史口径为上海时间昨天之前已确认的销售出库，包含手工补录，不抵减销售退货。
+        服务端按“商品 + 仓库范围 + 仓库 ID”分组取数，为每个“对象 + 算法”登记任务并在本次请求内等待，
+        任务全部结束或本次等待到期后按请求顺序返回 forecastResults；不再创建或查询持久化批次。
+        未在本次等待内完成的项目返回 TIMEOUT，共享任务继续执行，用户重试时按计算指纹复用活动任务或成功结果。
+        相同计算指纹可跨用户复用成功结果或运行中的任务；每次访问仍需 dashboard:overview:query、product:query 和 warehouse:query。
+      operationId: createDashboardForecastResults
+      security: [{ SaTokenAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DashboardForecastResultRequest' }
+      responses:
+        "200":
+          description: 按请求顺序返回每个对象的结果；未完成项状态为 TIMEOUT，dataCutoff 始终为本次请求的历史截止日
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/DashboardForecastResultResponse' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+
   /dashboard/forecast/tasks:
     post:
       tags: [Dashboard]
@@ -141,7 +174,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/DashboardForecastRequest' }
+            schema: { $ref: '#/components/schemas/DashboardForecastTaskRequest' }
       responses:
         "200":
           description: 每个预测对象对应一个任务
@@ -6094,10 +6127,62 @@ components:
           minimum: 1
           maximum: 90
           description: 按日预测的未来自然日数量。
-        forceRefresh:
-          type: boolean
-          default: false
-          description: 为 true 时发起或加入同一轮重新计算。
+    DashboardForecastTaskRequest:
+      allOf:
+        - $ref: '#/components/schemas/DashboardForecastRequest'
+        - type: object
+          properties:
+            forceRefresh:
+              type: boolean
+              default: false
+              description: 为 true 时不复用已完成结果，但可加入同指纹正在运行的任务。
+    DashboardForecastResultRequest:
+      type: object
+      required: [forecastItems, forecastPeriods]
+      properties:
+        forecastItems:
+          type: array
+          minItems: 1
+          maxItems: 3
+          description: 每项为商品、仓库范围及一种方法的独立预测；完全相同的项不能重复，最多三组不同商品及仓库范围。
+          items: { $ref: '#/components/schemas/DashboardForecastResultItem' }
+        forecastPeriods: { type: integer, minimum: 1, maximum: 90, description: 未来自然日数量。 }
+        forceRefresh: { type: boolean, default: false, description: 为 true 时不复用已完成结果，但可加入同指纹正在运行的任务。 }
+    DashboardForecastResultItem:
+      type: object
+      required: [productId, warehouseScope, method]
+      properties:
+        productId: { type: string, description: 商品主键，BIGINT 按字符串传输。 }
+        warehouseScope: { type: string, enum: [ALL, SPECIFIC] }
+        warehouseId: { type: string, nullable: true, description: SPECIFIC 必填；ALL 不指定。 }
+        method: { type: string, enum: [MOVING_AVERAGE, HOLT, SEASONAL_NAIVE, CROSTON, HOLT_WINTERS, TSB, LIGHTGBM] }
+    DashboardForecastResultResponse:
+      type: object
+      required: [status, dataCutoff, forecastResults]
+      properties:
+        status: { type: string, enum: [COMPLETED, PARTIAL, FAILED, TIMEOUT], description: 全部成功为 COMPLETED；部分成功为 PARTIAL；全部失败为 FAILED；全部未在本次等待内完成为 TIMEOUT。 }
+        dataCutoff: { type: string, format: date, description: 本次请求冻结的历史截止日；全部失败或超时也返回。 }
+        forecastResults:
+          type: array
+          description: 按请求顺序返回，每项对应一个“对象 + 方法”。
+          items: { $ref: '#/components/schemas/DashboardForecastResultEntry' }
+    DashboardForecastResultEntry:
+      type: object
+      required: [productId, productName, warehouseScope, unitName, method, status, history, forecast]
+      properties:
+        productId: { type: string }
+        productName: { type: string }
+        warehouseScope: { type: string, enum: [ALL, SPECIFIC] }
+        warehouseId: { type: string, nullable: true }
+        warehouseName: { type: string, nullable: true }
+        warehouseStatus: { type: integer, nullable: true, enum: [0, 1] }
+        unitName: { type: string }
+        method: { type: string, enum: [MOVING_AVERAGE, HOLT, SEASONAL_NAIVE, CROSTON, HOLT_WINTERS, TSB, LIGHTGBM] }
+        status: { type: string, enum: [COMPLETED, INSUFFICIENT_DATA, FAILED, TIMEOUT] }
+        history: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
+        forecast: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
+        backtest: { allOf: [{ $ref: '#/components/schemas/DashboardForecastBacktest' }], nullable: true }
+        reason: { type: string, nullable: true, description: 数据不足、失败、超时或算法限制说明。 }
     DashboardForecastTaskReference:
       type: object
       required: [productId, warehouseScope, taskId]

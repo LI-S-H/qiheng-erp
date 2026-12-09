@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @HookPositions(HookPosition.AFTER_MODEL)
 public final class ReportWriterFormatHook extends MessagesModelHook {
     public static final String REPAIR_COUNT = "reportWriterFormatRepairCount";
-    private static final int MAX_REPAIRS = 3;
+    private static final int MAX_REPAIRS = 2;
     private final ReportWriterOutputConverter converter;
 
     public ReportWriterFormatHook(ReportWriterOutputConverter converter) {

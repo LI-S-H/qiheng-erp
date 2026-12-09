@@ -29,11 +29,6 @@ public final class ForecastModels {
         return reasons.isEmpty() ? null : reasons.getFirst();
     }
 
-    /** 商品、仓库范围、算法和未来天数。 */
-    public record Request(List<ObjectRequest> objects, String method, int forecastPeriods) {}
-
-    /** 工作台异步预测请求；强制刷新只影响结果复用，不影响计算指纹。 */
-    public record TaskRequest(List<ObjectRequest> objects, String method, int forecastPeriods, boolean forceRefresh) {}
     public record TaskReference(String productId, String warehouseScope, String warehouseId, String taskId) {}
     public record TaskSubmission(List<TaskReference> tasks, @JsonIgnore LocalDate dataCutoff) {
         public TaskSubmission(List<TaskReference> tasks) { this(tasks, null); }

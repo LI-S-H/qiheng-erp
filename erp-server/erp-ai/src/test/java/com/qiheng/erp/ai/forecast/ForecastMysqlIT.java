@@ -60,12 +60,12 @@ class ForecastMysqlIT {
                 try (var runtime = new PythonSandboxRuntime(json, "erp-ai-sandbox:local")) {
                     var clock = Clock.fixed(Instant.parse("2026-11-17T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
                     var service = new ForecastService(mapper, new ForecastAlgorithmRunner(json), runtime, json, clock);
-                    var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest(String.valueOf(id), "ALL", null)), "MOVING_AVERAGE", 2);
-                    var first = service.forecast(id, request);
+                    var objects = List.of(new ForecastModels.ObjectRequest(String.valueOf(id), "ALL", null));
+                    var first = service.forecastMany(id, objects, List.of("MOVING_AVERAGE"), 2);
                     assertThat(first.status()).isEqualTo("COMPLETED");
                     assertThat(first.objects().getFirst().methods().getFirst().forecast())
                             .extracting(ForecastModels.Point::quantity).allMatch(quantity -> quantity.doubleValue() == 0.43);
-                    var second = service.forecast(id, request);
+                    var second = service.forecastMany(id, objects, List.of("MOVING_AVERAGE"), 2);
                     assertThat(second.objects().getFirst().methods().getFirst().calculatedAt())
                             .isEqualTo(first.objects().getFirst().methods().getFirst().calculatedAt());
                     session.commit();

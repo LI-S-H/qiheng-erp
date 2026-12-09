@@ -28,8 +28,6 @@ public class ForecastResultService {
     public record Ref(ForecastModels.ForecastItem item, String taskId) {}
     /** 本次请求的冻结上下文：任务引用和提交时确定的截止日。 */
     public record Prepared(List<Ref> refs, LocalDate dataCutoff) {}
-    /** 已登记任务及对应的等待结果，供旧接口同时读取任务引用和完整结果。 */
-    public record Waited(Prepared prepared, CompletableFuture<ForecastResultAssembler.Response> future) {}
     private record Waiter(Prepared prepared, LocalDateTime deadline,
                           CompletableFuture<ForecastResultAssembler.Response> future) {}
 
@@ -64,7 +62,7 @@ public class ForecastResultService {
         reserveWaiter();
         Prepared prepared;
         try {
-            prepared = submit(userId, request.forecastItems(), request.forecastPeriods(), request.forceRefresh(), false);
+            prepared = submit(userId, request.forecastItems(), request.forecastPeriods(), request.forceRefresh());
         } catch (RuntimeException error) {
             waiterCount.decrementAndGet();
             throw error;
@@ -72,39 +70,15 @@ public class ForecastResultService {
         return waitReserved(prepared);
     }
 
-    /** 旧接口入口：在登记前预留等待名额，并直接取得任务引用和等待结果。 */
-    public Waited submitAndWaitFull(long userId, List<ForecastModels.ForecastItem> items, int periods) {
-        if (items == null || items.isEmpty()) {
-            throw new IllegalArgumentException("预测项不能为空");
-        }
-        reserveWaiter();
-        Prepared prepared;
-        try {
-            prepared = submit(userId, items, periods, false, true);
-        } catch (RuntimeException error) {
-            waiterCount.decrementAndGet();
-            throw error;
-        }
-        return new Waited(prepared, waitReserved(prepared));
-    }
-
     /** 登记任务并返回本次请求的任务引用；每项独立登记和投递，不在外层事务中等待整批。 */
-    public Prepared submit(long userId, List<ForecastModels.ForecastItem> items, int periods,
-                           boolean forceRefresh, boolean requireFull) {
-        var submission = requireFull
-                ? tasks.submitItemsFull(userId, items, periods)
-                : tasks.submitItems(userId, items, periods, forceRefresh);
+    private Prepared submit(long userId, List<ForecastModels.ForecastItem> items, int periods,
+                            boolean forceRefresh) {
+        var submission = tasks.submitItems(userId, items, periods, forceRefresh);
         var refs = new ArrayList<Ref>();
         for (int index = 0; index < items.size(); index++) {
             refs.add(new Ref(items.get(index), submission.tasks().get(index).taskId()));
         }
         return new Prepared(List.copyOf(refs), submission.dataCutoff());
-    }
-
-    /** 等待任务结束或本次等待到期；HTTP 断开只注销本次等待，不取消共享任务。 */
-    public CompletableFuture<ForecastResultAssembler.Response> wait(Prepared prepared) {
-        reserveWaiter();
-        return waitReserved(prepared);
     }
 
     private CompletableFuture<ForecastResultAssembler.Response> waitReserved(Prepared prepared) {

@@ -34,7 +34,7 @@ class ReportReviewValidationHookTest {
     }
 
     @Test
-    void retriesAtMostThreeTimesAndDoesNotCheckToolCalls() {
+    void retriesAtMostTwiceAndDoesNotCheckToolCalls() {
         AtomicInteger count = new AtomicInteger();
         var config = RunnableConfig.builder().threadId("review-test")
                 .addMetadata(ReportReviewValidationHook.REPAIR_COUNT, count).build();
@@ -42,9 +42,9 @@ class ReportReviewValidationHookTest {
                 new AssistantMessage.ToolCall("call-1", "function", "readDataset", "{}"))).build();
         hook.afterModel(List.of(toolCall), config);
         assertThat(count).hasValue(0);
-        for (int attempt = 0; attempt < 4; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             hook.afterModel(List.of(new AssistantMessage("不是 JSON")), config);
         }
-        assertThat(count).hasValue(3);
+        assertThat(count).hasValue(2);
     }
 }

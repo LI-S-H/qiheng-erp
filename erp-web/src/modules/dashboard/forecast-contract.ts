@@ -16,16 +16,6 @@ export interface ForecastPoint {
   upper: number | null;
 }
 export interface ForecastBacktest { status: string; horizon: number | null; sampleCount: number | null; mae: number | null; bias: number | null; reason: string | null }
-export interface ForecastMethodResult {
-  method: ForecastMethod; status: string;
-  forecast: ForecastPoint[]; backtest: ForecastBacktest | null; limitations: string[]; calculatedAt: string | null;
-}
-export interface ForecastObjectResult {
-  productId: string; productName: string; warehouseScope: 'ALL' | 'SPECIFIC'; warehouseId: string | null;
-  warehouseName: string | null; warehouseStatus: number | null; unitName: string; status: string;
-  history: ForecastPoint[]; methods: ForecastMethodResult[]; limitations: string[];
-}
-export interface ForecastResponse { status: string; dataCutoff: string; calculatedAt: string | null; objects: ForecastObjectResult[] }
 export interface ForecastChartObject {
   productId: string; productName: string; warehouseScope: 'ALL' | 'SPECIFIC'; warehouseId: string | null;
   warehouseName: string | null; warehouseStatus: number | null; unitName: string; status: string;
@@ -41,11 +31,6 @@ const isId = (value: unknown): value is string => typeof value === 'string' && /
 /** 只有数量单位一致时才绘制共用纵轴；空单位不参与数值比较。 */
 export function forecastUnitsComparable(units: string[]): boolean {
   return units.every(unit => Boolean(unit.trim())) && new Set(units).size <= 1;
-}
-
-/** 首个有数据的对象决定共用坐标轴单位。 */
-export function forecastChartUnit(objects: Pick<ForecastChartObject, 'unitName' | 'history' | 'forecast'>[]): string {
-  return objects.find(item => item.history.length || item.forecast.length)?.unitName ?? '';
 }
 
 /** 只提交当前用户选定的业务参数；空仓库只表示全部仓库。 */
@@ -87,9 +72,7 @@ function list(value: unknown, label: string): unknown[] {
   if (!Array.isArray(value)) throw new Error(`预测数据 ${label} 无效`);
   return value;
 }
-function limitations(value: unknown): string[] {
-  return list(value, 'limitations').map(item => text(item, 'limitations'));
-}
+
 function points(value: unknown): ForecastPoint[] {
   return list(value, 'points').map(item => {
     const point = object(item, 'point');
@@ -160,31 +143,4 @@ export function normalizeForecastResultResponse(value: unknown): ForecastChartRe
   const chart = normalizeForecastChartResponse({ status: raw.status, dataCutoff: cutoff || '1970-01-01', objects: entries });
   return { ...chart, dataCutoff: cutoff,
     objects: chart.objects.map((item, index) => ({ ...item, method: usedMethods[index] })) };
-}
-function normalizeMethod(value: unknown): ForecastMethodResult {
-  const item = object(value, 'method');
-  const method = text(item.method, 'method') as ForecastMethod;
-  if (!methods.includes(method)) throw new Error('预测数据 method 无效');
-  const backtest = normalizeBacktest(item.backtest);
-  return { method, status: text(item.status, 'method.status'), forecast: points(item.forecast), backtest, limitations: limitations(item.limitations),
-    calculatedAt: item.calculatedAt == null ? null : text(item.calculatedAt, 'calculatedAt') };
-}
-
-/** API 边界严格区分缺失和真实零值，部分失败对象保留原因。 */
-export function normalizeForecastResponse(value: unknown): ForecastResponse {
-  const raw = object(value, 'response');
-  return { status: text(raw.status, 'status'), dataCutoff: text(raw.dataCutoff, 'dataCutoff'),
-    calculatedAt: raw.calculatedAt == null ? null : text(raw.calculatedAt, 'calculatedAt'),
-    objects: list(raw.objects, 'objects').map(entry => {
-      const item = object(entry, 'object');
-      if (!isId(item.productId)) throw new Error('预测数据 productId 无效');
-      if (item.warehouseScope !== 'ALL' && item.warehouseScope !== 'SPECIFIC') throw new Error('预测数据 warehouseScope 无效');
-      const warehouseId = item.warehouseId == null ? null : text(item.warehouseId, 'warehouseId');
-      if (item.warehouseScope === 'SPECIFIC' && !isId(warehouseId)) throw new Error('预测数据 warehouseId 无效');
-      return { productId: item.productId, productName: typeof item.productName === 'string' ? item.productName : '',
-        warehouseScope: item.warehouseScope, warehouseId, warehouseName: item.warehouseName == null ? null : text(item.warehouseName, 'warehouseName'),
-        warehouseStatus: item.warehouseStatus == null ? null : number(item.warehouseStatus, 'warehouseStatus'),
-        unitName: typeof item.unitName === 'string' ? item.unitName : '', status: text(item.status, 'object.status'), history: points(item.history),
-        methods: list(item.methods, 'methods').map(normalizeMethod), limitations: limitations(item.limitations) };
-    }) };
 }

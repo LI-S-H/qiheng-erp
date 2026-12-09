@@ -73,64 +73,6 @@ paths:
                       data: { $ref: '#/components/schemas/DashboardInventoryStatus' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
-  /dashboard/forecast:
-    post:
-      tags: [Dashboard]
-      summary: 按商品及仓库预测销售出库需求
-      description: |
-        使用当前用户权限查询已确认销售出库，包含手工补录，不抵减销售退货；历史默认截止上海时间昨天。
-        工作台每次最多比较三个商品和仓库范围。ALL 汇总未删除的启用与停用仓库，SPECIFIC 必须提供仓库 ID。
-        每个对象独立返回预测或不足原因；输入一致的成功计算按计算指纹跨用户复用。该接口需要 dashboard:overview:query、product:query 和 warehouse:query。
-        已确认出库不等于客户的全部真实需求，历史零出库不代表需求必为零。
-      operationId: dashboardForecast
-      security: [{ SaTokenAuth: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/DashboardForecastRequest' }
-      responses:
-        "200":
-          description: 返回每个对象的预测结果和状态
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Result'
-                  - type: object
-                    properties:
-                      data: { $ref: '#/components/schemas/DashboardForecastResponse' }
-        "400": { $ref: '#/components/responses/BadRequest' }
-        "401": { $ref: '#/components/responses/Unauthorized' }
-        "403": { $ref: '#/components/responses/Forbidden' }
-
-  /dashboard/forecast/chart:
-    post:
-      tags: [Dashboard]
-      summary: 商品需求预测图表数据
-      description: 与完整预测接口共享计算、缓存和权限；只返回截至日最近 30 天历史和预测点，失败对象保留简短原因。
-      operationId: dashboardForecastChart
-      security: [{ SaTokenAuth: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/DashboardForecastRequest' }
-      responses:
-        "200":
-          description: 预测图表数据
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Result'
-                  - type: object
-                    properties:
-                      data: { $ref: '#/components/schemas/DashboardForecastChartResponse' }
-        "400": { $ref: '#/components/responses/BadRequest' }
-        "401": { $ref: '#/components/responses/Unauthorized' }
-        "403": { $ref: '#/components/responses/Forbidden' }
-
   /dashboard/forecast/results:
     post:
       tags: [Dashboard]
@@ -161,56 +103,6 @@ paths:
                     properties:
                       data: { $ref: '#/components/schemas/DashboardForecastResultResponse' }
         "400": { $ref: '#/components/responses/BadRequest' }
-        "401": { $ref: '#/components/responses/Unauthorized' }
-        "403": { $ref: '#/components/responses/Forbidden' }
-
-  /dashboard/forecast/tasks:
-    post:
-      tags: [Dashboard]
-      summary: 创建或加入商品需求预测任务
-      operationId: createDashboardForecastTasks
-      security: [{ SaTokenAuth: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/DashboardForecastTaskRequest' }
-      responses:
-        "200":
-          description: 每个预测对象对应一个任务
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Result'
-                  - type: object
-                    properties:
-                      data:
-                        type: object
-                        properties:
-                          tasks: { type: array, items: { $ref: '#/components/schemas/DashboardForecastTaskReference' } }
-        "400": { $ref: '#/components/responses/BadRequest' }
-        "401": { $ref: '#/components/responses/Unauthorized' }
-        "403": { $ref: '#/components/responses/Forbidden' }
-  /dashboard/forecast/tasks/{taskId}:
-    get:
-      tags: [Dashboard]
-      summary: 查询商品需求预测任务
-      operationId: getDashboardForecastTask
-      security: [{ SaTokenAuth: [] }]
-      parameters:
-        - { name: taskId, in: path, required: true, schema: { type: string } }
-      responses:
-        "200":
-          description: 任务状态及完成后的单对象图表数据
-          content:
-            application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Result'
-                  - type: object
-                    properties:
-                      data: { $ref: '#/components/schemas/DashboardForecastTask' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
 
@@ -6108,34 +6000,6 @@ components:
       enum: [CHAT_CARD, REPORT]
       description: 任务输出形态；页面报告用于任务中心完整阅读，对话卡片用于助手会话摘要
 
-    DashboardForecastRequest:
-      type: object
-      required: [objects, method, forecastPeriods]
-      properties:
-        objects:
-          type: array
-          minItems: 1
-          maxItems: 3
-          description: 商品和仓库范围，不能重复。
-          items: { $ref: '#/components/schemas/DashboardForecastObjectRequest' }
-        method:
-          type: string
-          enum: [MOVING_AVERAGE, HOLT, SEASONAL_NAIVE, CROSTON, HOLT_WINTERS, TSB, LIGHTGBM]
-          description: 固定预测方法，所有对象使用同一方法；HOLT_WINTERS 为 7 天周期加法季节模型，TSB 为间歇需求预测，LIGHTGBM 为按商品/仓库独立训练的梯度提升树。
-        forecastPeriods:
-          type: integer
-          minimum: 1
-          maximum: 90
-          description: 按日预测的未来自然日数量。
-    DashboardForecastTaskRequest:
-      allOf:
-        - $ref: '#/components/schemas/DashboardForecastRequest'
-        - type: object
-          properties:
-            forceRefresh:
-              type: boolean
-              default: false
-              description: 为 true 时不复用已完成结果，但可加入同指纹正在运行的任务。
     DashboardForecastResultRequest:
       type: object
       required: [forecastItems, forecastPeriods]
@@ -6183,29 +6047,6 @@ components:
         forecast: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
         backtest: { allOf: [{ $ref: '#/components/schemas/DashboardForecastBacktest' }], nullable: true }
         reason: { type: string, nullable: true, description: 数据不足、失败、超时或算法限制说明。 }
-    DashboardForecastTaskReference:
-      type: object
-      required: [productId, warehouseScope, taskId]
-      properties:
-        productId: { type: string }
-        warehouseScope: { type: string, enum: [ALL, SPECIFIC] }
-        warehouseId: { type: string, nullable: true }
-        taskId: { type: string }
-    DashboardForecastTask:
-      type: object
-      required: [taskId, status]
-      properties:
-        taskId: { type: string }
-        status: { type: string, enum: [PENDING, RUNNING, COMPLETED, INSUFFICIENT_DATA, FAILED, TIMEOUT] }
-        result: { allOf: [{ $ref: '#/components/schemas/DashboardForecastChartResponse' }], nullable: true }
-        message: { type: string, nullable: true }
-    DashboardForecastObjectRequest:
-      type: object
-      required: [productId, warehouseScope]
-      properties:
-        productId: { type: string, description: 产品主键，BIGINT 按字符串传输。 }
-        warehouseScope: { type: string, enum: [ALL, SPECIFIC], description: ALL 汇总未删除仓库，SPECIFIC 指定单个仓库。 }
-        warehouseId: { type: string, nullable: true, description: SPECIFIC 必填；ALL 为 null。 }
     DashboardForecastPoint:
       type: object
       required: [date, quantity]
@@ -6229,64 +6070,6 @@ components:
           items: { type: number }
           description: 各预测步长的回测残差标准差；回测不足或区间不可用时为空。
         reason: { type: string, nullable: true, description: 回测不足或不可用原因。 }
-    DashboardForecastMethod:
-      type: object
-      required: [method, status, forecast, backtest, limitations]
-      properties:
-        method: { type: string, description: 固定预测方法。 }
-        status: { type: string, enum: [COMPLETED, INSUFFICIENT_DATA, FAILED] }
-        forecast: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
-        backtest: { $ref: '#/components/schemas/DashboardForecastBacktest' }
-        limitations: { type: array, items: { type: string } }
-        calculatedAt: { type: string, format: date-time, nullable: true, description: 本方法实际计算时间；缓存命中沿用原计算时间。 }
-    DashboardForecastObjectResult:
-      type: object
-      required: [productId, productName, warehouseScope, unitName, status, history, methods, limitations]
-      properties:
-        productId: { type: string }
-        productName: { type: string }
-        warehouseScope: { type: string, enum: [ALL, SPECIFIC] }
-        warehouseId: { type: string, nullable: true }
-        warehouseName: { type: string, nullable: true }
-        warehouseStatus: { type: integer, nullable: true, enum: [0, 1], description: 指定仓库状态；ALL 或未知时为空。 }
-        unitName: { type: string }
-        status: { type: string, enum: [COMPLETED, PARTIAL, INSUFFICIENT_DATA, FAILED] }
-        history: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
-        methods: { type: array, items: { $ref: '#/components/schemas/DashboardForecastMethod' } }
-        limitations: { type: array, items: { type: string } }
-    DashboardForecastResponse:
-      type: object
-      required: [status, dataCutoff, calculatedAt, objects]
-      properties:
-        status: { type: string, enum: [COMPLETED, PARTIAL, INSUFFICIENT_DATA, FAILED] }
-        dataCutoff: { type: string, format: date, description: 历史数据截止日。 }
-        calculatedAt: { type: string, format: date-time, description: 本次响应时间；各方法记录实际计算时间。 }
-        objects: { type: array, items: { $ref: '#/components/schemas/DashboardForecastObjectResult' } }
-
-    DashboardForecastChartResponse:
-      type: object
-      required: [status, dataCutoff, objects]
-      properties:
-        status: { type: string, enum: [COMPLETED, PARTIAL, INSUFFICIENT_DATA, FAILED] }
-        dataCutoff: { type: string, format: date }
-        objects: { type: array, items: { $ref: '#/components/schemas/DashboardForecastChartObject' } }
-    DashboardForecastChartObject:
-      type: object
-      required: [productId, productName, warehouseScope, unitName, status, history, forecast]
-      properties:
-        productId: { type: string }
-        productName: { type: string }
-        warehouseScope: { type: string, enum: [ALL, SPECIFIC] }
-        warehouseId: { type: string, nullable: true }
-        warehouseName: { type: string, nullable: true }
-        warehouseStatus: { type: integer, nullable: true, enum: [0, 1] }
-        unitName: { type: string }
-        status: { type: string, enum: [COMPLETED, PARTIAL, INSUFFICIENT_DATA, FAILED] }
-        history: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
-        forecast: { type: array, items: { $ref: '#/components/schemas/DashboardForecastPoint' } }
-        backtest: { allOf: [{ $ref: '#/components/schemas/DashboardForecastBacktest' }], nullable: true, description: 历史验证结果；未计算时为空。 }
-        reason: { type: string, nullable: true, description: 失败或数据不足的原因；成功时可为历史曲线无法展示或算法限制的说明。 }
-
     DashboardInventoryStatus:
       type: object
       required: [distribution, riskPreview, access]

@@ -258,22 +258,6 @@ class ForecastInputWindowsTest {
         verify(runner, never()).run(any(), any(), eq("CROSTON"), anyInt());
     }
 
-    @Test
-    void refreshesNamesAndStatusWithoutRewritingHistoricalUnitsOrPoints() {
-        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "新名", "箱")));
-        when(mapper.warehouses(any())).thenReturn(List.of(new ForecastMapper.WarehouseRow(201L, "新仓", 0)));
-        var history = List.of(new ForecastModels.Point(LocalDate.of(2026, 12, 3), BigDecimal.TEN));
-        var object = new ForecastModels.ChartObject("101", "旧名", "SPECIFIC", "201", "旧仓", 1,
-                "件", "COMPLETED", history, List.of(), null, null);
-        var updated = service.refreshChartMetadata(new ForecastModels.ChartResponse("COMPLETED", LocalDate.of(2026, 12, 3), List.of(object)))
-                .objects().getFirst();
-        assertThat(updated.productName()).isEqualTo("新名");
-        assertThat(updated.warehouseName()).isEqualTo("新仓");
-        assertThat(updated.warehouseStatus()).isZero();
-        assertThat(updated.unitName()).isEqualTo("件");
-        assertThat(updated.history()).isEqualTo(history);
-    }
-
     private List<ForecastMapper.HistoryRow> rows(LocalDate cutoff, int days) {
         var rows = new ArrayList<ForecastMapper.HistoryRow>();
         for (int offset = days - 1; offset >= 0; offset--) {

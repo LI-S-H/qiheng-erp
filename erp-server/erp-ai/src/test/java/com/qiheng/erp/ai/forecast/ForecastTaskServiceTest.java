@@ -16,20 +16,6 @@ import org.springframework.dao.DuplicateKeyException;
 
 class ForecastTaskServiceTest {
     @Test
-    void fullRequestReusesOnlyCompletedTaskWithFullResult() {
-        var mapper = mock(ForecastTaskMapper.class);
-        var forecast = mock(ForecastService.class);
-        var service = new ForecastTaskService(mapper, forecast, new com.fasterxml.jackson.databind.ObjectMapper());
-        var snapshot = mock(ForecastService.Snapshot.class);
-        var items = List.of(new ForecastModels.ForecastItem("1", "ALL", null, "HOLT"));
-        when(forecast.prepareItemSnapshots(items, 30)).thenReturn(List.of(snapshot));
-        when(forecast.fingerprint(snapshot)).thenReturn("fingerprint");
-        when(mapper.latestFull("fingerprint")).thenReturn(new ForecastTaskMapper.TaskRow("102", "fingerprint", "1", "ALL", null, "COMPLETED", "{}", null, LocalDateTime.now()));
-        assertThat(service.submitItemsFull(7L, items, 30).tasks().getFirst().taskId()).isEqualTo("102");
-        verify(mapper, never()).latest(any());
-        service.shutdown();
-    }
-    @Test
     void batchOwnedTaskStartsOnlyAfterTransactionCommit() {
         var mapper = mock(ForecastTaskMapper.class);
         var forecast = mock(ForecastService.class);
@@ -128,29 +114,13 @@ class ForecastTaskServiceTest {
                 "COMPLETED", List.of(oldHistory), List.of(method), List.of());
         when(forecast.forecastSnapshot(anyLong(), any(), any()))
                 .thenReturn(new ForecastModels.Response("COMPLETED", LocalDate.of(2026, 12, 3), OffsetDateTime.now(), List.of(obj)));
-        service.submit(1L, new ForecastModels.TaskRequest(List.of(object), "HOLT_WINTERS", 1, true));
+        service.submitItems(1L, List.of(new ForecastModels.ForecastItem("1", "ALL", null, "HOLT_WINTERS")), 1, true);
         var captured = org.mockito.ArgumentCaptor.forClass(String.class);
-        var full = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(mapper, timeout(3000)).finishWithFull(any(), org.mockito.ArgumentMatchers.eq("COMPLETED"), captured.capture(), full.capture());
+        verify(mapper, timeout(3000)).finish(any(), org.mockito.ArgumentMatchers.eq("COMPLETED"), captured.capture());
         assertThat(json.readTree(captured.getValue()).path("objects").get(0).path("backtest").path("sampleCount").asInt()).isEqualTo(3);
         assertThat(json.readTree(captured.getValue()).path("objects").get(0).path("reason").asText())
                 .contains("负数预测截断为零");
         assertThat(json.readTree(captured.getValue()).path("objects").get(0).path("history")).isEmpty();
-        assertThat(json.readValue(full.getValue(), ForecastModels.Response.class).objects().getFirst().history())
-                .containsExactly(oldHistory);
-        service.shutdown();
-    }
-    @Test
-    void failedTaskReturnsErrorFromResultJson() {
-        var mapper = mock(ForecastTaskMapper.class);
-        var service = new ForecastTaskService(mapper, mock(ForecastService.class), new com.fasterxml.jackson.databind.ObjectMapper());
-        var row = new ForecastTaskMapper.TaskRow("10001", "fingerprint", "1", "ALL", null, "FAILED",
-                "{\"error\":{\"code\":\"BUSY\",\"message\":\"预测任务过多\"}}", null, LocalDateTime.now());
-        when(mapper.find("10001")).thenReturn(row);
-        var status = service.status("10001");
-        assertThat(status.status()).isEqualTo("FAILED");
-        assertThat(status.message()).isEqualTo("预测任务过多");
-        assertThat(status.result()).isNull();
         service.shutdown();
     }
     @Test
@@ -260,24 +230,11 @@ class ForecastTaskServiceTest {
     }
 
     @Test
-    void rejectsNullObjectInsteadOfThrowingNullPointer() {
-        var mapper = mock(ForecastTaskMapper.class);
-        var forecast = mock(ForecastService.class);
-        var service = new ForecastTaskService(mapper, forecast, new com.fasterxml.jackson.databind.ObjectMapper());
-        var request = new ForecastModels.TaskRequest(java.util.Arrays.asList((ForecastModels.ObjectRequest) null), "HOLT", 7, false);
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.submit(1L, request))
-                .isInstanceOf(IllegalArgumentException.class);
-        verify(forecast, never()).prepareItemSnapshots(any(), anyInt());
-        service.shutdown();
-    }
-
-    @Test
     void forceRefreshCreatesNewTaskInsteadOfReusingSuccessfulRound() throws Exception {
         var mapper = mock(ForecastTaskMapper.class);
         var forecast = mock(ForecastService.class);
         var json = mock(com.fasterxml.jackson.databind.ObjectMapper.class);
         var service = new ForecastTaskService(mapper, forecast, json);
-        var object = new ForecastModels.ObjectRequest("1", "ALL", null);
         var snapshot = mock(ForecastService.Snapshot.class);
         when(forecast.prepareItemSnapshots(any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(snapshot));
         when(forecast.fingerprint(snapshot)).thenReturn("fingerprint");
@@ -293,7 +250,7 @@ class ForecastTaskServiceTest {
                 .thenReturn(new ForecastModels.Response("COMPLETED", java.time.LocalDate.now(),
                         java.time.OffsetDateTime.now(), List.of()));
         when(json.writeValueAsString(any())).thenReturn("{}");
-        var result = service.submit(1L, new ForecastModels.TaskRequest(List.of(object), "NAIVE", 7, true));
+        var result = service.submitItems(1L, List.of(new ForecastModels.ForecastItem("1", "ALL", null, "NAIVE")), 7, true);
         assertThat(result.tasks().getFirst().taskId()).isEqualTo(id.get());
         verify(mapper, never()).latest(any());
         verify(forecast, timeout(3000)).forecastSnapshot(anyLong(), any(), any());

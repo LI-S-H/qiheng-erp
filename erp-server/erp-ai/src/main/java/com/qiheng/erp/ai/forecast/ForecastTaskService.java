@@ -59,35 +59,15 @@ public class ForecastTaskService {
         this(mapper, forecast, json, null);
     }
 
-    public ForecastModels.TaskSubmission submit(long userId, ForecastModels.TaskRequest request) {
-        if (request == null || request.method() == null || request.objects() == null || request.objects().isEmpty()
-                || request.objects().stream().anyMatch(java.util.Objects::isNull)) {
-            throw new IllegalArgumentException("预测对象不能为空或包含空项");
-        }
-        if (request.objects().size() > 3) {
-            throw new IllegalArgumentException("工作台最多比较 3 个预测对象");
-        }
-        var items = request.objects().stream().map(item -> new ForecastModels.ForecastItem(
-                item.productId(), item.warehouseScope(), item.warehouseId(), request.method())).toList();
-        return submitItems(userId, items, request.forecastPeriods(), request.forceRefresh());
-    }
-
     /** 批量取得同一数据快照后，仅登记显式请求的对象与算法组合。 */
     public ForecastModels.TaskSubmission submitItems(long userId, List<ForecastModels.ForecastItem> items,
                                                       int forecastPeriods, boolean forceRefresh) {
         var snapshots = forecast.prepareItemSnapshots(items, forecastPeriods);
-        return submitSnapshots(userId, items, snapshots, forecastPeriods, forceRefresh, false);
-    }
-
-    /** 完整结果入口只复用有完整快照的成功任务，进行中任务仍优先合并。 */
-    public ForecastModels.TaskSubmission submitItemsFull(long userId, List<ForecastModels.ForecastItem> items,
-                                                          int forecastPeriods) {
-        var snapshots = forecast.prepareItemSnapshots(items, forecastPeriods);
-        return submitSnapshots(userId, items, snapshots, forecastPeriods, false, true);
+        return submitSnapshots(userId, items, snapshots, forecastPeriods, forceRefresh);
     }
 
     private ForecastModels.TaskSubmission submitSnapshots(long userId, List<ForecastModels.ForecastItem> items,
-            List<ForecastService.Snapshot> snapshots, int forecastPeriods, boolean forceRefresh, boolean requireFull) {
+            List<ForecastService.Snapshot> snapshots, int forecastPeriods, boolean forceRefresh) {
         List<ForecastModels.TaskReference> tasks = new ArrayList<>();
         for (int index = 0; index < items.size(); index++) {
             var object = items.get(index);
@@ -102,7 +82,7 @@ public class ForecastTaskService {
                 tasks.add(new ForecastModels.TaskReference(object.productId(), object.warehouseScope(), object.warehouseId(), active));
                 continue;
             }
-            var cached = forceRefresh ? null : requireFull ? mapper.latestFull(fingerprint) : mapper.latest(fingerprint);
+            var cached = forceRefresh ? null : mapper.latest(fingerprint);
             if (cached != null) {
                 tasks.add(new ForecastModels.TaskReference(object.productId(), object.warehouseScope(), object.warehouseId(), cached.taskId()));
                 continue;
@@ -240,14 +220,13 @@ public class ForecastTaskService {
             var chart = toChart(response);
             String objectStatus = chart.objects().isEmpty() ? ForecastTaskStatus.FAILED.name() : chart.objects().getFirst().status();
             if (ForecastTaskStatus.COMPLETED.name().equals(objectStatus)) {
-                finishWithFull(taskId, fingerprint, ForecastTaskStatus.COMPLETED,
-                        json.writeValueAsString(chart), json.writeValueAsString(response));
+                finish(taskId, fingerprint, ForecastTaskStatus.COMPLETED, json.writeValueAsString(chart));
             } else {
                 String reason = chart.objects().isEmpty() || chart.objects().getFirst().reason() == null
                         ? "预测计算失败，请稍后重试" : chart.objects().getFirst().reason();
                 ForecastTaskStatus status = ForecastTaskStatus.INSUFFICIENT_DATA.name().equals(objectStatus)
                         ? ForecastTaskStatus.INSUFFICIENT_DATA : ForecastTaskStatus.FAILED;
-                finishWithFull(taskId, fingerprint, status, errorJson(status.name(), reason), json.writeValueAsString(response));
+                finish(taskId, fingerprint, status, errorJson(status.name(), reason));
             }
         } catch (Exception error) {
             log.warn("预测任务失败 taskId={}", taskId, error);
@@ -266,38 +245,11 @@ public class ForecastTaskService {
         }
     }
 
-    private void finishWithFull(String taskId, String fingerprint, ForecastTaskStatus status, String result, String full) {
-        if (mapper.finishWithFull(taskId, status.name(), result, full) == 0 && fingerprint != null) {
-            mapper.expire(fingerprint);
-        }
-    }
-
     private String errorJson(String code, String message) {
         try {
             return json.writeValueAsString(Map.of("forecast", List.of(), "error", Map.of("code", code, "message", message)));
         } catch (JsonProcessingException error) {
             throw new IllegalStateException("预测错误结果无法序列化", error);
-        }
-    }
-
-    public ForecastModels.TaskStatus status(String taskId) {
-        var row = mapper.find(taskId);
-        if (row == null) {
-            throw new IllegalArgumentException("预测任务不存在或已过期");
-        }
-        mapper.expire(row.fingerprint());
-        row = mapper.find(taskId);
-        try {
-            boolean completed = ForecastTaskStatus.COMPLETED.name().equals(row.status());
-            var result = !completed || row.resultJson() == null ? null : json.readValue(row.resultJson(), ForecastModels.ChartResponse.class);
-            if (result != null) {
-                result = forecast.refreshChartMetadata(result);
-            }
-            var message = !completed && row.resultJson() != null
-                    ? json.readTree(row.resultJson()).path("error").path("message").asText(null) : null;
-            return new ForecastModels.TaskStatus(taskId, row.status(), result, message);
-        } catch (Exception error) {
-            throw new IllegalStateException("预测结果读取失败", error);
         }
     }
 

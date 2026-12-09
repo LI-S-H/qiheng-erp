@@ -80,14 +80,6 @@ public class ForecastService {
     /** 冻结取数结果，使计算使用的历史与生成标识时一致。 */
     record Snapshot(List<Input> inputs, List<String> methods, int horizon, LocalDate cutoff) {}
 
-    /** 使用服务端用户标识按商品及仓库预测，页面上限由工作台接口单独执行。 */
-    public ForecastModels.Response forecast(long userId, ForecastModels.Request request) {
-        if (request == null || request.method() == null) {
-            throw new IllegalArgumentException("请选择预测对象和算法");
-        }
-        return forecastMany(userId, request.objects(), List.of(request.method()), request.forecastPeriods());
-    }
-
     /** 多对象和多方法入口供后续业务复用；业务入口负责当前用户权限校验。 */
     public ForecastModels.Response forecastMany(long userId, List<ForecastModels.ObjectRequest> objects,
                                                  List<String> methods, int horizon) {
@@ -184,34 +176,6 @@ public class ForecastService {
         String method = snapshot.methods().getFirst();
         return input.cacheKey() == null || methodIssue(input, method, snapshot.horizon()) != null
                 ? null : cacheKey(input, method, snapshot.horizon());
-    }
-
-    /** 结果计算内容不受名称变更影响；展示元数据使用当前名称，原单位和历史保持快照。 */
-    ForecastModels.ChartResponse refreshChartMetadata(ForecastModels.ChartResponse response) {
-        if (response == null || response.objects().isEmpty()) {
-            return response;
-        }
-        List<Long> products = response.objects().stream()
-                .map(item -> IdUtil.parseRequiredLongId(item.productId(), "productId")).distinct().toList();
-        List<Long> warehouses = response.objects().stream().map(ForecastModels.ChartObject::warehouseId)
-                .filter(id -> id != null && !id.isBlank())
-                .map(id -> IdUtil.parseRequiredLongId(id, "warehouseId")).distinct().toList();
-        Map<Long, ForecastMapper.ProductRow> productMap = new HashMap<>();
-        mapper.products(products).forEach(item -> productMap.put(item.id(), item));
-        Map<Long, ForecastMapper.WarehouseRow> warehouseMap = new HashMap<>();
-        if (!warehouses.isEmpty()) {
-            mapper.warehouses(warehouses).forEach(item -> warehouseMap.put(item.id(), item));
-        }
-        var objects = response.objects().stream().map(item -> {
-            var product = productMap.get(IdUtil.parseRequiredLongId(item.productId(), "productId"));
-            var warehouse = item.warehouseId() == null ? null
-                    : warehouseMap.get(IdUtil.parseRequiredLongId(item.warehouseId(), "warehouseId"));
-            return new ForecastModels.ChartObject(item.productId(), product == null ? item.productName() : product.name(),
-                    item.warehouseScope(), item.warehouseId(), warehouse == null ? item.warehouseName() : warehouse.name(),
-                    warehouse == null ? item.warehouseStatus() : warehouse.status(), item.unitName(), item.status(),
-                    item.history(), item.forecast(), item.backtest(), item.reason());
-        }).toList();
-        return new ForecastModels.ChartResponse(response.status(), response.dataCutoff(), objects);
     }
 
     /** 请求结束对应任务的 Python 执行；具体资源清理由运行时负责。 */

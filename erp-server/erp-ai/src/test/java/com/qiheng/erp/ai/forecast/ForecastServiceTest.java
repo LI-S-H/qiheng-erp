@@ -38,6 +38,11 @@ class ForecastServiceTest {
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-03T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
     private final ForecastService service = new ForecastService(mapper, runner, runtime, json, clock);
 
+    /** 测试便捷入口；生产只通过任务服务准备快照并计算。 */
+    private ForecastModels.Response forecast(long userId, String method, int periods, ForecastModels.ObjectRequest... objects) {
+        return service.forecastMany(userId, List.of(objects), List.of(method), periods);
+    }
+
     @Test
     void preparedSnapshotKeepsHistoryWhenSourceChangesBeforeCalculation() throws Exception {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
@@ -90,26 +95,26 @@ class ForecastServiceTest {
 
     @Test
     void rejectsNonNumericProductIdAsParameterError() {
-        assertThatThrownBy(() -> service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("abc", "ALL", null)), "MOVING_AVERAGE", 7)))
+        assertThatThrownBy(() -> forecast(7L, "MOVING_AVERAGE", 7,
+                new ForecastModels.ObjectRequest("abc", "ALL", null)))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("productId");
     }
 
     @Test
     void validatesWarehouseScopeAndHorizon() {
-        var invalid = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", "201")), "MOVING_AVERAGE", 3);
-        assertThatThrownBy(() -> service.forecast(7L, invalid)).isInstanceOf(IllegalArgumentException.class);
-        var invalidDays = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 91);
-        assertThatThrownBy(() -> service.forecast(7L, invalidDays)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> forecast(7L, "MOVING_AVERAGE", 3,
+                new ForecastModels.ObjectRequest("101", "ALL", "201"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> forecast(7L, "MOVING_AVERAGE", 91,
+                new ForecastModels.ObjectRequest("101", "ALL", null))).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void emptyHistoryReportsInsufficientWithoutStartingSandbox() {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
         when(mapper.history(any(), any(), any(), any())).thenReturn(List.of());
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 3));
+        var response = forecast(7L, "MOVING_AVERAGE", 3,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         assertThat(response.status()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(response.objects().getFirst().status()).isEqualTo("INSUFFICIENT_DATA");
         verify(runtime, never()).openSession(anyString());
@@ -129,9 +134,9 @@ class ForecastServiceTest {
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("12")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
-        var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"),
-                new ForecastModels.ObjectRequest("102", "SPECIFIC", "201")), "MOVING_AVERAGE", 1);
-        var response = service.forecast(7L, request);
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
+                new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"),
+                new ForecastModels.ObjectRequest("102", "SPECIFIC", "201"));
         assertThat(response.status()).isEqualTo("PARTIAL");
         assertThat(response.objects().getFirst().history()).hasSize(2);
         assertThat(response.objects().getFirst().methods().getFirst().forecast().getFirst().date())
@@ -145,8 +150,8 @@ class ForecastServiceTest {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
         when(mapper.warehouses(any())).thenReturn(List.of());
         when(mapper.history(any(), any(), any(), any())).thenReturn(List.of());
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "SPECIFIC", "201")), "MOVING_AVERAGE", 3));
+        var response = forecast(7L, "MOVING_AVERAGE", 3,
+                new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"));
         assertThat(response.objects().getFirst().status()).isEqualTo("FAILED");
         assertThat(response.status()).isEqualTo("FAILED");
         assertThat(response.objects().getFirst().warehouseName()).isNull();
@@ -159,8 +164,8 @@ class ForecastServiceTest {
         when(mapper.history(any(), any(), any(), any())).thenReturn(List.of(
                 new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 2), "件", 0, 1000L)));
         when(runtime.openSession(anyString())).thenThrow(new IllegalStateException("不可用"));
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         assertThat(response.objects().getFirst().status()).isEqualTo("FAILED");
         assertThat(response.status()).isEqualTo("FAILED");
         verify(runtime).finishTask(anyString());
@@ -177,13 +182,13 @@ class ForecastServiceTest {
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("10")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
-        var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1);
-        service.forecast(7L, request);
-        service.forecast(7L, request);
+        var object = new ForecastModels.ObjectRequest("101", "ALL", null);
+        forecast(7L, "MOVING_AVERAGE", 1, object);
+        forecast(7L, "MOVING_AVERAGE", 1, object);
         verify(runner, times(2)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
-        service.forecast(8L, request);
+        forecast(8L, "MOVING_AVERAGE", 1, object);
         history.add(new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 1), "件", 0, 500L));
-        service.forecast(7L, request);
+        forecast(7L, "MOVING_AVERAGE", 1, object);
         verify(runner, times(4)).run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt());
     }
 
@@ -203,9 +208,9 @@ class ForecastServiceTest {
                 .thenReturn(new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("12")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
-        var response = service.forecast(7L, new ForecastModels.Request(List.of(
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
                 new ForecastModels.ObjectRequest("101", "ALL", null),
-                new ForecastModels.ObjectRequest("102", "ALL", null)), "MOVING_AVERAGE", 1));
+                new ForecastModels.ObjectRequest("102", "ALL", null));
         assertThat(response.status()).isEqualTo("PARTIAL");
         assertThat(response.objects().get(0).status()).isEqualTo("FAILED");
         assertThat(response.objects().get(1).status()).isEqualTo("COMPLETED");
@@ -217,8 +222,8 @@ class ForecastServiceTest {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
         when(mapper.history(any(), any(), any(), any())).thenReturn(List.of(
                 new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 1), "箱", 0, 100L)));
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 3));
+        var response = forecast(7L, "MOVING_AVERAGE", 3,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         assertThat(response.status()).isEqualTo("INSUFFICIENT_DATA");
         assertThat(response.objects().getFirst().limitations()).anyMatch(value -> value.contains("单位不一致"));
         verify(runtime, never()).openSession(anyString());
@@ -235,8 +240,8 @@ class ForecastServiceTest {
                         List.of(new BigDecimal("10")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "样本不足"),
                         List.of()));
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         assertThat(response.objects().getFirst().limitations())
                 .anyMatch(value -> value.contains("最近 4 天") && value.contains("没有已确认销售出库"));
     }
@@ -252,8 +257,8 @@ class ForecastServiceTest {
                         List.of(new BigDecimal("10"), new BigDecimal("20")),
                         new ForecastAlgorithmResult.Backtest("COMPLETED", 2, 3, new BigDecimal("1.5"), BigDecimal.ZERO,
                                 List.of(new BigDecimal("1"), new BigDecimal("2")), null), List.of()));
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 2));
+        var response = forecast(7L, "MOVING_AVERAGE", 2,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         var points = response.objects().getFirst().methods().getFirst().forecast();
         assertThat(points.get(0).lower()).isEqualByComparingTo("8.04");
         assertThat(points.get(0).upper()).isEqualByComparingTo("11.96");
@@ -272,8 +277,8 @@ class ForecastServiceTest {
                         List.of(new BigDecimal("10")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 1, null, null, null, "样本不足"),
                         List.of()));
-        var response = service.forecast(7L, new ForecastModels.Request(
-                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         var point = response.objects().getFirst().methods().getFirst().forecast().getFirst();
         assertThat(point.quantity()).isEqualByComparingTo("10");
         assertThat(point.lower()).isNull();
@@ -293,10 +298,10 @@ class ForecastServiceTest {
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("10")),
                         new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
-        var response = service.forecast(7L, new ForecastModels.Request(List.of(
+        var response = forecast(7L, "MOVING_AVERAGE", 1,
                 new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"),
                 new ForecastModels.ObjectRequest("101", "SPECIFIC", "202"),
-                new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+                new ForecastModels.ObjectRequest("101", "ALL", null));
         assertThat(response.objects().get(0).history().getFirst().quantity()).isEqualByComparingTo("10");
         assertThat(response.objects().get(1).history().getFirst().quantity()).isEqualByComparingTo("20");
         assertThat(response.objects().get(2).history().getFirst().quantity()).isEqualByComparingTo("30");

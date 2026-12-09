@@ -24,7 +24,7 @@ LightGBM 默认使用最近 180 天，实际历史不足 180 天时使用实际�
 | `status` | `varchar(32)` | 否 | — | 排队、执行、成功、数据不足、失败或超时 |
 | `is_active` | `tinyint` | 生成列 | — | 由任务状态生成，活动为 1，否则为 0 |
 | `result_json` | `longtext` | 是 | `NULL` | 预测、回测或错误结果 |
-| `full_result_json` | `longtext` | 是 | `NULL` | 单对象未裁剪预测结果；迁移前的图表历史记录为空 |
+| `full_result_json` | `longtext` | 是 | `NULL` | 历史遗留字段，服务不再写入；仅用于兼容旧数据 |
 | `deadline` | `datetime(3)` | 否 | — | 包含排队时间的任务截止时间 |
 | `created_at` | `datetime(3)` | 否 | `CURRENT_TIMESTAMP(3)` | 创建时间 |
 | `started_at` | `datetime(3)` | 是 | `NULL` | 开始执行时间 |

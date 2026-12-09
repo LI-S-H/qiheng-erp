@@ -31,7 +31,7 @@ const payload = {
   status: 'PARTIAL', dataCutoff: '2026-12-02', calculatedAt: '2026-12-03T10:00:00+08:00', objects: [
     { ...objects[0], productName: '商品甲', warehouseName: 'A仓', warehouseStatus: 1, unitName: '件', status: 'COMPLETED',
       history: [{ date: '2026-12-01', quantity: '0' }], methods: [{ method: 'MOVING_AVERAGE', status: 'COMPLETED',
-        forecast: [{ date: '2026-12-03', quantity: '1.25' }],
+        forecast: [{ date: '2026-12-03', quantity: '1.25', lower: '0.80', upper: '1.70' }],
         backtest: { status: 'INSUFFICIENT_DATA', horizon: 30, sampleCount: 0, mae: null, bias: null, reason: '样本不足' }, limitations: [], calculatedAt: '2026-12-03T09:00:00+08:00' }], limitations: [] },
     { ...objects[1], warehouseId: null, productName: '商品甲', warehouseName: '全部仓库', warehouseStatus: null, unitName: '件',
       status: 'INSUFFICIENT_DATA', history: [], methods: [], limitations: ['历史不足'] },
@@ -46,6 +46,10 @@ for (const method of ['HOLT_WINTERS', 'TSB', 'LIGHTGBM']) {
 assert.equal(result.objects[0].productId, objects[0].productId, '大整数 ID 必须保留原始字符串');
 assert.equal(result.objects[0].history[0].quantity, 0, '真实零值不能被当成缺失');
 assert.equal(result.objects[0].methods[0].forecast[0].quantity, 1.25);
+assert.equal(result.objects[0].methods[0].forecast[0].lower, 0.8);
+assert.equal(result.objects[0].methods[0].forecast[0].upper, 1.7);
+assert.equal(result.objects[0].history[0].lower, null, '历史点没有预测区间');
+assert.equal(result.objects[0].history[0].upper, null, '历史点没有预测区间');
 assert.equal('algorithmVersion' in result.objects[0].methods[0], false);
 assert.equal('parameters' in result.objects[0].methods[0], false);
 assert.equal(result.objects[0].methods[0].calculatedAt, '2026-12-03T09:00:00+08:00');
@@ -70,6 +74,12 @@ assert.equal(resultResponse.objects[1].reason, '历史不足');
 assert.equal(loaded.exports.normalizeForecastResultResponse({ ...resultPayload, status: 'FAILED', forecastResults: [resultPayload.forecastResults[1]] }).dataCutoff, chartPayload.dataCutoff);
 assert.throws(() => loaded.exports.normalizeForecastResultResponse({ ...resultPayload, forecastResults: null }), /forecastResults/);
 assert.equal(chartResult.objects[0].forecast[0].quantity, 1.25);
+assert.equal(chartResult.objects[0].forecast[0].lower, 0.8);
+assert.equal(chartResult.objects[0].forecast[0].upper, 1.7);
+const noInterval = normalizeForecastChartResponse({ ...chartPayload,
+  objects: [{ ...chartPayload.objects[0], forecast: [{ date: '2026-12-03', quantity: 1.25 }] }] });
+assert.equal(noInterval.objects[0].forecast[0].lower, null, '缺少区间时返回 null');
+assert.equal(noInterval.objects[0].forecast[0].upper, null, '缺少区间时返回 null');
 assert.equal(chartResult.objects[1].reason, '历史不足');
 assert.equal(chartResult.objects[0].backtest.mae, 3.42);
 assert.match(describeForecastBacktest(chartResult.objects[0].backtest, '件'), /过去 3 次模拟.*3\.42 件；整体偏低 0\.61 件/);

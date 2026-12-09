@@ -24,7 +24,7 @@ class ForecastAlgorithmRunnerTest {
         var runner = new ForecastAlgorithmRunner(new ObjectMapper());
         for (String method : List.of("HOLT_WINTERS", "TSB")) {
             String output = "{\"status\":\"COMPLETED\",\"method\":\"" + method
-                    + "\",\"algorithmVersion\":\"forecast-v4\",\"parameters\":{},\"forecast\":[1],"
+                    + "\",\"algorithmVersion\":\"forecast-v5\",\"parameters\":{},\"forecast\":[1],"
                     + "\"backtest\":{\"status\":\"INSUFFICIENT_DATA\",\"horizon\":1,\"sampleCount\":0,"
                     + "\"mae\":null,\"bias\":null,\"reason\":\"历史不足\"},\"limitations\":[]}";
             when(sandbox.execute(anyString(), anyInt(), anyInt())).thenReturn(
@@ -40,7 +40,7 @@ class ForecastAlgorithmRunnerTest {
     void executesFixedScriptAndReturnsStructuredResult() throws Exception {
         var sandbox = mock(PythonSandboxSession.class);
         String output = """
-                {"status":"COMPLETED","method":"MOVING_AVERAGE","algorithmVersion":"forecast-v4",
+                {"status":"COMPLETED","method":"MOVING_AVERAGE","algorithmVersion":"forecast-v5",
                  "parameters":{},"forecast":[7,7],
                  "backtest":{"status":"INSUFFICIENT_DATA","horizon":2,"sampleCount":0,
                              "mae":null,"bias":null,"reason":"历史不足"},"limitations":[]}
@@ -78,7 +78,7 @@ class ForecastAlgorithmRunnerTest {
     void passesDatesAndWindowForLightGbm() throws Exception {
         var sandbox = mock(PythonSandboxSession.class);
         String output = """
-                {"status":"COMPLETED","method":"LIGHTGBM","algorithmVersion":"forecast-v4",
+                {"status":"COMPLETED","method":"LIGHTGBM","algorithmVersion":"forecast-v5",
                  "parameters":{},"forecast":[1],
                  "backtest":{"status":"INSUFFICIENT_DATA","horizon":1,"sampleCount":0,
                              "mae":null,"bias":null,"reason":"历史不足"},"limitations":[]}

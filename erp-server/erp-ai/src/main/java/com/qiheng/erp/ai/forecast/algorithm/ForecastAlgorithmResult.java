@@ -8,8 +8,13 @@ import java.util.Map;
 public record ForecastAlgorithmResult(String status, String method, String algorithmVersion,
                                       Map<String, Object> parameters, List<BigDecimal> forecast,
                                       Backtest backtest, List<String> limitations) {
-    /** 回测以预测跨度为窗口，sampleCount 为有效回测起点数。 */
+    /**
+     * 回测以预测跨度为窗口，sampleCount 为有效回测起点数。
+     *
+     * <p>residualStd 按预测步长保存回测误差的样本标准差，供预测区间使用；
+     * 回测不足或某个步长有效误差少于 2 个时对应位置为 null。</p>
+     */
     public record Backtest(String status, int horizon, int sampleCount, BigDecimal mae,
-                           BigDecimal bias, String reason) {
+                           BigDecimal bias, List<BigDecimal> residualStd, String reason) {
     }
 }

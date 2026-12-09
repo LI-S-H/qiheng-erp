@@ -42,7 +42,7 @@ class ForecastInputWindowsTest {
             String method = call.getArgument(2);
             lengths.put(method, values.size());
             return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
-                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"), List.of());
         });
         service.forecastMany(7L, List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
                 List.of("HOLT_WINTERS", "TSB"), 30);
@@ -58,9 +58,9 @@ class ForecastInputWindowsTest {
         when(mapper.history(any(), any(), any(), any())).thenReturn(rows(cutoff, 224));
         when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
         when(runner.runWithDates(any(), any(), any(), eq("LIGHTGBM"), eq(30), eq(180)))
-                .thenReturn(new ForecastAlgorithmResult("COMPLETED", "LIGHTGBM", "forecast-v4", Map.of(),
+                .thenReturn(new ForecastAlgorithmResult("COMPLETED", "LIGHTGBM", "forecast-v5", Map.of(),
                         List.of(BigDecimal.ONE),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"),
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"),
                         List.of()));
         var result = service.forecastMany(7L, List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
                 List.of("LIGHTGBM"), 30);
@@ -101,7 +101,7 @@ class ForecastInputWindowsTest {
             String method = call.getArgument(2);
             lengths.put(method, values.size());
             return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
-                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"), List.of());
         });
         service.forecastMany(7L, List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
                 List.of("MOVING_AVERAGE", "HOLT", "CROSTON"), 30);
@@ -168,7 +168,7 @@ class ForecastInputWindowsTest {
         when(runner.run(any(), any(), anyString(), anyInt())).thenAnswer(call -> {
             String method = call.getArgument(2);
             return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
-                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"), List.of());
         });
         var objects = List.of(new ForecastModels.ObjectRequest("101", "ALL", null));
         var single = service.prepareSnapshot(objects, List.of("MOVING_AVERAGE"), 30);
@@ -217,7 +217,7 @@ class ForecastInputWindowsTest {
                 captured.add(List.copyOf(call.getArgument(1)));
             }
             return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
-                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"), List.of());
         });
         var objects = List.of(new ForecastModels.ObjectRequest("101", "ALL", null));
         var single = service.prepareSnapshot(objects, List.of("MOVING_AVERAGE"), 30);
@@ -245,7 +245,7 @@ class ForecastInputWindowsTest {
         when(runner.run(any(), any(), anyString(), anyInt())).thenAnswer(call -> {
             String method = call.getArgument(2);
             return new ForecastAlgorithmResult("COMPLETED", method, "forecast-v3", Map.of(), List.of(),
-                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, "历史不足"), List.of());
+                    new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 30, 0, null, null, null, "历史不足"), List.of());
         });
         var objects = List.of(new ForecastModels.ObjectRequest("101", "ALL", null));
         var single = service.prepareSnapshot(objects, List.of("MOVING_AVERAGE"), 30);

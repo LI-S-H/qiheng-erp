@@ -119,7 +119,7 @@ class ForecastTaskServiceTest {
                 "1", "ALL", null, "PENDING", null, null, LocalDateTime.now().plusMinutes(1)));
         when(mapper.start(any())).thenReturn(1);
         var backtest = new com.qiheng.erp.ai.forecast.algorithm.ForecastAlgorithmResult.Backtest(
-                "COMPLETED", 1, 3, new BigDecimal("1.20"), BigDecimal.ZERO, null);
+                "COMPLETED", 1, 3, new BigDecimal("1.20"), BigDecimal.ZERO, null, null);
         var method = new ForecastModels.MethodResult("HOLT_WINTERS", "COMPLETED", "forecast-v3", Map.of(),
                 List.of(new ForecastModels.Point(LocalDate.of(2026, 12, 4), BigDecimal.TEN)), backtest,
                 List.of("负数预测截断为零"), OffsetDateTime.now());

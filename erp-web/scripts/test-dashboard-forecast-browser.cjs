@@ -41,13 +41,17 @@ fs.mkdirSync(output, { recursive: true });
     if (name === '/dashboard/forecast/results' && request.method() === 'POST') {
       const body = request.postDataJSON(); calls.push(body);
       const forecastResults = body.forecastItems.map((item, i) => {
-        const points = (start, count) => Array.from({length:count}, (_, day) => ({ date:new Date(Date.UTC(2026,10,start+day)).toISOString().slice(0,10), quantity:5+i }));
+        const points = (start, count) => Array.from({length:count}, (_, day) => {
+          const quantity = 5 + i;
+          return { date:new Date(Date.UTC(2026,10,start+day)).toISOString().slice(0,10),
+            quantity, lower: quantity - 1.5, upper: quantity + 1.5 };
+        });
         const failed = failTasks || (partialFailure && i === 1);
         return { ...item, productName:`测试商品${item.productId}${i === 0 ? '超长商品名称经济装500毫升每瓶三瓶组合装' : ''}`,
           warehouseId:item.warehouseId || null, warehouseName:item.warehouseId?'测试仓库':null, warehouseStatus:item.warehouseId?0:null,
           unitName:mixedUnit && i === 1 ? '箱' : '件', status:failed?'FAILED':'COMPLETED',
           history:failed || (item.method === 'HOLT_WINTERS' && i === 0) ? [] : longTasks?points(2,30):[{date:'2026-11-30',quantity:3+i},{date:'2026-12-01',quantity:5+i}],
-          forecast:failed?[]:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i},{date:'2026-12-03',quantity:6+i}],
+          forecast:failed?[]:longTasks?points(32,30):[{date:'2026-12-02',quantity:5+i,lower:3.5+i,upper:6.5+i},{date:'2026-12-03',quantity:6+i,lower:4.5+i,upper:7.5+i}],
           backtest:failed?null:{status:'COMPLETED',horizon:30,sampleCount:3,mae:3.42,bias:-0.61,reason:null},
           reason:failed?'计算失败，请重试':item.method === 'HOLT_WINTERS' && i === 0 ? '最近 30 天历史出库单位不一致，无法展示历史曲线；负数预测截断为零' : null };
       });
@@ -125,7 +129,21 @@ fs.mkdirSync(output, { recursive: true });
     await expect(panel.locator('.forecast-trend-chart .dashboard-trend-labels text').first()).toHaveText('11-30');
     await expect(panel.locator('.forecast-trend-chart .dashboard-trend-labels text').last()).toHaveText('12-03');
     await panel.screenshot({path:path.join(output,'forecast-even-axis.png')});
-    await expect(panel.locator('.forecast-note')).toContainText('预测计算时的历史快照');
+    assert((await panel.locator('.forecast-interval-band').count()) >= 1, '预测有区间时应绘制参考区间阴影带');
+    await expect(panel.locator('.forecast-legend')).toContainText('95% 近似参考区间');
+    await expect(panel.locator('.forecast-interval-note')).toContainText('把鼠标移到图表上');
+    const chartBox = await panel.locator('.forecast-trend-chart').boundingBox();
+    assert(chartBox);
+    await page.mouse.move(chartBox.x + chartBox.width * 0.85, chartBox.y + chartBox.height * 0.5);
+    await expect(panel.locator('.forecast-tooltip')).toBeVisible();
+    await expect(panel.locator('.forecast-tooltip')).toContainText('预测');
+    await panel.locator('.forecast-trend-chart').screenshot({path:path.join(output,'forecast-interval-band-clean.png')});
+    const intervalChart = panel.locator('.forecast-trend-chart');
+    await intervalChart.focus();
+    await intervalChart.press('End');
+    await expect(panel.locator('.forecast-tooltip')).toContainText('参考范围');
+    await panel.screenshot({path:path.join(output,'forecast-interval-band.png')});
+    await expect(panel.locator('.forecast-legend')).toContainText('数据截至 2026-12-01');
     assert.equal(calls[0].forecastItems.length,3);
     assert.equal(calls[0].forecastItems[1].warehouseScope,'SPECIFIC');
     assert.equal(calls[0].forceRefresh, false, '首次预测不应强制刷新');
@@ -139,15 +157,18 @@ fs.mkdirSync(output, { recursive: true });
     await expect(panel.locator('.forecast-tooltip')).toContainText('2026-12-03');
     await expect(panel.locator('.forecast-tooltip .forecast-tooltip-name').first()).toBeVisible();
     await expect(panel.locator('.forecast-tooltip').first()).toContainText('6.00 件');
+    await expect(panel.locator('.forecast-tooltip').first()).toContainText('参考范围 4.50–7.50 件');
     assert(await panel.locator('.forecast-tooltip-row').first().evaluate(node => {
       const name=node.querySelector('.forecast-tooltip-name').getBoundingClientRect(), value=node.querySelector('b').getBoundingClientRect();
       return name.right <= value.left && value.right <= node.getBoundingClientRect().right+1;
     }), '长名称与预测值不得互相遮挡');
+    assert(await panel.locator('.forecast-tooltip-name-text').first().evaluate(node => node.scrollWidth > node.clientWidth), '长名称应截断显示');
     await panel.locator('.forecast-tooltip').screenshot({path:path.join(output,'forecast-tooltip-long-name.png')});
     await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
     await expect(panel.locator('.forecast-table tbody tr').first().locator('td').last()).toHaveText('6.00 件');
     await expect(panel.locator('.forecast-validation')).toContainText('平均每天相差 3.42 件；整体偏低 0.61 件');
-    await expect(panel.locator('.forecast-validation p')).toHaveCount(3);
+    await expect(panel.locator('.forecast-backtest-list li')).toHaveCount(3);
+    await expect(panel.locator('.forecast-validation p')).toHaveCount(1);
     assert(await panel.evaluate(node => node.getBoundingClientRect().top > document.querySelector('.dashboard-secondary-grid').getBoundingClientRect().bottom));
     await expect(panel).toContainText('已停用');
     await panel.getByRole('combobox').nth(2).click();
@@ -194,13 +215,14 @@ fs.mkdirSync(output, { recursive: true });
     await panel.getByRole('button',{name:'重新计算'}).click();
     await expect(panel.locator('.forecast-error').filter({hasText:'计算失败，请重试'})).toContainText('测试商品2 · 测试仓库');
     await expect(panel.locator('.forecast-trend-chart')).toBeVisible();
+    assert.equal(await panel.locator('.forecast-interval-band').count(), 2, '部分失败只为成功项绘制区间');
     await panel.screenshot({path:path.join(output,'forecast-partial-failure.png')});
     partialFailure = false;
     failTasks = true;
     await panel.getByRole('button',{name:'重新计算'}).click();
     await expect(panel.getByRole('button',{name:'开始预测'})).toBeVisible();
-    await expect(panel.locator('.forecast-note')).toContainText('2026-12-01');
     await expect(panel).toContainText('计算失败，请重试');
+    assert.equal(await panel.locator('.forecast-interval-band').count(), 0, '全部失败不绘制区间');
     failTasks = false;
     // 单位不一致时不再隐藏图表，只提示纵轴仅作趋势参考。
     mixedUnit = true;
@@ -219,7 +241,7 @@ fs.mkdirSync(output, { recursive: true });
     await expect(panel.locator('.forecast-table tbody tr')).toHaveCount(3);
     await expect(panel.getByRole('button',{name:'重新计算'})).toBeVisible();
     await expect(panel.locator('.forecast-chip')).toHaveCount(3);
-    await expect(panel.locator('.forecast-note')).toContainText('上次预测');
+    await expect(panel.locator('.forecast-note')).toHaveCount(0);
     await expect(panel.locator('.forecast-unit-note')).toContainText('单位不一致');
     await panel.getByRole('combobox').first().click();
     await page.locator('[data-select-option]').filter({hasText:'P001 测试商品1'}).click();

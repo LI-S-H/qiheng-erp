@@ -15,6 +15,7 @@ import com.qiheng.erp.ai.agent.interceptor.ToolJsonInterceptor;
 import com.qiheng.erp.ai.experience.ExperienceInjectionFactory;
 import com.qiheng.erp.ai.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.experience.tool.SearchExperienceToolFactory;
+import com.qiheng.erp.ai.forecast.ForecastAnalysisTool;
 import com.qiheng.erp.ai.context.AgentToolContext;
 import com.qiheng.erp.ai.dataset.AnalysisDatasetSummaryService;
 import com.qiheng.erp.ai.dataset.DatasetManager;
@@ -115,6 +116,23 @@ public final class AnalysisAgentService {
                 experienceTools, null, null, additionalInterceptors);
     }
 
+    /** 不注册预测工具的兼容构造器，供既有测试和未启用预测的场景使用。 */
+    public AnalysisAgentService(ChatModel model, PythonAnalysisTool pythonTool, PythonSandboxRuntime sandboxRuntime,
+                                String prompt, AiAgentTraceMapper traces, ObjectMapper mapper, SqlQueryTool sql,
+                                ReadDatasetTool readDatasetTool, ToolJsonInterceptor jsonGuard,
+                                ListDatasetsTool listDatasetsTool, AnalysisResultTool results,
+                                DatasetManager datasetManager, AnalysisResultStore resultStore,
+                                ContextCompressionFactory compression,
+                                ExperienceInjectionFactory experienceInjection,
+                                SearchExperienceToolFactory experienceTools,
+                                SkillRegistry skillRegistry,
+                                ReadSkillFileTool skillFileTool,
+                                Interceptor... additionalInterceptors) {
+        this(model, pythonTool, sandboxRuntime, prompt, traces, mapper, sql, readDatasetTool, jsonGuard,
+                listDatasetsTool, results, datasetManager, resultStore, compression, experienceInjection,
+                experienceTools, skillRegistry, skillFileTool, null, additionalInterceptors);
+    }
+
     /**
      * 组装分析智能体；工具齐备时同时开放 SQL 查询与数据集读取能力。
      *
@@ -136,6 +154,7 @@ public final class AnalysisAgentService {
      * @param experienceTools 经验检索工具工厂，可为空
      * @param skillRegistry 分析智能体技能注册表，可为空
      * @param skillFileTool 读取技能支持文件的工具，可为空
+     * @param forecastTool 需求预测工具，可为空
      * @param additionalInterceptors 追加的拦截器
      */
     public AnalysisAgentService(ChatModel model, PythonAnalysisTool pythonTool, PythonSandboxRuntime sandboxRuntime,
@@ -148,6 +167,7 @@ public final class AnalysisAgentService {
                                 SearchExperienceToolFactory experienceTools,
                                 SkillRegistry skillRegistry,
                                 ReadSkillFileTool skillFileTool,
+                                ForecastAnalysisTool forecastTool,
                                 Interceptor... additionalInterceptors) {
         this.sandboxRuntime = sandboxRuntime;
         this.traces = traces;
@@ -183,6 +203,9 @@ public final class AnalysisAgentService {
         }
         if (experienceTools != null) {
             tools.add(experienceTools.create("ANALYSIS"));
+        }
+        if (forecastTool != null) {
+            tools.add(forecastTool);
         }
         if (skillFileTool != null) {
             tools.add(skillFileTool);

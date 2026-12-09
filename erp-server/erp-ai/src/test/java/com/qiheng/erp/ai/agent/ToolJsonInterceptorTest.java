@@ -151,6 +151,19 @@ class ToolJsonInterceptorTest {
     }
 
     @Test
+    void invalidJsonBecomesToolResultForForecastDemand() {
+        var interceptor = new ToolJsonInterceptor(new ObjectMapper());
+        var request = mock(ToolCallRequest.class);
+        var handler = mock(ToolCallHandler.class);
+        when(request.getToolName()).thenReturn("forecastDemand");
+        when(request.getToolCallId()).thenReturn("call-forecast");
+        when(request.getArguments()).thenReturn("{\"forecastItems\":[}");
+        var response = interceptor.interceptToolCall(request, handler);
+        assertThat(response.getResult()).contains("工具参数格式错误");
+        verifyNoInteractions(handler);
+    }
+
+    @Test
     void validJsonExecutesToolAndRuntimeErrorsAreNotHidden() {
         var interceptor = new ToolJsonInterceptor(new ObjectMapper());
         var request = mock(ToolCallRequest.class);

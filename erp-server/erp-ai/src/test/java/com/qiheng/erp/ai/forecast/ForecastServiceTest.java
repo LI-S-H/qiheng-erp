@@ -19,6 +19,7 @@ import com.qiheng.erp.ai.forecast.algorithm.ForecastAlgorithmRunner;
 import com.qiheng.erp.ai.mapper.ForecastMapper;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxRuntime;
 import com.qiheng.erp.ai.python.sandbox.PythonSandboxSession;
+import com.qiheng.erp.common.exception.BizException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -46,7 +47,7 @@ class ForecastServiceTest {
         when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
         when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(), List.of(BigDecimal.TEN),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, "历史不足"), List.of()));
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
         var snapshot = service.prepareSnapshot(List.of(new ForecastModels.ObjectRequest("101", "ALL", null)),
                 List.of("MOVING_AVERAGE"), 1);
         rows.clear();
@@ -88,6 +89,14 @@ class ForecastServiceTest {
     }
 
     @Test
+    void rejectsNonNumericProductIdAsParameterError() {
+        assertThatThrownBy(() -> service.forecast(7L, new ForecastModels.Request(
+                List.of(new ForecastModels.ObjectRequest("abc", "ALL", null)), "MOVING_AVERAGE", 7)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("productId");
+    }
+
+    @Test
     void validatesWarehouseScopeAndHorizon() {
         var invalid = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", "201")), "MOVING_AVERAGE", 3);
         assertThatThrownBy(() -> service.forecast(7L, invalid)).isInstanceOf(IllegalArgumentException.class);
@@ -119,7 +128,7 @@ class ForecastServiceTest {
         when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("12")),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, "历史不足"), List.of()));
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
         var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"),
                 new ForecastModels.ObjectRequest("102", "SPECIFIC", "201")), "MOVING_AVERAGE", 1);
         var response = service.forecast(7L, request);
@@ -167,7 +176,7 @@ class ForecastServiceTest {
         when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("10")),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, "历史不足"), List.of()));
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
         var request = new ForecastModels.Request(List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1);
         service.forecast(7L, request);
         service.forecast(7L, request);
@@ -193,7 +202,7 @@ class ForecastServiceTest {
                 .thenThrow(new IllegalStateException("超时"))
                 .thenReturn(new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("12")),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, "历史不足"), List.of()));
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
         var response = service.forecast(7L, new ForecastModels.Request(List.of(
                 new ForecastModels.ObjectRequest("101", "ALL", null),
                 new ForecastModels.ObjectRequest("102", "ALL", null)), "MOVING_AVERAGE", 1));
@@ -216,6 +225,62 @@ class ForecastServiceTest {
     }
 
     @Test
+    void warnsWhenRecentDaysHaveNoConfirmedSales() throws Exception {
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(List.of(
+                new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 11, 28), "件", 0, 1000L)));
+        when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
+        when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+                new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v5", Map.of(),
+                        List.of(new BigDecimal("10")),
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "样本不足"),
+                        List.of()));
+        var response = service.forecast(7L, new ForecastModels.Request(
+                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+        assertThat(response.objects().getFirst().limitations())
+                .anyMatch(value -> value.contains("最近 4 天") && value.contains("没有已确认销售出库"));
+    }
+
+    @Test
+    void addsApproximateIntervalFromBacktestResidualStd() throws Exception {
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(List.of(
+                new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 1), "件", 0, 1000L)));
+        when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
+        when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+                new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v5", Map.of(),
+                        List.of(new BigDecimal("10"), new BigDecimal("20")),
+                        new ForecastAlgorithmResult.Backtest("COMPLETED", 2, 3, new BigDecimal("1.5"), BigDecimal.ZERO,
+                                List.of(new BigDecimal("1"), new BigDecimal("2")), null), List.of()));
+        var response = service.forecast(7L, new ForecastModels.Request(
+                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 2));
+        var points = response.objects().getFirst().methods().getFirst().forecast();
+        assertThat(points.get(0).lower()).isEqualByComparingTo("8.04");
+        assertThat(points.get(0).upper()).isEqualByComparingTo("11.96");
+        assertThat(points.get(1).lower()).isEqualByComparingTo("16.08");
+        assertThat(points.get(1).upper()).isEqualByComparingTo("23.92");
+    }
+
+    @Test
+    void leavesIntervalEmptyWhenBacktestHasNoResidualStd() throws Exception {
+        when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "商品甲", "件")));
+        when(mapper.history(any(), any(), any(), any())).thenReturn(List.of(
+                new ForecastMapper.HistoryRow(101L, 201L, LocalDate.of(2026, 12, 1), "件", 0, 1000L)));
+        when(runtime.openSession(anyString())).thenReturn(mock(PythonSandboxSession.class));
+        when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
+                new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v5", Map.of(),
+                        List.of(new BigDecimal("10")),
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 1, null, null, null, "样本不足"),
+                        List.of()));
+        var response = service.forecast(7L, new ForecastModels.Request(
+                List.of(new ForecastModels.ObjectRequest("101", "ALL", null)), "MOVING_AVERAGE", 1));
+        var point = response.objects().getFirst().methods().getFirst().forecast().getFirst();
+        assertThat(point.quantity()).isEqualByComparingTo("10");
+        assertThat(point.lower()).isNull();
+        assertThat(point.upper()).isNull();
+    }
+
+    @Test
     void specifiedWarehousesHaveSeparateSeriesAndAllCombinesThem() throws Exception {
         when(mapper.products(any())).thenReturn(List.of(new ForecastMapper.ProductRow(101L, "甲", "件")));
         when(mapper.warehouses(any())).thenReturn(List.of(new ForecastMapper.WarehouseRow(201L, "A", 1),
@@ -227,7 +292,7 @@ class ForecastServiceTest {
         when(runner.run(any(), any(), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(
                 new ForecastAlgorithmResult("COMPLETED", "MOVING_AVERAGE", "forecast-v1", Map.of(),
                         List.of(new BigDecimal("10")),
-                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, "历史不足"), List.of()));
+                        new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", 1, 0, null, null, null, "历史不足"), List.of()));
         var response = service.forecast(7L, new ForecastModels.Request(List.of(
                 new ForecastModels.ObjectRequest("101", "SPECIFIC", "201"),
                 new ForecastModels.ObjectRequest("101", "SPECIFIC", "202"),

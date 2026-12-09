@@ -137,7 +137,7 @@ class ForecastControllerTest {
         var history = List.of(new ForecastModels.Point(LocalDate.of(2026, 10, 1), BigDecimal.ONE),
                 new ForecastModels.Point(LocalDate.of(2026, 12, 2), BigDecimal.TEN));
         var forecast = List.of(new ForecastModels.Point(LocalDate.of(2026, 12, 3), BigDecimal.TEN));
-        var backtest = new ForecastAlgorithmResult.Backtest("COMPLETED", 2, 3, BigDecimal.ONE, BigDecimal.ZERO, null);
+        var backtest = new ForecastAlgorithmResult.Backtest("COMPLETED", 2, 3, BigDecimal.ONE, BigDecimal.ZERO, null, null);
         var method = new ForecastModels.MethodResult("NAIVE", "COMPLETED", "v1", Map.of(), forecast, backtest, List.of(), null);
         var obj = new ForecastModels.ObjectResult("1", "商品", "ALL", null, null, null, "件", "COMPLETED", history, List.of(method), List.of());
         when(service.forecast(123L, request)).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(new ForecastModels.Response("COMPLETED", LocalDate.of(2026, 12, 2), null, List.of(obj))));

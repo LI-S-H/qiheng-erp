@@ -6,7 +6,7 @@ import math
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-VERSION = 'forecast-v4'
+VERSION = 'forecast-v5'
 
 
 def _parse_dates(dates):
@@ -25,6 +25,7 @@ def _future_dates(last_date, horizon):
 def _backtest(values, horizon, window, dates):
     # 每个回测起点只使用当时已知的历史，预测跨度与请求一致。
     errors = []
+    errors_by_horizon = [[] for _ in range(horizon)]
     samples = 0
     failed = 0
     latest_origin = len(values) - horizon
@@ -54,16 +55,27 @@ def _backtest(values, horizon, window, dates):
                 failed += 1
                 continue
         actual = values[origin:origin + horizon]
-        errors.extend(prediction - observation for prediction, observation in zip(predicted, actual))
+        for index, (prediction, observation) in enumerate(zip(predicted, actual)):
+            error = prediction - observation
+            errors.append(error)
+            errors_by_horizon[index].append(error)
         samples += 1
     if samples < 3:
         reason = ('有 %d 个回测起点计算失败，仅 %d 个可用' % (failed, samples)
                   if failed else '不足三个完整回测起点')
         return {'status': 'INSUFFICIENT_DATA', 'horizon': horizon, 'sampleCount': samples,
-                'mae': None, 'bias': None, 'reason': reason}
+                'mae': None, 'bias': None, 'residualStd': None, 'reason': reason}
+    residual_std = []
+    for horizon_errors in errors_by_horizon:
+        if len(horizon_errors) < 2:
+            residual_std.append(None)
+            continue
+        mean = sum(horizon_errors) / len(horizon_errors)
+        variance = sum((error - mean) ** 2 for error in horizon_errors) / (len(horizon_errors) - 1)
+        residual_std.append(round(math.sqrt(variance), 6))
     return {'status': 'COMPLETED', 'horizon': horizon, 'sampleCount': samples,
             'mae': sum(abs(error) for error in errors) / len(errors),
-            'bias': sum(errors) / len(errors), 'reason': None}
+            'bias': sum(errors) / len(errors), 'residualStd': residual_std, 'reason': None}
 
 
 def run_request(request):
@@ -91,7 +103,7 @@ def run_request(request):
     training_dates = dates[-window:]
     reason = _reason(training)
     backtest = {'status': 'INSUFFICIENT_DATA', 'horizon': horizon, 'sampleCount': 0,
-                'mae': None, 'bias': None, 'reason': reason}
+                'mae': None, 'bias': None, 'residualStd': None, 'reason': reason}
     parameters = _parameters()
     parameters['trainingWindow'] = window
     result = {'status': 'INSUFFICIENT_DATA' if reason else 'COMPLETED', 'method': method,

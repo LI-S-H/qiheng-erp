@@ -41,7 +41,7 @@ public class ForecastTaskService {
 
     @Autowired
     public ForecastTaskService(ForecastTaskMapper mapper, ForecastService forecast, ObjectMapper json,
-                               PythonSandboxRuntime runtime, @Value("${forecast.queue-capacity:8}") int queueCapacity) {
+                               PythonSandboxRuntime runtime, @Value("${forecast.queue-capacity:14}") int queueCapacity) {
         this.mapper = mapper;
         this.forecast = forecast;
         this.json = json;
@@ -52,7 +52,7 @@ public class ForecastTaskService {
 
     public ForecastTaskService(ForecastTaskMapper mapper, ForecastService forecast, ObjectMapper json,
                                PythonSandboxRuntime runtime) {
-        this(mapper, forecast, json, runtime, 8);
+        this(mapper, forecast, json, runtime, 14);
     }
 
     ForecastTaskService(ForecastTaskMapper mapper, ForecastService forecast, ObjectMapper json) {

@@ -6212,6 +6212,8 @@ components:
       properties:
         date: { type: string, format: date, description: 上海业务日期。 }
         quantity: { type: number, description: 真实业务单位下的数量；预测值可为小数。 }
+        lower: { type: number, nullable: true, description: 95% 近似区间下界；历史点或区间不可用时为空。 }
+        upper: { type: number, nullable: true, description: 95% 近似区间上界；历史点或区间不可用时为空。 }
     DashboardForecastBacktest:
       type: object
       required: [status, horizon, sampleCount]
@@ -6221,6 +6223,11 @@ components:
         sampleCount: { type: integer, description: 有效回测起点数。 }
         mae: { type: number, nullable: true, description: 各回测逐日误差的平均绝对值。 }
         bias: { type: number, nullable: true, description: 各回测逐日预测减实际的平均偏差。 }
+        residualStd:
+          type: array
+          nullable: true
+          items: { type: number }
+          description: 各预测步长的回测残差标准差；回测不足或区间不可用时为空。
         reason: { type: string, nullable: true, description: 回测不足或不可用原因。 }
     DashboardForecastMethod:
       type: object

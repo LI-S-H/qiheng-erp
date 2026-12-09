@@ -17,7 +17,9 @@ public final class ForecastModels {
     static String chartReason(ObjectResult item, MethodResult method) {
         if ("COMPLETED".equals(item.status())) {
             var reasons = new ArrayList<String>();
-            item.limitations().stream().filter(note -> note.contains("无法展示历史曲线")).forEach(reasons::add);
+            item.limitations().stream()
+                    .filter(note -> note.contains("无法展示历史曲线") || note.contains("没有已确认销售出库"))
+                    .forEach(reasons::add);
             if (method != null) {
                 method.limitations().stream().filter(note -> !reasons.contains(note)).forEach(reasons::add);
             }
@@ -46,8 +48,17 @@ public final class ForecastModels {
         ObjectRequest object() { return new ObjectRequest(productId, warehouseScope, warehouseId); }
     }
 
-    /** 按日的真实数量或预测数量。 */
-    public record Point(LocalDate date, BigDecimal quantity) {}
+    /**
+     * 按日的真实数量或预测数量。
+     *
+     * <p>历史点没有预测区间，使用两参构造器；预测点带 95% 近似区间，
+     * lower/upper 为 null 表示区间不可用，不表示零。</p>
+     */
+    public record Point(LocalDate date, BigDecimal quantity, BigDecimal lower, BigDecimal upper) {
+        public Point(LocalDate date, BigDecimal quantity) {
+            this(date, quantity, null, null);
+        }
+    }
 
     /** 每种方法的结果与原始回测状态。 */
     public record MethodResult(String method, String status, @JsonIgnore String algorithmVersion, @JsonIgnore Map<String, Object> parameters,

@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 /** 将受控算法和结构化参数交给现有 Python 沙箱执行。 */
 @Component
 public final class ForecastAlgorithmRunner {
-    public static final String ALGORITHM_VERSION = "forecast-v4";
+    public static final String ALGORITHM_VERSION = "forecast-v5";
     private static final int TIMEOUT_SECONDS = 60;
     private static final int PREVIEW_BYTES = 65536;
     private final ObjectMapper mapper;

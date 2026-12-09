@@ -61,7 +61,7 @@ class ForecastAlgorithmsTest(unittest.TestCase):
     def test_forecast_rounds_to_two_decimal_places_after_calculation(self):
         result = self.run_method('MOVING_AVERAGE', [0, 0, 0, 0, 0, 0, 1], 2)
         self.assertEqual(result['forecast'], [0.14, 0.14])
-        self.assertEqual(result['algorithmVersion'], 'forecast-v4')
+        self.assertEqual(result['algorithmVersion'], 'forecast-v5')
 
     def test_insufficient_data_is_per_method_and_not_zero_filled(self):
         result = self.run_method('CROSTON', [0, 0, 3])
@@ -76,12 +76,15 @@ class ForecastAlgorithmsTest(unittest.TestCase):
         self.assertEqual(result['backtest']['sampleCount'], 3)
         self.assertAlmostEqual(result['backtest']['mae'], 5.0)
         self.assertAlmostEqual(result['backtest']['bias'], -5.0)
+        self.assertEqual(len(result['backtest']['residualStd']), 3)
+        self.assertTrue(all(value is not None for value in result['backtest']['residualStd']))
 
     def test_insufficient_backtest_is_not_fabricated(self):
         result = self.run_method('MOVING_AVERAGE', [1] * 7, 30)
         self.assertEqual(result['status'], 'COMPLETED')
         self.assertEqual(result['backtest']['status'], 'INSUFFICIENT_DATA')
         self.assertIsNone(result['backtest']['mae'])
+        self.assertIsNone(result['backtest']['residualStd'])
 
     def test_invalid_and_negative_input_is_rejected(self):
         for payload in (

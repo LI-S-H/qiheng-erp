@@ -13,6 +13,7 @@ import java.time.Duration;
 import com.qiheng.erp.common.util.IdUtil;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -20,6 +21,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -40,7 +42,11 @@ public class ForecastService {
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final Logger log = LoggerFactory.getLogger(ForecastService.class);
     private static final String DATA_VERSION = "sales-out-confirmed-v1";
+    /** Java 侧结果物化版本；区间系数、舍入或点结构变化时必须同步升级。 */
+    private static final String MATERIALIZATION_VERSION = "interval-v1";
     private static final Set<String> METHODS = ForecastMethod.codes();
+    /** 95% 正态近似区间系数；仅用于展示参考范围，不作为统计保证。 */
+    private static final BigDecimal INTERVAL_Z = BigDecimal.valueOf(1.96);
     private final ForecastMapper mapper;
     private final ForecastAlgorithmRunner runner;
     private final PythonSandboxRuntime runtime;
@@ -342,6 +348,13 @@ public class ForecastService {
             limitations.add("最近 30 天历史出库单位不一致，无法展示历史曲线");
         }
         limitations.add("历史无出库的日期按已确认销售出库为零统计，不能代表真实需求为零");
+        var lastActualDate = matching.stream().map(ForecastMapper.HistoryRow::date)
+                .max(LocalDate::compareTo).orElse(cutoff);
+        long trailingZeroDays = ChronoUnit.DAYS.between(lastActualDate, cutoff);
+        if (trailingZeroDays > 0) {
+            limitations.add("最近 " + trailingZeroDays + " 天（" + lastActualDate.plusDays(1) + " 至 " + cutoff
+                    + "）没有已确认销售出库，预测按零处理，可能低估需求；请确认数据是否已同步");
+        }
         limitations.add("预测查询最多使用最近 " + historyDays + " 个完整自然日，各算法只使用其训练窗口；销售退货未抵减");
         return new Input(selection, product, warehouse, history, List.copyOf(limitations), DATA_VERSION,
                 cutoff, List.copyOf(matching));
@@ -412,7 +425,7 @@ public class ForecastService {
     private String cacheKey(Input input, String method, int horizon) {
         try {
             String value = json.writeValueAsString(List.of(DATA_VERSION, ForecastAlgorithmRunner.ALGORITHM_VERSION,
-                    input.selection().productId(), input.selection().scope(),
+                    MATERIALIZATION_VERSION, input.selection().productId(), input.selection().scope(),
                     input.selection().warehouseId() == null ? "ALL" : input.selection().warehouseId(),
                     input.product().unitName(), ForecastMethod.fromCode(method).trainingDays(),
                     ForecastMethod.fromCode(method).cacheVersion(),
@@ -425,9 +438,18 @@ public class ForecastService {
 
     private ForecastModels.MethodResult toMethodResult(CacheValue value, LocalDate cutoff) {
         var result = value.result();
+        var residualStd = result.backtest() == null ? null : result.backtest().residualStd();
         List<ForecastModels.Point> points = new ArrayList<>();
         for (int index = 0; index < result.forecast().size(); index++) {
-            points.add(new ForecastModels.Point(cutoff.plusDays(index + 1L), result.forecast().get(index)));
+            var quantity = result.forecast().get(index);
+            BigDecimal lower = null;
+            BigDecimal upper = null;
+            if (residualStd != null && index < residualStd.size() && residualStd.get(index) != null) {
+                var delta = residualStd.get(index).multiply(INTERVAL_Z).setScale(2, RoundingMode.HALF_UP);
+                lower = quantity.subtract(delta).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                upper = quantity.add(delta).setScale(2, RoundingMode.HALF_UP);
+            }
+            points.add(new ForecastModels.Point(cutoff.plusDays(index + 1L), quantity, lower, upper));
         }
         return new ForecastModels.MethodResult(result.method(), result.status(), result.algorithmVersion(),
                 result.parameters(), points, result.backtest(), result.limitations(), value.calculatedAt());
@@ -435,13 +457,13 @@ public class ForecastService {
 
     private ForecastModels.MethodResult failedMethod(String method, int horizon, String reason) {
         return new ForecastModels.MethodResult(method, "FAILED", ForecastAlgorithmRunner.ALGORITHM_VERSION, Map.of(),
-                List.of(), new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", horizon, 0, null, null, reason),
+                List.of(), new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", horizon, 0, null, null, null, reason),
                 List.of(reason), null);
     }
 
     private ForecastModels.MethodResult insufficientMethod(String method, int horizon, String reason) {
         return new ForecastModels.MethodResult(method, "INSUFFICIENT_DATA", ForecastAlgorithmRunner.ALGORITHM_VERSION, Map.of(),
-                List.of(), new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", horizon, 0, null, null, reason),
+                List.of(), new ForecastAlgorithmResult.Backtest("INSUFFICIENT_DATA", horizon, 0, null, null, null, reason),
                 List.of(reason), null);
     }
 

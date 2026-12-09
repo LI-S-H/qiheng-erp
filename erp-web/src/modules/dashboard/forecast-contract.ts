@@ -7,7 +7,14 @@ export interface ForecastObjectRequest {
 
 export type ForecastMethod = 'MOVING_AVERAGE' | 'HOLT' | 'SEASONAL_NAIVE' | 'CROSTON' | 'HOLT_WINTERS' | 'TSB' | 'LIGHTGBM';
 export interface ForecastRequest { objects: ForecastObjectRequest[]; method: ForecastMethod; forecastPeriods: number; forceRefresh: boolean }
-export interface ForecastPoint { date: string; quantity: number }
+export interface ForecastPoint {
+  date: string;
+  quantity: number;
+  /** 95% 近似区间下界；历史点或区间不可用时为 null。 */
+  lower: number | null;
+  /** 95% 近似区间上界；历史点或区间不可用时为 null。 */
+  upper: number | null;
+}
 export interface ForecastBacktest { status: string; horizon: number | null; sampleCount: number | null; mae: number | null; bias: number | null; reason: string | null }
 export interface ForecastMethodResult {
   method: ForecastMethod; status: string;
@@ -86,7 +93,12 @@ function limitations(value: unknown): string[] {
 function points(value: unknown): ForecastPoint[] {
   return list(value, 'points').map(item => {
     const point = object(item, 'point');
-    return { date: text(point.date, 'date'), quantity: number(point.quantity, 'quantity') };
+    return {
+      date: text(point.date, 'date'),
+      quantity: number(point.quantity, 'quantity'),
+      lower: optionalNumber(point.lower, 'lower'),
+      upper: optionalNumber(point.upper, 'upper'),
+    };
   });
 }
 function optionalNumber(value: unknown, label: string): number | null {

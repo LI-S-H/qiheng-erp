@@ -117,5 +117,9 @@ forecast:
   task-deadline-seconds: ${FORECAST_TASK_DEADLINE_SECONDS:420}
   waiter-timeout-seconds: ${FORECAST_WAITER_TIMEOUT_SECONDS:420}
   waiter-limit: ${FORECAST_WAITER_LIMIT:1024}
-  queue-capacity: ${FORECAST_QUEUE_CAPACITY:8}
+  queue-capacity: ${FORECAST_QUEUE_CAPACITY:14}
   http-wait-timeout-ms: ${FORECAST_HTTP_WAIT_TIMEOUT_MS:450000}
+  # 分析智能体预测工具：同步等待上限和单次预测项上限。
+  # 工具先于任务截止返回；超时只结束本次等待，重试会复用同一任务。
+  ai-tool-timeout-seconds: ${FORECAST_AI_TOOL_TIMEOUT_SECONDS:300}
+  ai-tool-max-items: ${FORECAST_AI_TOOL_MAX_ITEMS:12}

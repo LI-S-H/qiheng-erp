@@ -59,6 +59,7 @@ class ForecastSandboxIT {
             assertThat(lightgbm.status()).isEqualTo("COMPLETED");
             assertThat(lightgbm.forecast()).hasSize(7);
             assertThat(lightgbm.backtest().sampleCount()).isEqualTo(3);
+            assertThat(lightgbm.backtest().residualStd()).isNotNull().hasSize(7).allMatch(value -> value != null);
             assertThat(lightgbm.parameters()).containsKey("lightgbmVersion");
 
             var minimumHistory = lightgbmHistory.subList(0, 29);

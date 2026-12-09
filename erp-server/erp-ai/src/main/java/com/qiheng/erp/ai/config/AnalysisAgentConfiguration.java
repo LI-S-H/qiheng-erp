@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import com.qiheng.erp.ai.experience.ExperienceTaskService;
+import com.qiheng.erp.ai.forecast.ForecastAnalysisTool;
 
 /** 配置独立数据分析智能体；暂不向主智能体注册。 */
 @Configuration(proxyBeanMethods = false)
@@ -65,13 +66,14 @@ public class AnalysisAgentConfiguration {
             BusinessGraphProvider businessGraph, ContextCompressionFactory compression,
             @Qualifier("analysisSkillRegistry") SkillRegistry skills,
             @Qualifier("analysisReadSkillFileTool") ReadSkillFileTool skillFileTool,
-            ExperienceTaskService experienceTasks, AnalysisSandboxPool sandboxPool) throws IOException {
+            ExperienceTaskService experienceTasks, AnalysisSandboxPool sandboxPool,
+            ForecastAnalysisTool forecastTool) throws IOException {
         String prompt = new ClassPathResource("prompts/analysis-agent.md")
                 .getContentAsString(StandardCharsets.UTF_8);
         AnalysisAgentService service = new AnalysisAgentService(model, tools, sandboxRuntime, prompt, traces, mapper,
                 sql.getIfAvailable(), datasets.getIfAvailable(), new ToolJsonInterceptor(mapper, publisher.getIfAvailable()),
                 datasetList.getIfAvailable(), results, datasetManager, resultStore, compression,
-                experienceInjection, experienceTools, skills, skillFileTool,
+                experienceInjection, experienceTools, skills, skillFileTool, forecastTool,
                 new BusinessGraphInterceptor(businessGraph));
         service.setExperienceTasks(experienceTasks);
         service.setSandboxPool(sandboxPool);

@@ -14,7 +14,7 @@ CREATE TABLE `demand_forecast_task` (
   `status` varchar(32) NOT NULL COMMENT '任务状态',
   `is_active` tinyint GENERATED ALWAYS AS (CASE WHEN `status` IN ('PENDING', 'RUNNING') THEN 1 ELSE 0 END) STORED COMMENT '活动标记',
   `result_json` longtext DEFAULT NULL COMMENT '预测、回测或错误结果',
-  `full_result_json` longtext DEFAULT NULL COMMENT '单对象预测完整结果，历史图表记录为空',
+  `full_result_json` longtext DEFAULT NULL COMMENT '历史遗留字段，服务不再读写',
   `deadline` datetime(3) NOT NULL COMMENT '任务截止时间',
   `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '创建时间',
   `started_at` datetime(3) DEFAULT NULL COMMENT '开始时间',

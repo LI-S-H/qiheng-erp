@@ -33,6 +33,7 @@ flowchart TB
             MainAgent["主智能体<br/>会话 / 任务编排"]
             Query["SQL Graph<br/>授权范围 / SQL 校验 / 只读执行"]
             Analysis["分析智能体<br/>数据集 / Python 分析"]
+            Forecast["系统预测服务<br/>日销量 / 参考区间"]
             Report["报告 / 产物<br/>会话轨迹 / 经验"]
             Skills["技能注册与按需加载<br/>shared / main / analysis"]
         end
@@ -46,7 +47,7 @@ flowchart TB
         SkillFiles["外部技能目录<br/>SKILL.md / 参考资料"]
         Files["数据集 / 分析文件"]
         Model["模型服务"]
-        Sandbox["Python 分析沙箱"]
+        Sandbox["Python 沙箱<br/>分析 / 预测"]
     end
 
     User --> Pages
@@ -69,6 +70,8 @@ flowchart TB
     Query -->|只读取数| MySQL
     Analysis --> Sandbox
     Analysis --> Files
+    Analysis --> Forecast
+    Forecast --> Sandbox
     MainAgent --> Model
     Analysis --> Model
     Report --> MySQL
@@ -80,11 +83,11 @@ flowchart TB
     classDef infra fill:#fff7e8,stroke:#d29b42,color:#543d18
     class Pages,Assistant,WebCommon frontend
     class Gateway,Security,Master,Orders,Warehouse,Overview backend
-    class MainAgent,Query,Analysis,Report,Skills agent
+    class MainAgent,Query,Analysis,Forecast,Report,Skills agent
     class MySQL,Redis,MQ,SkillFiles,Files,Model,Sandbox infra
 ```
 
-图中箭头概括主要组件协作，虚线表示按需使用或异步处理；实际调用路径因接口、任务和配置而异。后端各模块由 `erp-admin` 组装在同一个应用中，AI 的模型、技能和沙箱均需配置。
+图中箭头概括主要组件协作，虚线表示按需使用或异步处理；实际调用路径因接口、任务和配置而异。后端各模块由 `erp-admin` 组装在同一个应用中，AI 的模型、技能、分析沙箱和预测沙箱均需配置。
 
 前端使用 Vue 3、TypeScript、Vite、Pinia 和项目内组件。`erp-server` 是 Java 21、Spring Boot 3 多模块应用，由 `erp-admin` 启动：
 

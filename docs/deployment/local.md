@@ -56,6 +56,6 @@
    docker build -f deploy/docker/Dockerfile.ai-sandbox -t erp-ai-sandbox:local .
    ```
 
-   启用 AI 时，从 `erp-server` 目录启动可使用默认的 `./skills`；通用 Python 分析也使用该沙箱。镜像固定 `numpy 1.26.4`、`pandas 2.2.3`、`scipy 1.17.1`、`lightgbm 4.5.0`，LightGBM 预测依赖这些版本。已有业务库需检查预测结果表与任务表是否已按目标库升级方案建立，不要直接套用空库初始化脚本覆盖数据。
+   启用 AI 时，从 `erp-server` 目录启动可使用默认的 `./skills`；通用 Python 分析也使用该沙箱。镜像固定 `numpy 1.26.4`、`pandas 2.2.3`、`scipy 1.17.1`、`lightgbm 4.5.0`，LightGBM 预测依赖这些版本。已有业务库需确认 `demand_forecast_task` 结构已按目标版本建立；`full_result_json` 是历史遗留字段，当前服务不再读写，不需要为升级补列。不要直接套用空库初始化脚本覆盖数据。
 
 本指南不提供固定密码或实际服务器地址。启动成功仅表示进程可访问，不代表业务测试通过。

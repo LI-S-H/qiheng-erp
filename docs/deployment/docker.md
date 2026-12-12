@@ -168,9 +168,9 @@ sudo docker build -f deploy/docker/Dockerfile.ai-sandbox \
 
 分析智能体使用独立的双容器池（`erp.ai.python.analysis-pool-size=2`），与预测池隔离。镜像内固定分析用户 `analysis`（UID/GID 64100），构建时会检查占用；分析代码以该用户运行，任务结束清理进程和可写文件，清理无法确认时销毁并主动补回，不能把未确认干净的容器交给下一任务。每个后端实例各自维护池队列，不提供跨实例锁。
 
-预测等待链路超时从短到长为：任务截止与等待截止（默认 420s）< 服务端 HTTP 等待（450s）< 反向代理 `proxy_read_timeout`（600s）< 前端请求超时（660s）。调整任一配置时必须保持该顺序，否则会出现任务仍在执行但请求已断开。
+工作台预测等待链路超时从短到长为：任务截止与等待截止（默认 420s）< 服务端 HTTP 等待（450s）< 反向代理 `proxy_read_timeout`（600s）< 前端请求超时（660s）。分析智能体 `forecastDemand` 的工具等待默认 300s，会早于任务截止返回；超时只结束本次等待，任务继续执行，重试按计算指纹复用。调整任一配置时必须保持该顺序，否则会出现任务仍在执行但请求已断开。
 
-升级已有数据库时先用 `SHOW COLUMNS FROM demand_forecast_task LIKE 'full_result_json'` 检查字段：**仅在缺失时**执行 [demand_forecast_task_full_result.sql](../../erp-server/erp-ai/src/main/resources/db/demand_forecast_task_full_result.sql)；该脚本是 `ADD COLUMN`，重复执行会报字段重复。缺少 `full_result_json` 会让任务结果写入失败并最终等待超时，迁移完成后再启动新版本。
+`demand_forecast_task.full_result_json` 是历史版本遗留字段，当前服务不再读写。已有库保留原列即可，不需要为升级补列；只有回滚到旧版本且该列缺失时，才按 [demand_forecast_task_full_result.sql](../../erp-server/erp-ai/src/main/resources/db/demand_forecast_task_full_result.sql) 处理。
 
 ### 可选：启用 AI
 

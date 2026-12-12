@@ -12,6 +12,8 @@ flowchart LR
     READ --> DB[(MySQL)]
     MAIN --> ANALYSIS[AnalysisAgent]
     ANALYSIS --> DATA[数据集与 Python 分析]
+    ANALYSIS --> FORECAST[系统预测服务]
+    FORECAST --> PREDICT[预测沙箱]
     MAIN --> REPORT[报告工具与报告流程]
     MAIN --> DRAFT[单据人工确认（HITL）]
     DRAFT --> PURCHASE[采购单确认与业务接口]
@@ -29,6 +31,7 @@ flowchart LR
 - `MainAgentController`、`AiAssistantController` 和主智能体服务提供会话、任务及流式交互入口；前端页面与 API 在 `erp-web/src/modules/ai/`。
 - `SqlQueryTool` 将可信用户上下文和取数需求交给 `SqlGraphService`；相关组件包括 schema 获取、数据范围、SQL 守卫与只读执行器。具体允许的表、字段、SQL 语法和数据范围以代码及配置为准。
 - `AnalysisTool`、`AnalysisAgentService` 处理分析任务，可使用数据集、SQL 及 Python 工具；分析产物及文件有独立记录与存储。
+- `ForecastAnalysisTool` 以 `forecastDemand` 向分析智能体提供系统内商品、仓库的未来日销量；工具只做可信身份、参数、权限、等待和结果转换，预测算法、历史快照、任务登记与结果复用仍由现有预测服务完成。
 - 报告工具、报告流程及 `AiReportController` 负责报告生成、持久化和接口访问。报告结果应保留数据来源及限制，不能把模型结论当成业务事实的自动证明。
 - 会话、消息、数据集、分析结果、报告及执行轨迹使用 AI 相关表；文件和容器配置另见[部署说明](../deployment/README.md)。
 
@@ -130,7 +133,7 @@ flowchart TD
 
 | 技能名 | 主智能体侧 | 分析侧 |
 |---|---|---|
-| `demand` | 明确预测用途、范围和口径 | 需求预测方法及回测 |
+| `demand` | 明确预测用途、范围和口径 | 调用 `forecastDemand`；解释方法、区间与回测 |
 | `inventory-health` | 拆分周转、结构、库存风险等问题 | 库存健康指标及数据限制 |
 | `inventory-policy` | 确定补货策略问题与适用场景 | 安全库存、再订货点等参数计算 |
 | `replenishment` | 识别当前或未来缺口并组织分析 | 可用量、滚动余额和补货缺口计算 |
@@ -250,6 +253,8 @@ flowchart TD
 ## 分析智能体与 Python 工具
 
 [`AnalysisTool`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/analysis/AnalysisTool.java) 将一个分析目标、已确认的业务条件及可能存在的数据集引用交给分析服务。工具从服务端运行上下文取得可信身份和过程通道；分析智能体可按任务需要使用数据集、SQL 和 Python 相关工具，不要求主智能体先重复查询同一份数据。
+
+[`forecastDemand`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/forecast/ForecastAnalysisTool.java) 是分析智能体使用的系统预测工具：一次最多 12 个预测项，支持多个商品、仓库和算法，日粒度 1–90 天。工具调用现有预测服务并复用任务与结果，不直接调用沙箱，也不自行实现算法。返回逐项预测、95% 近似参考区间、回测和限制；区间为空表示不可用，不是零值。工具等待默认 300 秒，超时只结束本次等待，任务继续执行，重试按计算指纹复用。历史末尾缺少已确认销售出库时，结果会通过 `note` 提示预测按零处理、可能低估需求。权限沿用工作台或分析入口的现有组合，不另建预测权限。
 
 分析结果包括任务完成情况、摘要及相关数据集或分析结果引用；分析文件和结果有相应记录。结果是否能支撑结论取决于数据范围、是否截断、统计口径与执行结果。Python 沙箱、文件路径和容器等运行配置需要单独准备，入口存在并不等于沙箱在当前环境可用。
 

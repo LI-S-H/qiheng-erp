@@ -1,6 +1,10 @@
 # 模拟数据
 
-[demo-data-bundle.zip](demo-data-bundle.zip) 包含模拟数据 SQL、102 项规则检查、Redis 编号序列同步脚本和使用说明。数据仅供测试和演示，联系人、电话、地址和交易均为虚构数据。2026-12-05 已按 v3 销售连续化数据（包装商品按“组”销售）重新打包，数据截止 2026-12-04，旧包保留为 [demo-data-bundle-2026-11-22.zip](demo-data-bundle-2026-11-22.zip) 和 [demo-data-bundle-2026-11-20.zip](demo-data-bundle-2026-11-20.zip)。包内 `ai-demo/` 目录已按新数据重新生成 6 个真实会话，说明见 [ai-demo/README.md](ai-demo/README.md)。
+[demo-data-bundle.zip](demo-data-bundle.zip) 已更新为 2026-12-12 演示快照，业务数据截止 2026-12-11，与本次服务器导入包使用相同的数据。包含初始化 SQL、业务数据、7 个 AI 会话、95 条经验、2 条经验概览、136 个数据集、160 个分析结果以及 12 条预测任务。
+
+新包已在隔离空库完成导入及 AI 文件、业务引用检查。102 项业务检查有 101 项通过；供应商评分已由每日任务重算（200 家成功、0 家失败）；旧检查 SQL 的口径不同，仍显示 6 条差异，不能据此认定评分错误。旧版 Windows 导入工具遇到该差异会停止，详细导入顺序与限制见 [包说明](bundle-README.md)。数据集和结果有过期时间，演示前请核对。
+
+以下为历史生成和验证记录，数字对应当时版本。
 
 ## 2026-12-04 生成器 v3：销售连续性
 
@@ -55,6 +59,6 @@ v2 的销售出库按"客户随机购物篮"生成，单商品平均约 46 天�
 
 `ai-demo/` 目录提供 6 个真实 AI 会话，覆盖库存健康、补货、履约、退货、仓库库存分布和运营报告；同时包含 117 条已发布经验、2 条经验目录摘要、29 条业务图谱关系和会话引用的 125 个数据集与分析结果文件。6 个会话中有 3 个生成了正式报告。
 
-导入顺序：init 的 01/02/03 → 本包 `demo_data.sql` → `ai-demo/ai-demo-data.sql` → 复制 `ai-demo/files/` 到后端数据目录。详细说明见 [ai-demo/README.md](ai-demo/README.md)。
+导入顺序：init 的 01/02/03 → 本包 `demo_data.sql` → `ai-demo/ai-demo-data.sql` → 复制 `ai-demo/files/` 到后端数据目录。该批历史数据的说明以当时的归档为准；当前快照见 [ai-demo/README.md](ai-demo/README.md)。
 
-同一批数据已打进 [demo-data-bundle.zip](demo-data-bundle.zip) 的 `ai-demo/` 下，解压目录保留用于后续维护。
+以上为 2026-12-05 的历史记录；当前包和目录说明见文首。

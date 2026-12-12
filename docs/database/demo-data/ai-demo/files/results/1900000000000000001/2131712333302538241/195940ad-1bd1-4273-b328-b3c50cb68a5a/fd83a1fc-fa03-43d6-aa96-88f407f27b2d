@@ -1,0 +1,5 @@
+    return_type  有效单据数  明细行数  SKU数    申请金额元    执行金额元   未执行金额元   单均金额元  分母_同期出入库金额元  退货率pct
+   SALES_RETURN    175   175   154 13845.21  2030.67 11814.54   79.12  21328569.85  0.0649
+PURCHASE_RETURN     78    78    74 87823.87 23740.55 64083.32 1125.95  15343343.43  0.5724
+
+文件: ['returns_purchase_top_products.csv', 'returns_purchase_top_suppliers.csv', 'returns_qty_by_unit.csv', 'returns_reason_current.csv', 'returns_sales_top_customers.csv', 'returns_sales_top_products.csv', 'returns_status_current.csv', 'returns_summary_current.csv', 'returns_summary_current_v2.csv', 'returns_summary_two_windows.csv', 'returns_weekly.csv']

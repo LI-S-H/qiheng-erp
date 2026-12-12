@@ -1,0 +1,126 @@
+=== 本期汇总 ===
+                   单数  明细行  SKU      申请金额      执行金额   申请未执行金额     单均金额         分母金额  退货率pct
+return_type                                                                               
+PURCHASE_RETURN   78   78   74  87823.87  23740.55  64083.32  1125.95  21328569.85    0.41
+SALES_RETURN     175  175  154  13845.21   2030.67  11814.54    79.12  15343343.43    0.09
+
+=== 原因 ===
+     return_type      reason_code  单数       金额  金额占比pct  单数占比pct
+PURCHASE_RETURN    QUALITY_ISSUE  38 42462.36    48.35    48.72
+PURCHASE_RETURN          DAMAGED  10 16344.59    18.61    12.82
+PURCHASE_RETURN            OTHER  10 10724.51    12.21    12.82
+PURCHASE_RETURN   QUANTITY_ERROR   8  9810.88    11.17    10.26
+PURCHASE_RETURN    SPEC_MISMATCH   9  6268.93     7.14    11.54
+PURCHASE_RETURN       WRONG_ITEM   3  2212.60     2.52     3.85
+   SALES_RETURN NO_LONGER_NEEDED  49  4477.26    32.34    28.00
+   SALES_RETURN    QUALITY_ISSUE  35  2531.73    18.29    20.00
+   SALES_RETURN          DAMAGED  35  2508.65    18.12    20.00
+   SALES_RETURN       WRONG_ITEM  19  1381.24     9.98    10.86
+   SALES_RETURN    SPEC_MISMATCH   9  1138.28     8.22     5.14
+   SALES_RETURN            OTHER  14  1129.09     8.16     8.00
+   SALES_RETURN   QUANTITY_ERROR  14   678.96     4.90     8.00
+
+=== 销售退货产品Top10 ===
+ product_code         product_name unit_name   退货金额  退货数量  执行数量  单数  占比pct  累计占比pct
+     P000899 麦醇 葡萄酒量贩装 375ml/瓶×3装         组 570.96   1.0   0.0   1   4.12     4.12
+     P001236   味源 香辛料经济装 30g/瓶×3装         组 484.58   4.0   0.0   4   3.50     7.62
+     P001551  金穗 香辛料便携装 100g/瓶×2装         组 479.67   3.0   0.0   2   3.46    11.08
+     P001288 绿源 水果罐头量贩装 850g/罐×3装         组 381.13   2.0   0.0   2   2.75    13.83
+     P001152    鲜语 坚果优选 500g/袋×2装         组 371.92   4.0   1.0   1   2.69    16.52
+     P000980       简家 地图便携装 1套×3装         组 292.71   1.0   0.0   1   2.11    18.63
+     P000872    乐享 干果经典 500g/袋×3装         组 260.54   3.0   0.0   2   1.88    20.51
+     P000783   固力 日用工具家庭装 5件/套×3装         组 247.29   1.0   0.0   1   1.79    22.30
+     P001137  鲜果坊 新鲜水果经典 1kg/袋×3装         组 211.13   2.0   0.0   2   1.52    23.82
+     P001154   鲜汇 贝类升级款 400g/袋×3装         组 206.57   1.0   0.0   1   1.49    25.31
+
+=== 采购退货产品Top10 ===
+ product_code          product_name unit_name    退货金额  退货数量  执行数量  单数  占比pct  累计占比pct
+     P001210   麦醇 葡萄酒优选 375ml/瓶×2装         组 6157.05  15.0   6.0   1   7.01     7.01
+     P001307   牧原鲜 牛奶升级款 250ml×24盒         盒 6127.12 152.0   0.0   1   6.98    13.99
+     P001405   家净 金属清洁剂 500ml/瓶×3装         组 5608.04  47.0  11.0   2   6.39    20.38
+     P001211 醇香 啤酒便携装 500ml×12罐×3装         组 5260.05   9.0   0.0   1   5.99    26.37
+     P001487        乐享 肉干家庭装 80g/袋         袋 5121.20 140.0   0.0   2   5.83    32.20
+     P001298     优牧 奶酪精选 200g/盒×2装         组 3853.56  51.0  51.0   1   4.39    36.59
+     P001042  北雪 冰淇淋礼盒装 500ml/桶×3装         组 3002.25  25.0   0.0   1   3.42    40.01
+     P001343      北雪 华夫饼 800g/袋×3装         组 2820.30  17.0   0.0   1   3.21    43.22
+     P000523    绿源 新鲜水果精选 2kg/箱×2装         组 2670.80  55.0  55.0   1   3.04    46.26
+     P001409        家净 马桶刷便携装 2个/套         个 2412.72  54.0  37.0   1   2.75    49.01
+销售 SKU数=154 Top1=4.12% Top3=11.08% Top10=25.31% HHI=0.0127
+采购 SKU数=74 Top1=7.01% Top3=20.38% Top10=49.01% HHI=0.0330
+
+=== 采购退货供应商Top10 ===
+      party_name    退货金额  单数  SKU  占比pct  累计占比pct
+  福州源泰酒类供应链有限公司 6157.05   1    1   7.01     7.01
+     北京盛达乳业有限公司 6127.12   1    1   6.98    13.99
+  昆明源泰日用品商贸有限公司 6126.68   3    2   6.98    20.97
+  福州兴茂酒类供应链有限公司 5260.05   1    1   5.99    26.96
+   合肥天成商贸有限责任公司 5121.20   2    1   5.83    32.79
+  深圳泰和乳品供应链有限公司 4409.22   2    2   5.02    37.81
+  重庆恒泰水产供应链有限公司 3002.25   1    1   3.42    41.23
+   西安嘉禾冷链食品有限公司 2820.30   1    1   3.21    44.44
+上海正丰食品供应链有限责任公司 2670.80   1    1   3.04    47.48
+济南万隆乳品供应链有限责任公司 2620.70   3    3   2.98    50.46
+
+=== 销售退货客户Top10 ===
+   party_name   退货金额  单数  SKU  占比pct  累计占比pct
+郑州乐购酒店管理有限公司 682.58   6    5   4.93     4.93
+合肥万佳连锁超市有限公司 622.39   2    2   4.50     9.43
+ 北京聚福便利店有限公司 615.33   5    4   4.44    13.87
+济南好又鲜便利店有限公司 415.14   3    3   3.00    16.87
+郑州百汇餐饮管理有限公司 384.02   2    2   2.77    19.64
+ 武汉惠邻便利店有限公司 348.86   2    2   2.52    22.16
+宁波乐购餐饮管理有限公司 327.73   2    2   2.37    24.53
+西安乐购餐饮管理有限公司 285.27   3    3   2.06    26.59
+ 上海聚福便利店有限公司 275.57   3    3   1.99    28.58
+上海万佳餐饮管理有限公司 265.05   4    4   1.91    30.49
+供应商对象数=59 Top1=7.01% Top3=20.97% Top10=50.46% HHI=0.0358 单均=1125.95 单数>=5对象=0
+客户对象数=108 Top1=4.93% Top3=13.87% Top10=30.49% HHI=0.0172 单均=79.12 单数>=5对象=2
+
+=== 状态分布 ===
+     return_type           status  单数     申请金额    已执行金额  占总申请金额pct
+PURCHASE_RETURN         APPROVED   3  3871.44     0.00       4.35
+PURCHASE_RETURN        CANCELLED   2  1111.61    98.88       1.25
+PURCHASE_RETURN        COMPLETED   5  9421.64  9421.64      10.59
+PURCHASE_RETURN            DRAFT  32 21629.85     0.00      24.32
+PURCHASE_RETURN PARTIAL_EXECUTED  26 29723.27 14318.91      33.42
+PURCHASE_RETURN        SUBMITTED  12 23177.67     0.00      26.06
+   SALES_RETURN         APPROVED  42  3506.78     0.00      24.88
+   SALES_RETURN        CANCELLED   4   248.18     0.00       1.76
+   SALES_RETURN        COMPLETED  31  1937.69  1937.69      13.75
+   SALES_RETURN            DRAFT  55  4338.36     0.00      30.78
+   SALES_RETURN PARTIAL_EXECUTED   1   371.92    92.98       2.64
+   SALES_RETURN        SUBMITTED  46  3690.46     0.00      26.19
+
+=== 周趋势 ===
+                          单数                           金额             
+return_type PURCHASE_RETURN SALES_RETURN PURCHASE_RETURN SALES_RETURN
+week                                                                 
+2026-10-19              0.0          4.0            0.00       188.77
+2026-11-02              0.0          1.0            0.00       249.15
+2026-11-09              0.0          1.0            0.00        22.15
+2026-11-16             68.0        142.0        76794.14     10902.70
+2026-11-23              3.0          8.0         4443.29       520.47
+2026-11-30              2.0          3.0         3197.82       773.01
+2026-12-07              5.0         22.0         3388.62      1649.03
+
+=== 数量按单位（本期）===
+     return_type unit_name  SKU  申请数量  审核数量  执行数量
+PURCHASE_RETURN         个    1  54.0  54.0  37.0
+PURCHASE_RETURN         包    1  73.0  73.0   0.0
+PURCHASE_RETURN         瓶    8 296.0 107.0  58.0
+PURCHASE_RETURN         盒   12 363.0 134.0  69.0
+PURCHASE_RETURN         组   43 569.0 330.0 219.0
+PURCHASE_RETURN         袋    9 483.0 183.0 117.0
+   SALES_RETURN         件    1   1.0   1.0   0.0
+   SALES_RETURN         副    1   2.0   0.0   0.0
+   SALES_RETURN         包    1   1.0   0.0   0.0
+   SALES_RETURN         支    2   2.0   1.0   0.0
+   SALES_RETURN         杯    3   6.0   5.0   5.0
+   SALES_RETURN         瓶    9  18.0   8.0   1.0
+   SALES_RETURN         盒    7   8.0   4.0   4.0
+   SALES_RETURN         组  105 131.0  56.0  22.0
+   SALES_RETURN         罐    7   8.0   4.0   0.0
+   SALES_RETURN         袋   18  29.0  12.0   3.0
+
+含取消单数: {'PURCHASE_RETURN': 80, 'SALES_RETURN': 179}
+文件: ['returns_purchase_top_products.csv', 'returns_purchase_top_suppliers.csv', 'returns_qty_by_unit.csv', 'returns_reason_current.csv', 'returns_sales_top_customers.csv', 'returns_sales_top_products.csv', 'returns_status_current.csv', 'returns_summary_current.csv', 'returns_weekly.csv']

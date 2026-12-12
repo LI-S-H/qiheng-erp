@@ -22,13 +22,13 @@ BASE_DIR = pathlib.Path(__file__).resolve().parent
 DEFAULT_AI_DIR = BASE_DIR.parent / "ai-demo"
 
 EXPECTED = {
-    "ai_conversation": 6,
-    "ai_message": 119,
-    "ai_agent_trace": 1119,
-    "ai_dataset": 61,
-    "ai_analysis_result": 64,
-    "ai_report": 3,
-    "ai_agent_experience": 117,
+    "ai_conversation": 7,
+    "ai_message": 139,
+    "ai_agent_trace": 2201,
+    "ai_dataset": 136,
+    "ai_analysis_result": 160,
+    "ai_report": 5,
+    "ai_agent_experience": 95,
     "ai_agent_experience_summary": 2,
     "ai_data_table_relation": 29,
     "ai_agent_experience_task": 0,

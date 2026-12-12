@@ -1,0 +1,16 @@
+rows 213 213 400 213
+orders unique id 213 items order ids 213
+return_type {'SALES_RETURN': 213} deleted {0: 213}
+items per order: max 1 counts>1: 0
+order ids not in items 0 item order ids not in orders 0
+明细 req金额 与 total_amount 不一致行数: 0 最大差 0.0
+订单与明细关联: {'both': 213, 'left_only': 0, 'right_only': 0}
+订单 total_amount 与明细申请金额不一致笔数: 0
+订单合计(元) 16922.52 明细申请金额合计(元) 16922.52 明细total_amount合计(元) 16922.52
+状态分布 {'DRAFT': 55, 'COMPLETED': 54, 'SUBMITTED': 46, 'APPROVED': 42, 'CANCELLED': 15, 'PARTIAL_EXECUTED': 1}
+reason_code 原始取值 {'NO_LONGER_NEEDED': 63, 'DAMAGED': 44, 'QUALITY_ISSUE': 38, 'WRONG_ITEM': 24, 'QUANTITY_ERROR': 17, 'OTHER': 17, 'SPEC_MISMATCH': 10}
+den periods ['CURRENT_PERIOD', 'PREVIOUS_PERIOD'] den rows 400
+den total 分 各期: {'CURRENT_PERIOD': 5935162339.0, 'PREVIOUS_PERIOD': 6485881217.0}
+period min/max confirmed {('min_confirmed_at', 'min'): {'CURRENT_PERIOD': '2026-09-14T10:02:27', 'PREVIOUS_PERIOD': '2026-06-15T10:05:57'}, ('min_confirmed_at', 'max'): {'CURRENT_PERIOD': '2026-09-24T11:41:06', 'PREVIOUS_PERIOD': '2026-06-29T16:34:06'}, ('max_confirmed_at', 'min'): {'CURRENT_PERIOD': '2026-12-11T19:18:11', 'PREVIOUS_PERIOD': '2026-09-01T17:48:45'}, ('max_confirmed_at', 'max'): {'CURRENT_PERIOD': '2026-12-11T19:59:55', 'PREVIOUS_PERIOD': '2026-09-13T17:59:03'}}
+so matched ids 213 sales order status {'OUTBOUND_DONE': 213}
+o.source_order_id in so: 213

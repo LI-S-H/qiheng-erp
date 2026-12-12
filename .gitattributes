@@ -1,2 +1,4 @@
 # AI 演示快照与数据包按字节一致，避免 Git 自动转换换行。
 /docs/database/demo-data/ai-demo/** -text
+# 数据集和分析结果是按原始字节验证的快照，空格与换行均属于文件内容。
+/docs/database/demo-data/ai-demo/files/** -diff

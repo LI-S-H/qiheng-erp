@@ -1,0 +1,61 @@
+逐日创建单数（含取消）：
+return_type  PURCHASE_RETURN  SALES_RETURN
+d                                         
+2026-10-23                 0             1
+2026-10-24                 0             2
+2026-10-25                 0             1
+2026-10-26                 0             1
+2026-11-06                 1             0
+2026-11-08                 0             1
+2026-11-10                 1             1
+2026-11-19                 0             2
+2026-11-20                 1             0
+2026-11-21                 0             1
+2026-11-22                68           141
+2026-11-23                 0             3
+2026-11-25                 0             1
+2026-11-26                 2             3
+2026-11-27                 1             0
+2026-11-29                 0             1
+2026-11-30                 0             2
+2026-12-01                 2             0
+2026-12-02                 0             1
+2026-12-08                 0             1
+2026-12-09                 6            23
+
+本期创建日期范围: 2026-11-19 2026-12-09
+
+审核时间是否为空: 152 / 268
+
+processed_qty>0 的行数: 64
+按状态 processed 汇总: return_type      status          
+PURCHASE_RETURN  APPROVED              0.0
+                 CANCELLED             3.0
+                 COMPLETED           210.0
+                 DRAFT                 0.0
+                 PARTIAL_EXECUTED    290.0
+                 SUBMITTED             0.0
+SALES_RETURN     APPROVED              0.0
+                 CANCELLED             0.0
+                 COMPLETED            34.0
+                 DRAFT                 0.0
+                 PARTIAL_EXECUTED      1.0
+                 SUBMITTED             0.0
+
+采购退货 processed 数量按单位:
+unit_name
+个     37.0
+瓶     58.0
+盒     69.0
+组    222.0
+袋    117.0
+
+销售退货 processed 数量按单位:
+unit_name
+杯     5.0
+瓶     1.0
+盒     4.0
+组    22.0
+袋     3.0
+
+approved_qty>requested_qty 行数: 0  approved_qty=0但processed>0: 0

@@ -1,0 +1,47 @@
+=== A组Top10(缺货优先,逾期天数降序) ===
+       sales_no customer_name warehouse_name expected_delivery_date           status  lines  units_n  qty_progress  amt_progress  partial     pending_units  pending_amt  days_overdue  lines_short  lines_short_it margin_txt
+SO2026112100044  武汉福来社区团购有限公司         武汉江夏南仓             2026-11-23 PARTIAL_OUTBOUND      1        1      0.625000      0.625000     True               瓶 9      25974.0          19.0            0               0        NaN
+SO2026112200037  武汉家和酒店管理有限公司         武汉江夏南仓             2026-11-24 PARTIAL_OUTBOUND      8        2      0.631579      0.614146     True         组 10；袋 25     182002.0          18.0            0               0        NaN
+SO2026112100080   厦门邻里便利店有限公司         武汉江夏南仓             2026-11-24 PARTIAL_OUTBOUND      6        2      0.764706      0.740226     True          包 26；组 2     128111.0          18.0            0               0        NaN
+SO2026112200020   北京鲜达便利店有限公司         北京顺义北仓             2026-11-26 PARTIAL_OUTBOUND     12        3      0.669951      0.689949     True     盒 3；组 21；袋 43     393052.0          16.0            0               0        NaN
+SO2026112200092  广州悦享电子商务有限公司        广州白云分拨仓             2026-11-26 PARTIAL_OUTBOUND      5        2      0.651163      0.629697     True          件 1；组 14     178016.0          16.0            0               0        NaN
+SO2026112100105  成都百汇酒店管理有限公司         成都双流西仓             2026-11-26 PARTIAL_OUTBOUND     12        4      0.696721      0.717739     True 件 5；瓶 2；盒 15；组 15     167153.0          16.0            0               0        NaN
+SO2026112300041   上海聚福便利店有限公司        上海浦东中心仓             2026-11-26 PARTIAL_OUTBOUND     11        2      0.809160      0.822148     True          组 16；罐 9     120020.0          16.0            0               0        NaN
+SO2026111900098  宁波邻里电子商务有限公司         武汉江夏南仓             2026-11-26 PARTIAL_OUTBOUND      5        2      0.585366      0.592286     True          瓶 4；组 13      83256.0          16.0            0               0        NaN
+SO2026111900096  昆明优鲜社区团购有限公司         武汉江夏南仓             2026-11-26 PARTIAL_OUTBOUND      5        3      0.551020      0.600666     True      桶 6；盒 12；组 4      33241.0          16.0            0               0        NaN
+SO2026112200082  济南万佳酒店管理有限公司        上海浦东中心仓             2026-11-26 PARTIAL_OUTBOUND      1        1      0.500000      0.500000     True               组 4      18020.0          16.0            0               0        NaN
+
+=== B组Top10(缺货优先,交付日升序) ===
+       sales_no customer_name warehouse_name expected_delivery_date           status  lines  units_n  qty_progress  amt_progress  partial         pending_units  pending_amt  days_overdue  lines_short  lines_short_it margin_txt
+SO2026120700011 深圳好又鲜酒店管理有限公司        广州白云分拨仓             2026-12-12 PARTIAL_OUTBOUND     12        5      0.609589      0.597622     True 桶 21；瓶 5；盒 8；组 7；袋 16     254630.0           NaN            0               0        NaN
+SO2026120900050  深圳惠邻连锁超市有限公司        广州白云分拨仓             2026-12-12 PARTIAL_OUTBOUND      5        2      0.536364      0.547427     True             盒 41；组 10     146682.0           NaN            0               0        NaN
+SO2026120700108  西安鲜达连锁超市有限公司         武汉江夏南仓             2026-12-12 PARTIAL_OUTBOUND      5        3      0.592105      0.624928     True         个 17；瓶 2；组 12     107661.0           NaN            0               0        NaN
+SO2026120400116   青岛悦享便利店有限公司         武汉江夏南仓             2026-12-12 PARTIAL_OUTBOUND      3        1      0.636364      0.594536     True                   组 8      43662.0           NaN            0               0        NaN
+SO2026120700026  南京乐购电子商务有限公司         成都双流西仓             2026-12-13 PARTIAL_OUTBOUND      9        4      0.656250      0.666708     True      桶 7；组 17；罐 3；袋 6     298071.0           NaN            0               0        NaN
+SO2026120400119  南京盛客餐饮管理有限公司         北京顺义北仓             2026-12-13         APPROVED      1        1      0.000000      0.000000    False                   组 6     200736.0           NaN            0               0        NaN
+SO2026112300108  北京百汇社区团购有限公司        广州白云分拨仓             2026-12-13         APPROVED      1        1      0.000000      0.000000    False                  组 15     154635.0           NaN            0               0        NaN
+SO2026112900108  北京百汇电子商务有限公司         武汉江夏南仓             2026-12-13         APPROVED      1        1      0.000000      0.000000    False                  个 27      96363.0           NaN            0               0        NaN
+SO2026112500116   上海聚福便利店有限公司         北京顺义北仓             2026-12-13         APPROVED      1        1      0.000000      0.000000    False                  罐 36      68292.0           NaN            0               0        NaN
+SO2026113000108   苏州家和便利店有限公司        上海浦东中心仓             2026-12-13         APPROVED      1        1      0.000000      0.000000    False                   组 7      54250.0           NaN            0               0        NaN
+
+A组订单 101 缺货单 0 | B组订单 27 缺货单 0
+
+仓×组 订单一数/待出库金额:
+                   id        pending_amt          
+组排序            A_已逾期 B_未来7天       A_已逾期    B_未来7天
+warehouse_name                                   
+上海浦东中心仓           32      5   7324751.0  324278.0
+北京顺义北仓            25      4   4438087.0  537447.0
+广州白云分拨仓           13      8   2532665.0  957139.0
+成都双流西仓            17      5   2603889.0  893373.0
+武汉江夏南仓            14      5   1666379.0  438519.0
+
+状态:
+ 组排序     status          
+A_已逾期   PARTIAL_OUTBOUND    101
+B_未来7天  APPROVED             15
+        PARTIAL_OUTBOUND     12
+
+待出库金额(元): 217165.27 总订单金额(元): 575051.02
+明细行 831 含多单位订单数 99 单单位订单 29
+行级: 无缓冲(待发>=可用)行 120  有在途行 23  在途仍不足行 0

@@ -1,0 +1,66 @@
+package com.qiheng.erp.ai.infrastructure.persistence.entity;
+
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+import lombok.experimental.Accessors;
+
+import java.io.Serial;
+import java.io.Serializable;
+import java.time.LocalDateTime;
+
+/**
+ * <p>
+ * AI 长期经验表
+ * </p>
+ *
+ * <p>经验不绑定具体会话或任务，按智能体类型分类；{@code source_task_id} 指向提取该经验的
+ * 任务，用于防止同一任务重复提取。</p>
+ *
+ * @author Li
+ * @since 2026-10-15
+ */
+@Data
+@Accessors(chain = true)
+@TableName("ai_agent_experience")
+@Schema(name = "AiExperience", description = "AI 长期经验表")
+public class AiExperience implements Serializable {
+
+    @Serial
+    private static final long serialVersionUID = 1L;
+
+    @Schema(description = "经验 ID")
+    @TableId(value = "id", type = IdType.ASSIGN_ID)
+    private Long id;
+
+    @Schema(description = "智能体类型：MAIN / ANALYSIS / SQL_GENERATE / SQL_INSPECT")
+    @TableField("agent_type")
+    private String agentType;
+
+    @Schema(description = "经验正文，高度精简")
+    @TableField("experience_text")
+    private String experienceText;
+
+    @Schema(description = "来源任务 ID，用于防重复提取")
+    @TableField("source_task_id")
+    private String sourceTaskId;
+
+    @Schema(description = "状态：CANDIDATE、PUBLISHED、REVOKED")
+    @TableField("status")
+    private String status;
+
+    @Schema(description = "生效时间")
+    @TableField("effective_from")
+    private LocalDateTime effectiveFrom;
+
+    @Schema(description = "创建时间")
+    @TableField("create_time")
+    private LocalDateTime createTime;
+
+    @Schema(description = "更新时间")
+    @TableField("update_time")
+    private LocalDateTime updateTime;
+}

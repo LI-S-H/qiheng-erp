@@ -35,6 +35,22 @@ flowchart LR
 - 报告工具、报告流程及 `AiReportController` 负责报告生成、持久化和接口访问。报告结果应保留数据来源及限制，不能把模型结论当成业务事实的自动证明。
 - 会话、消息、数据集、分析结果、报告及执行轨迹使用 AI 相关表；文件和容器配置另见[部署说明](../deployment/README.md)。
 
+## 代码包结构
+
+`erp-ai` 按职责收口为 7 个一级包，新代码先判断属于哪一层，再放入对应能力或业务子包：
+
+| 包 | 职责 |
+|---|---|
+| `api` | HTTP/SSE 入口，按 `assistant`、`main`、`report`、`forecast` 分组 |
+| `agent` | 智能体编排：`runtime` 公共运行时，`main` 主智能体，`analysis` 分析智能体，`report` 报告智能体 |
+| `business` | 业务单据与业务能力：`conversation`、`order`（采购/销售/退货/确认）、`forecast` |
+| `capability` | 可复用能力：`sql`、`dataset`、`python`、`skill`、`experience`、`knowledge` |
+| `infrastructure` | 技术基础设施：`config`、`persistence`、`trace`、`cleanup` |
+| `shared` | 最底层共享：上下文、常量、文本工具、Schema/Query 模型、知识端口 |
+| `bootstrap` | 启动期任务，如定时经验、保留和清理任务 |
+
+依赖方向保持单向：`api` 和 `bootstrap` 可以依赖 `agent`、`business`、`capability`；`agent` 可以依赖 `business`、`capability`；`business` 和 `capability` 依赖 `infrastructure` 与 `shared`；`shared` 不反向依赖上层。订单确认通过 `shared.agent` 的运行恢复端口调用主智能体，避免业务包反向依赖智能体实现。
+
 ## 上下文压缩与经验
 
 - 主智能体配置接入上下文压缩。模型调用前，当消息历史超过配置阈值时，压缩钩子保留最近消息，将较早内容生成结构化摘要；摘要失败、截断或格式不合要求时保留原消息。压缩开关、阈值及摘要模型等配置见 `application-ai.yml`。
@@ -90,7 +106,7 @@ flowchart TD
     Dataset --> Agent[后续分析或回答]
 ```
 
-图示为职责顺序，不限定图内部每个节点的精确执行次数。[`SqlQueryTool`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/sql/tool/SqlQueryTool.java) 接收业务目标和数据需求；范围会实质影响结论时应先确认，单次调用提交一个查询需求。工具上下文提供用户、会话等可信信息，`SqlGraphService` 校验会话归属并启动独立查询。
+图示为职责顺序，不限定图内部每个节点的精确执行次数。[`SqlQueryTool`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/sql/SqlQueryTool.java) 接收业务目标和数据需求；范围会实质影响结论时应先确认，单次调用提交一个查询需求。工具上下文提供用户、会话等可信信息，`SqlGraphService` 校验会话归属并启动独立查询。
 
 取数要求区分完整范围和有限数量，例如“查询某时间段全部记录”与“列出前 10 条”具有不同语义。查询结果通过数据集引用及状态交给后续步骤；`PARTIAL` 或 `NEED_INFO` 代表需要处理限制或补充条件，不能直接表述成完整结果。
 
@@ -106,7 +122,7 @@ flowchart TD
 
 例如用户问“过去一个月销量最高的 10 个商品”，系统需要明确时间及销量口径，在授权范围内组织查询并返回限量结果。若问“过去一个月所有销售明细”，则需要考虑完整结果的行数限制；数据被截断时，不能将部分数据当成完整汇总。
 
-相关源码：[SQL 图服务](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/sql/graph/SqlGraphService.java)、[SQL 守卫](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/sql/guard/DruidSqlGuard.java)、[只读连接池](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/sql/pool/ReadOnlySqlPool.java)、[查询执行器](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/sql/execution/ReadOnlySqlExecutor.java)。
+相关源码：[SQL 图服务](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/sql/SqlGraphService.java)、[SQL 守卫](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/sql/DruidSqlGuard.java)、[只读连接池](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/sql/ReadOnlySqlPool.java)、[查询执行器](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/sql/ReadOnlySqlExecutor.java)。
 
 ## 业务技能加载与扩展
 
@@ -159,7 +175,7 @@ flowchart TD
 
 从 `erp-server` 目录启动时，默认 `./skills` 指向仓库的 `erp-server/skills`。Docker 运行镜像工作目录为 `/app`，Compose 将服务器技能目录只读挂载到 `/app/skills`；首次使用前需初始化服务器目录。目录、权限及手动部署步骤见 [Linux Docker 部署](../deployment/docker.md)。
 
-源码：[技能装配](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/config/SkillConfiguration.java)、[分组注册表](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/GroupSkillRegistry.java)、[技能索引](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/SkillIndexInterceptor.java)、[支持文件读取](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/skill/tool/ReadSkillFileTool.java)、[定时刷新](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/job/SkillRefreshJob.java)。
+源码：[技能装配](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/skill/config/SkillConfiguration.java)、[分组注册表](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/skill/GroupSkillRegistry.java)、[技能索引](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/skill/SkillIndexInterceptor.java)、[支持文件读取](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/capability/skill/ReadSkillFileTool.java)、[定时刷新](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/bootstrap/job/SkillRefreshJob.java)。
 
 ## 采购单、销售单与退货单操作与写操作
 
@@ -252,9 +268,9 @@ flowchart TD
 
 ## 分析智能体与 Python 工具
 
-[`AnalysisTool`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/analysis/AnalysisTool.java) 将一个分析目标、已确认的业务条件及可能存在的数据集引用交给分析服务。工具从服务端运行上下文取得可信身份和过程通道；分析智能体可按任务需要使用数据集、SQL 和 Python 相关工具，不要求主智能体先重复查询同一份数据。
+[`AnalysisTool`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/agent/analysis/AnalysisTool.java) 将一个分析目标、已确认的业务条件及可能存在的数据集引用交给分析服务。工具从服务端运行上下文取得可信身份和过程通道；分析智能体可按任务需要使用数据集、SQL 和 Python 相关工具，不要求主智能体先重复查询同一份数据。
 
-[`forecastDemand`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/forecast/ForecastAnalysisTool.java) 是分析智能体使用的系统预测工具：一次最多 12 个预测项，支持多个商品、仓库和算法，日粒度 1–90 天。工具调用现有预测服务并复用任务与结果，不直接调用沙箱，也不自行实现算法。返回逐项预测、95% 近似参考区间、回测和限制；区间为空表示不可用，不是零值。工具等待默认 300 秒，超时只结束本次等待，任务继续执行，重试按计算指纹复用。历史末尾缺少已确认销售出库时，结果会通过 `note` 提示预测按零处理、可能低估需求。权限沿用工作台或分析入口的现有组合，不另建预测权限。
+[`forecastDemand`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/business/forecast/tool/ForecastAnalysisTool.java) 是分析智能体使用的系统预测工具：一次最多 12 个预测项，支持多个商品、仓库和算法，日粒度 1–90 天。工具调用现有预测服务并复用任务与结果，不直接调用沙箱，也不自行实现算法。返回逐项预测、95% 近似参考区间、回测和限制；区间为空表示不可用，不是零值。工具等待默认 300 秒，超时只结束本次等待，任务继续执行，重试按计算指纹复用。历史末尾缺少已确认销售出库时，结果会通过 `note` 提示预测按零处理、可能低估需求。权限沿用工作台或分析入口的现有组合，不另建预测权限。
 
 分析结果包括任务完成情况、摘要及相关数据集或分析结果引用；分析文件和结果有相应记录。结果是否能支撑结论取决于数据范围、是否截断、统计口径与执行结果。Python 沙箱、文件路径和容器等运行配置需要单独准备，入口存在并不等于沙箱在当前环境可用。
 
@@ -278,7 +294,7 @@ flowchart TD
 
 提取阶段按任务插入经验并记录 `source_task_id`；合并阶段在事务内锁定并核对当前有效集，物理删除旧经验后批量插入合并结果。经验表不使用逻辑删除，合并结果也不记录来源任务编号，因此经验编号会在每次合并后变化。
 
-[`AiExperienceJob`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/job/AiExperienceJob.java) 的运行受开关和定时配置控制，代码中的默认调度表达式可由配置覆盖。经验是一种辅助上下文，不能取代当前数据库、权限或业务规则的实时检查。
+[`AiExperienceJob`](../../erp-server/erp-ai/src/main/java/com/qiheng/erp/ai/bootstrap/job/AiExperienceJob.java) 的运行受开关和定时配置控制，代码中的默认调度表达式可由配置覆盖。经验是一种辅助上下文，不能取代当前数据库、权限或业务规则的实时检查。
 
 ## 验证与排查路径
 

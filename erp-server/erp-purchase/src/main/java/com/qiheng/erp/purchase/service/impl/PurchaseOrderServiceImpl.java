@@ -7,13 +7,21 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.github.yulichang.wrapper.MPJLambdaWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.common.event.dashboard.DashboardTrendInvalidatedEvent;
 import com.qiheng.erp.common.event.dashboard.DashboardTrendMetric;
 import com.qiheng.erp.common.exception.BizException;
 import com.qiheng.erp.common.exception.ErrorCode;
+import com.qiheng.erp.common.operation.BizOperationReceiptStore;
+import com.qiheng.erp.common.operation.BusinessOperationTypes;
+import com.qiheng.erp.common.operation.entity.BizOperationReceipt;
 import com.qiheng.erp.common.util.BillNoGenerator;
 import com.qiheng.erp.common.util.IdUtil;
 import com.qiheng.erp.common.util.QtyUtil;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.LinkedHashMap;
 import com.qiheng.erp.common.result.PageResult;
 import com.qiheng.erp.product.domain.entity.Product;
 import com.qiheng.erp.product.mapper.ProductMapper;
@@ -46,6 +54,7 @@ import com.qiheng.erp.purchase.service.IPurchaseOrderService;
 import com.qiheng.erp.purchase.domain.supplierscore.enums.TriggerType;
 import com.qiheng.erp.purchase.domain.supplierscore.mq.SupplierScoreEventTrigger;
 import com.qiheng.erp.purchase.service.support.ScoreRecalcPendingService;
+import com.qiheng.erp.purchase.service.support.PurchaseOrderRequestFingerprint;
 import com.qiheng.erp.security.context.UserContext;
 import com.qiheng.erp.security.domain.dto.LoginUser;
 import com.qiheng.erp.warehouse.domain.common.enums.EntryMode;
@@ -121,6 +130,10 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
     private ApplicationEventPublisher applicationEventPublisher;
     @Autowired
     private ObjectProvider<ScoreRecalcPendingService> scorePendingServiceProvider;
+    @Autowired
+    private BizOperationReceiptStore operationReceiptStore;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     /**
      * 采购订单分页查询
@@ -265,25 +278,228 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
         }
     }
     /**
-     * 新增采购订单草稿
+     * 新增采购订单草稿。
+     *
+     * <p>未携带幂等标识时保持原行为；携带时先按“用户 + 操作类型 + 幂等键”查询回执，
+     * 首次成功创建在同一事务内写入回执占位并回填真实结果，重复请求直接返回已有采购单。
+     * 唯一键冲突在事务外层重新查询已提交回执，避免在同一事务快照内读不到结果。</p>
+     *
      * @param dto 新增采购订单请求DTO
      * @return 采购订单详情VO
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public PurchaseOrderDetailVo createDraft(PurchaseOrderCreateDto dto) {
+        String idempotencyKey = normalizeIdempotencyKey(dto.getIdempotencyKey());
+        if (idempotencyKey != null && idempotencyKey.startsWith(
+                BusinessOperationTypes.PURCHASE_ORDER_CREATE + ":")) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "该幂等标识仅供系统确认操作使用");
+        }
+        return createDraftInternal(dto, idempotencyKey);
+    }
+
+    /**
+     * AI 人工确认内部入口：只接受系统确认命名空间的幂等键。
+     *
+     * @param dto 采购创建参数
+     * @return 采购订单详情VO
+     */
+    @Override
+    public PurchaseOrderDetailVo createDraftFromConfirmation(PurchaseOrderCreateDto dto) {
+        String idempotencyKey = normalizeIdempotencyKey(dto.getIdempotencyKey());
+        if (idempotencyKey == null || !idempotencyKey.startsWith(
+                BusinessOperationTypes.PURCHASE_ORDER_CREATE + ":")) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购确认幂等标识不正确");
+        }
+        return createDraftInternal(dto, idempotencyKey);
+    }
+
+    /** 幂等创建公共入口：未带幂等键时保持普通创建行为。 */
+    private PurchaseOrderDetailVo createDraftInternal(PurchaseOrderCreateDto dto, String idempotencyKey) {
+        if (idempotencyKey == null) {
+            return inTransaction(() -> doCreateDraft(dto));
+        }
+        long userId = UserContext.requireCurrentUser().getUserId();
+        String requestHash = requestHash(dto);
+        BizOperationReceipt existing = operationReceiptStore.find(
+                userId, BusinessOperationTypes.PURCHASE_ORDER_CREATE, idempotencyKey);
+        if (existing != null) {
+            return reuseReceipt(existing, requestHash);
+        }
+        try {
+            return inTransaction(() -> createWithReceipt(dto, userId, idempotencyKey, requestHash));
+        } catch (DuplicateKeyException error) {
+            if (!operationReceiptStore.isReceiptConflict(error)) {
+                throw error;
+            }
+            BizOperationReceipt winner = operationReceiptStore.find(
+                    userId, BusinessOperationTypes.PURCHASE_ORDER_CREATE, idempotencyKey);
+            if (winner == null) {
+                throw new BizException(ErrorCode.OPERATION_IN_PROGRESS.getCode(), "采购单正在创建，请稍后重试");
+            }
+            return reuseReceipt(winner, requestHash);
+        }
+    }
+
+    /** 事务模板封装，保证业务失败和回执占位一起回滚。 */
+    private <T> T inTransaction(java.util.function.Supplier<T> action) {
+        return new TransactionTemplate(transactionManager).execute(status -> action.get());
+    }
+
+    /** 首次幂等创建：占位回执、创建采购单、回填结果在同一事务内完成。 */
+    private PurchaseOrderDetailVo createWithReceipt(PurchaseOrderCreateDto dto, long userId,
+                                                    String idempotencyKey, String requestHash) {
+        BizOperationReceipt placeholder = new BizOperationReceipt()
+                .setUserId(userId)
+                .setOperationType(BusinessOperationTypes.PURCHASE_ORDER_CREATE)
+                .setOperationKey(idempotencyKey)
+                .setRequestHash(requestHash);
+        operationReceiptStore.insertPlaceholder(placeholder);
+        PurchaseOrderDetailVo detail = doCreateDraft(dto);
+        operationReceiptStore.complete(placeholder.getId(),
+                String.valueOf(detail.getPurchaseOrderId()), detail.getPurchaseNo(),
+                executionResultJson(detail));
+        return detail;
+    }
+
+    /** 幂等命中：参数一致返回原采购单，参数不一致拒绝，避免混淆两次不同操作。 */
+    private PurchaseOrderDetailVo reuseReceipt(BizOperationReceipt receipt, String requestHash) {
+        if (!receipt.getRequestHash().equals(requestHash)) {
+            throw new BizException(ErrorCode.DATA_DUPLICATE.getCode(), "同一幂等标识已用于不同的采购参数");
+        }
+        Long orderId = IdUtil.parseRequiredLongId(receipt.getBusinessId(), "采购单ID");
+        return getDetail(orderId);
+    }
+
+    /** 空字符串视同未携带幂等标识。 */
+    private String normalizeIdempotencyKey(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String key = value.trim();
+        if (key.length() > 128) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "幂等标识最长128个字符");
+        }
+        return key;
+    }
+
+    /** 业务参数指纹；与 AI 确认模块共用同一归一化实现。 */
+    private String requestHash(PurchaseOrderCreateDto dto) {
+        return PurchaseOrderRequestFingerprint.sha256(dto);
+    }
+
+    /** 保存实际落库结果与业务参数快照，供 AI 恢复与幂等查询使用。 */
+    private String executionResultJson(PurchaseOrderDetailVo detail) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("purchaseOrderId", String.valueOf(detail.getPurchaseOrderId()));
+        result.put("purchaseNo", detail.getPurchaseNo());
+        result.put("orderStatus", detail.getStatus());
+        Map<String, Object> finalParams = new LinkedHashMap<>();
+        finalParams.put("supplierId", String.valueOf(detail.getSupplierId()));
+        finalParams.put("warehouseId", String.valueOf(detail.getWarehouseId()));
+        finalParams.put("expectedArrivalDate",
+                detail.getExpectedArrivalDate() == null ? null : detail.getExpectedArrivalDate().toString());
+        finalParams.put("remark", textOrNull(detail.getRemark()));
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (detail.getItems() != null) {
+            for (PurchaseOrderItemVo item : detail.getItems()) {
+                Map<String, Object> line = new LinkedHashMap<>();
+                line.put("productId", String.valueOf(item.getProductId()));
+                line.put("quantity", item.getQuantity());
+                line.put("unitPrice", item.getUnitPrice());
+                if (item.isMatchesLatestPrice()) {
+                    line.put("matchesLatestPrice", true);
+                }
+                line.put("remark", textOrNull(item.getRemark()));
+                items.add(line);
+            }
+        }
+        finalParams.put("items", items);
+        result.put("finalParams", finalParams);
+        try {
+            return new ObjectMapper().writeValueAsString(result);
+        } catch (Exception error) {
+            throw new IllegalStateException("采购创建结果序列化失败", error);
+        }
+    }
+
+    /** 空备注统一为 null，便于 AI 参数比较。 */
+    private String textOrNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /**
+     * 创建请求业务校验：服务层兜底，确保 AI 内部入口不依赖 Controller 的 Bean Validation。
+     *
+     * @param dto 采购创建参数
+     */
+    private void validateCreateRequest(PurchaseOrderCreateDto dto) {
+        if (dto == null) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购参数不能为空");
+        }
+        if (StrUtil.isBlank(dto.getSupplierId())) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "供应商ID不能为空");
+        }
+        if (StrUtil.isBlank(dto.getWarehouseId())) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "入库仓库ID不能为空");
+        }
+        if (dto.getRemark() != null && dto.getRemark().length() > 500) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "备注最长500个字符");
+        }
+        if (dto.getItems() == null || dto.getItems().isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购明细不能为空");
+        }
+        for (PurchaseOrderItemDto item : dto.getItems()) {
+            if (item == null) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购明细不能为空");
+            }
+            if (StrUtil.isBlank(item.getSupplierProductId())) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "供应商供货产品ID不能为空");
+            }
+            if (StrUtil.isBlank(item.getProductId())) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "产品ID不能为空");
+            }
+            if (item.getQuantityPrecision() == null || item.getQuantityPrecision() < 0
+                    || item.getQuantityPrecision() > 2) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "数量精度不合法");
+            }
+            if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购数量必须大于0");
+            }
+            if (item.getUnitPrice() == null || item.getUnitPrice().compareTo(BigDecimal.ZERO) < 0) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购单价不能小于0");
+            }
+            if (item.getUnitPrice().stripTrailingZeros().scale() > 2) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "采购单价最多保留2位小数");
+            }
+            if (item.getRemark() != null && item.getRemark().length() > 500) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "明细备注最长500个字符");
+            }
+        }
+    }
+
+    /**
+     * 原采购单草稿创建逻辑；调用方负责事务边界。
+     */
+    private PurchaseOrderDetailVo doCreateDraft(PurchaseOrderCreateDto dto) {
+        validateExpectedArrivalDate(dto.getExpectedArrivalDate());
+        validateCreateRequest(dto);
         Long supplierId = IdUtil.parseRequiredLongId(dto.getSupplierId(), "供应商ID");
         Long warehouseId = IdUtil.parseRequiredLongId(dto.getWarehouseId(), "仓库ID");
-        validateExpectedArrivalDate(dto.getExpectedArrivalDate());
         // 查询供应商快照
         Supplier supplier = supplierMapper.selectById(supplierId);
         if (supplier == null) {
             throw new BizException(ErrorCode.DATA_NOT_FOUND.getCode(), "供应商不存在");
         }
+        if (!Integer.valueOf(1).equals(supplier.getStatus())) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "供应商已停用");
+        }
         // 查询仓库快照
         Warehouse warehouse = warehouseMapper.selectById(warehouseId);
         if (warehouse == null) {
             throw new BizException(ErrorCode.DATA_NOT_FOUND.getCode(), "仓库不存在");
+        }
+        if (!Integer.valueOf(1).equals(warehouse.getStatus())) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "仓库已停用");
         }
         // 批量查询产品快照，避免循环查库
         List<Long> productIds = dto.getItems().stream()
@@ -291,6 +507,24 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
                 .toList();
         Map<Long, Product> productMap = productMapper.selectByIds(productIds).stream()
                 .collect(Collectors.toMap(Product::getId, p -> p));
+        // 批量校验供货关系：必须存在、启用、属于当前供应商且与产品匹配。
+        Map<Long, Long> supplierProductToProduct = new LinkedHashMap<>();
+        for (PurchaseOrderItemDto itemDto : dto.getItems()) {
+            Long supplierProductId = IdUtil.parseRequiredLongId(itemDto.getSupplierProductId(), "供应商供货产品ID");
+            Long productId = IdUtil.parseRequiredLongId(itemDto.getProductId(), "产品ID");
+            Product product = productMap.get(productId);
+            if (product == null) {
+                throw new BizException(ErrorCode.DATA_NOT_FOUND.getCode(), "产品不存在: " + productId);
+            }
+            if (!Integer.valueOf(1).equals(product.getStatus())) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "产品已停用: " + productId);
+            }
+            validateQuantityPrecision(itemDto, product.getQuantityPrecision());
+            if (supplierProductToProduct.put(supplierProductId, productId) != null) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "同一供货关系不能重复添加: " + supplierProductId);
+            }
+        }
+        Map<Long, SupplierProduct> relations = validateSupplierProductRelations(supplierId, supplierProductToProduct, true);
         // 获取当前登录用户
         LoginUser loginUser = UserContext.requireCurrentUser();
         // 生成采购单号。Mapper 聚合查询包含逻辑删除记录，避免 Redis 重建后碰撞唯一单号。
@@ -301,10 +535,6 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
         for (PurchaseOrderItemDto itemDto : dto.getItems()) {
             Long productId = IdUtil.parseRequiredLongId(itemDto.getProductId(), "产品ID");
             Product product = productMap.get(productId);
-            if (product == null) {
-                throw new BizException(ErrorCode.DATA_NOT_FOUND.getCode(), "产品不存在: " + itemDto.getProductId());
-            }
-            validateQuantityPrecision(itemDto, product.getQuantityPrecision());
             BigDecimal unitPrice = itemDto.getUnitPrice();
             BigDecimal lineAmount = itemDto.getQuantity().multiply(unitPrice)
                     .setScale(2, RoundingMode.HALF_UP);
@@ -345,7 +575,16 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
         // 回填明细的订单ID并批量插入
         items.forEach(item -> item.setPurchaseOrderId(order.getId()));
         purchaseOrderItemService.saveBatch(items);
-        return getDetail(order.getId());
+        PurchaseOrderDetailVo detail = getDetail(order.getId());
+        // 比较创建时已校验的供货价，恢复时不再查询可能已变化的最新价。
+        for (PurchaseOrderItemVo line : detail.getItems()) {
+            SupplierProduct relation = relations.get(line.getSupplierProductId());
+            if (relation != null && relation.getLatestPurchasePrice() != null) {
+                line.setMatchesLatestPrice(line.getUnitPrice().compareTo(
+                        QtyUtil.toDecimal(relation.getLatestPurchasePrice())) == 0);
+            }
+        }
+        return detail;
     }
 
     /**
@@ -930,6 +1169,17 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
      * @param supplierProductToProduct 供货关系ID到产品ID的映射
      */
     private void validateSupplierProductRelations(Long supplierId, Map<Long, Long> supplierProductToProduct) {
+        validateSupplierProductRelations(supplierId, supplierProductToProduct, false);
+    }
+
+    /**
+     * 校验供货关系：存在、属于当前供应商且与产品匹配；创建时额外要求处于启用状态。
+     *
+     * @param requireEnabled 是否要求供货关系当前处于启用状态
+     * @return 按供货关系 ID 索引的已校验记录
+     */
+    private Map<Long, SupplierProduct> validateSupplierProductRelations(Long supplierId,
+            Map<Long, Long> supplierProductToProduct, boolean requireEnabled) {
         // 校验供货关系存在
         List<SupplierProduct> supplierProducts = supplierProductMapper.selectByIds(supplierProductToProduct.keySet());
         Map<Long, SupplierProduct> spMap = supplierProducts.stream()
@@ -947,7 +1197,11 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
             if (!sp.getProductId().equals(productId)) {
                 throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "供货关系与产品不匹配: " + spId);
             }
+            if (requireEnabled && (sp.getStatus() == null || sp.getStatus() != 1)) {
+                throw new BizException(ErrorCode.PARAM_ERROR.getCode(), "供货关系已停用: " + spId);
+            }
         }
+        return spMap;
     }
 
     /**

@@ -30,6 +30,8 @@ import com.qiheng.erp.ai.business.order.purchase.PurchaseOrderDraftTool;
 import com.qiheng.erp.ai.business.order.purchase.UpdatePurchaseOrderDraftTool;
 import com.qiheng.erp.ai.business.order.confirmation.OrderConfirmationService;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseOrderConfirmationStrategy;
+import com.qiheng.erp.common.operation.BizOperationReceiptStore;
+import com.qiheng.erp.purchase.service.IPurchaseOrderService;
 import com.qiheng.erp.ai.business.order.returnorder.ReturnOrderConfirmationStrategy;
 import com.qiheng.erp.ai.business.order.sales.SalesOrderConfirmationStrategy;
 import com.qiheng.erp.ai.business.order.returnorder.CancelReturnOrderTool;
@@ -249,10 +251,12 @@ public class MainAgentConfiguration {
                                                             MainAgentService runs,
                                                             AiConversationMapper conversations,
                                                             LoginUserService users, ObjectMapper mapper,
-                                                            ConversationMessageStore messages) {
+                                                            ConversationMessageStore messages,
+                                                            BizOperationReceiptStore operationReceipts,
+                                                            IPurchaseOrderService purchaseOrders) {
         return new OrderConfirmationService(mainAgent, saver, runs, conversations, users, mapper, messages,
                 List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy(),
-                new ReturnOrderConfirmationStrategy()));
+                new ReturnOrderConfirmationStrategy()), operationReceipts, purchaseOrders);
     }
 
     /**
@@ -273,8 +277,10 @@ public class MainAgentConfiguration {
                                              LoginUserService users, ConversationExecutionLock locks,
                                              ConversationMessageStore messages, ObjectMapper mapper,
                                              AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
-                                             ExperienceTaskService experienceTasks) {
-        return new MainAgentService(mainAgent, saver, conversations, users, locks, messages, mapper, traceMapper, returnOrders, experienceTasks);
+                                             ExperienceTaskService experienceTasks,
+                                             BizOperationReceiptStore operationReceipts) {
+        return new MainAgentService(mainAgent, saver, conversations, users, locks, messages, mapper, traceMapper,
+                returnOrders, experienceTasks, operationReceipts);
     }
 
     /**

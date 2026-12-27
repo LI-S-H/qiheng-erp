@@ -28,6 +28,11 @@
             <groupId>com.qiheng</groupId>
             <artifactId>erp-return</artifactId>
         </dependency>
+        <!-- AI 人工确认创建采购单时调用采购模块的幂等创建服务 -->
+        <dependency>
+            <groupId>com.qiheng</groupId>
+            <artifactId>erp-purchase</artifactId>
+        </dependency>
 
         <!-- Spring AI OpenAI 兼容协议(用于 DeepSeek / 后续豆包等) -->
         <dependency>

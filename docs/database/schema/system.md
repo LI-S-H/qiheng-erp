@@ -153,3 +153,26 @@
 - ``KEY `idx_system_exception_status_severity` (`status`,`severity`,`occurred_at`)``
 - ``KEY `idx_system_exception_type_status` (`exception_type`,`status`)``
 - ``KEY `idx_system_exception_source` (`source_module`,`source_no`)``
+
+## `biz_operation_receipt`
+
+表用途：通用业务操作执行回执；同一用户、操作类型和幂等键只允许成功执行一次，业务数据与回执在同一事务提交。
+
+| 字段 | 类型 | 允许 NULL | 默认值 / 自动生成 | 字段说明 |
+|---|---|---|---|---|
+| `id` | `bigint` | 否 | — | 回执 ID，MyBatis-Plus ASSIGN_ID |
+| `user_id` | `bigint` | 否 | — | 操作用户 ID |
+| `operation_type` | `varchar(32)` | 否 | — | 操作类型，例如 `PURCHASE_ORDER_CREATE` |
+| `operation_key` | `varchar(128)` | 否 | — | 幂等键，区分大小写 |
+| `request_hash` | `char(64)` | 否 | — | 业务参数归一化后的 SHA-256 指纹 |
+| `business_id` | `varchar(64)` | 是 | NULL | 业务主键，例如采购单 ID |
+| `business_no` | `varchar(64)` | 是 | NULL | 业务单号，例如采购单号 |
+| `execution_result` | `json` | 是 | NULL | 实际执行结果快照，包含业务参数快照 |
+| `create_time` | `datetime(6)` | 否 | CURRENT_TIMESTAMP(6) | 创建时间 |
+| `update_time` | `datetime(6)` | 否 | CURRENT_TIMESTAMP(6) / ON UPDATE CURRENT_TIMESTAMP(6) | 更新时间 |
+
+索引与约束：
+
+- ``PRIMARY KEY (`id`)``
+- ``UNIQUE KEY `uk_biz_operation_receipt` (`user_id`,`operation_type`,`operation_key`)``
+- ``KEY `idx_biz_operation_receipt_business` (`operation_type`,`business_id`)``

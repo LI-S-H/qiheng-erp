@@ -2,6 +2,7 @@ package com.qiheng.erp.ai.agent.main;
 
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiConversation;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
 import com.qiheng.erp.ai.business.conversation.ConversationExecutionLock;
@@ -320,6 +321,42 @@ class MainAgentServiceTest {
         verify(lock).tryLockAsync(anyLong());
         verify(agent).stream(anyMap(), any(RunnableConfig.class));
         verify(lock).unlockAsync(anyLong());
+    }
+
+    @Test
+    void confirmationRetriesStreamConstructionOnlyBeforeSubscription() throws Exception {
+        var conversations = mock(AiConversationMapper.class);
+        when(conversations.selectOwned(101L, 1L)).thenReturn(new AiConversation());
+        var users = mock(LoginUserService.class);
+        var user = new LoginUser();
+        user.setPermissionCodes(List.of("ai:assistant:use"));
+        when(users.findByUserId(1L)).thenReturn(user);
+        var locks = mock(ConversationExecutionLock.class);
+        var lock = mock(RLock.class);
+        when(locks.of(101)).thenReturn(lock);
+        when(lock.tryLockAsync(anyLong())).thenReturn(new CompletableFutureWrapper<>(true));
+        when(lock.unlockAsync(anyLong())).thenReturn(new CompletableFutureWrapper<>((Void) null));
+        var saver = mock(RedisSaver.class);
+        var checkpoint = mock(Checkpoint.class);
+        when(saver.get(any(RunnableConfig.class))).thenReturn(Optional.of(checkpoint));
+        var agent = mock(ReactAgent.class);
+        var end = endOutput();
+        when(agent.stream(anyMap(), any(RunnableConfig.class)))
+                .thenThrow(new IllegalStateException("首次创建流失败"))
+                .thenReturn(Flux.just(end))
+                .thenReturn(Flux.error(new IllegalStateException("已开始运行")));
+        var service = new MainAgentService(agent, saver, conversations, users, locks,
+                mock(ConversationMessageStore.class), new ObjectMapper(), mock(AiAgentTraceMapper.class));
+
+        var first = service.acquireConfirmationLease(1, 101, "first");
+        first.startRun().blockLast();
+        verify(lock).unlockAsync(anyLong());
+        verify(agent, times(2)).stream(anyMap(), any(RunnableConfig.class));
+
+        var second = service.acquireConfirmationLease(1, 101, "second");
+        assertThatThrownBy(() -> second.startRun().blockLast()).hasMessage("已开始运行");
+        verify(agent, times(3)).stream(anyMap(), any(RunnableConfig.class));
+        verify(lock, times(2)).unlockAsync(anyLong());
     }
 
     @Test

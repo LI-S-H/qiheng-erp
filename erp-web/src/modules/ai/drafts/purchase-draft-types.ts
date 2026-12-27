@@ -57,6 +57,63 @@ export type PurchaseDraftReceipt =
   | { status: 'failed'; orderNo?: string; purchaseOrderId?: string; error: string; finalParams?: PurchaseDraftHeader }
   | { status: 'rejected'; orderNo?: string; purchaseOrderId?: string; reasons: string[]; suggestion: string };
 
+/** 采购创建确认参数：包含所选供货关系和数量精度，供后端直接校验并落库。 */
+export interface PurchaseDraftConfirmParams {
+  supplierId: string;
+  warehouseId: string;
+  expectedArrivalDate: string | null;
+  remark: string | null;
+  items: {
+    supplierProductId: string;
+    productId: string;
+    quantityPrecision: number;
+    quantity: number;
+    unitPrice: number | null;
+    remark: string | null;
+  }[];
+}
+
+/** 采购创建确认请求：前端只提交用户决定和最终参数，创建与幂等由后端完成。 */
+export interface PurchaseDraftConfirmRequest {
+  decision: 'APPROVE' | 'REJECT';
+  userNote?: string;
+  params?: PurchaseDraftConfirmParams;
+  reasons?: string[];
+  suggestion?: string;
+}
+
+/** 采购创建确认结果编码。 */
+export type PurchaseDraftConfirmOutcome =
+  | 'CONFIRMED'
+  | 'REJECTED'
+  | 'FAILED_REPORTED'
+  | 'ALREADY_CONFIRMED'
+  | 'BUSINESS_CREATED_CONFIRMATION_PENDING'
+  | 'PROCESSING'
+  | 'RESULT_UNKNOWN';
+
+/** 采购创建确认接口响应。 */
+export interface PurchaseDraftConfirmResponse {
+  outcome: PurchaseDraftConfirmOutcome;
+  confirmationStatus: string;
+  alreadyResolved: boolean;
+  purchaseOrderId: string | null;
+  orderNo: string | null;
+  orderStatus: string | null;
+  message: string;
+}
+
+/** 采购草稿业务执行与 AI 确认状态。 */
+export interface PurchaseDraftExecution {
+  executed: boolean;
+  confirmationStatus: 'PENDING' | 'RESOLVED' | 'REJECTED' | 'FAILED' | 'CANCELLED' | 'EXPIRED' | 'UNKNOWN';
+  purchaseOrderId: string | null;
+  orderNo: string | null;
+  orderStatus: string | null;
+  executeTime: string | null;
+  finalParams?: Record<string, unknown> | null;
+}
+
 /** 草稿行可按产品编码或名称查询启用供货关系。 */
 export const PURCHASE_DRAFT_REJECT_REASONS = [
   '价格过高',

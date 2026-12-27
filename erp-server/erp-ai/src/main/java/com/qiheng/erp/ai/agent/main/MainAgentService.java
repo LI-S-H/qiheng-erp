@@ -26,6 +26,10 @@ import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
 import com.qiheng.erp.ai.shared.agent.ConfirmationApplier;
 import com.qiheng.erp.ai.shared.agent.ConfirmationExpiredException;
+import com.qiheng.erp.ai.shared.agent.ConfirmationLease;
+import com.qiheng.erp.ai.business.order.purchase.PurchaseConfirmationKeys;
+import com.qiheng.erp.common.operation.BizOperationReceiptStore;
+import com.qiheng.erp.common.operation.BusinessOperationTypes;
 import com.qiheng.erp.ai.shared.constant.OrderToolNames;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
@@ -78,6 +82,7 @@ public final class MainAgentService implements AgentRunResumePort {
     private final AiAgentTraceMapper traceMapper;
     private final IReturnOrderService returnOrders;
     private final ExperienceTaskService experienceTasks;
+    private final BizOperationReceiptStore operationReceipts;
     private final Map<String, RuntimeSnapshot> runs = new ConcurrentHashMap<>();
     private static final AtomicLong LOCK_OWNER = new AtomicLong(UUID.randomUUID().getMostSignificantBits());
 
@@ -194,6 +199,19 @@ public final class MainAgentService implements AgentRunResumePort {
                             ConversationExecutionLock locks, ConversationMessageStore messageStore,
                             ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
                             ExperienceTaskService experienceTasks) {
+        this(agent, saver, conversations, users, locks, messageStore, mapper, traceMapper, returnOrders,
+                experienceTasks, null);
+    }
+
+    /**
+     * 注入通用业务回执查询，用于新消息作废前拦截已经创建采购单的确认。
+     *
+     * @param operationReceipts 通用业务操作回执存储；测试可为空
+     */
+    public MainAgentService(ReactAgent agent, RedisSaver saver, AiConversationMapper conversations, LoginUserService users,
+                            ConversationExecutionLock locks, ConversationMessageStore messageStore,
+                            ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
+                            ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts) {
         this.agent = agent;
         this.saver = saver;
         this.conversations = conversations;
@@ -204,6 +222,7 @@ public final class MainAgentService implements AgentRunResumePort {
         this.traceMapper = traceMapper;
         this.returnOrders = returnOrders;
         this.experienceTasks = experienceTasks;
+        this.operationReceipts = operationReceipts;
     }
 
     /**
@@ -320,7 +339,7 @@ public final class MainAgentService implements AgentRunResumePort {
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
-                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink);
+                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -376,13 +395,128 @@ public final class MainAgentService implements AgentRunResumePort {
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     // 工具结果已经写入检查点，直接沿用原配置恢复，避免 withResume 注入的占位反馈被人工钩子拒绝。
-                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink);
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
                 }
             }));
         });
+    }
+
+    /**
+     * 同步获取会话锁并在 HTTP 线程持有，供确认接口在返回响应前完成业务和 Checkpoint 写入。
+     *
+     * <p>显式 owner 保证 HTTP 线程与后台运行线程能够交接锁；业务调用保留 HTTP 线程的
+     * 登录上下文。拿不到锁时立即失败，调用方按“处理中”返回给前端退避重试。</p>
+     */
+    @Override
+    public ConfirmationLease acquireConfirmationLease(long userId, long conversationId, String runId) {
+        String businessDate = LocalDate.now(ZoneId.of("Asia/Shanghai")).toString();
+        var config = baseConfig(userId, conversationId, businessDate);
+        RLock lock = locks.of(conversationId);
+        long owner = LOCK_OWNER.incrementAndGet();
+        boolean acquired;
+        var future = lock.tryLockAsync(owner).toCompletableFuture();
+        try {
+            acquired = future.get(2, TimeUnit.SECONDS);
+        } catch (Exception error) {
+            if (error instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            // 等待超时后若异步加锁稍后成功，必须立即释放，避免锁泄漏。
+            future.whenComplete((ok, ignored) -> {
+                if (Boolean.TRUE.equals(ok)) {
+                    lock.unlockAsync(owner);
+                }
+            });
+            throw new IllegalStateException("会话正在执行其他任务", error);
+        }
+        if (!acquired) {
+            throw new IllegalStateException("会话正在执行其他任务");
+        }
+        try {
+            checkAccess(userId, conversationId);
+            Checkpoint checkpoint = saver.get(config)
+                    .orElseThrow(ConfirmationExpiredException::new);
+            return new HeldConfirmationLease(userId, conversationId, runId, config, checkpoint, lock, owner);
+        } catch (RuntimeException error) {
+            lock.unlockAsync(owner);
+            throw error;
+        }
+    }
+
+    /** 已经持有会话锁的确认租约：把确认写入和后续模型运行放在同一把锁里。 */
+    private final class HeldConfirmationLease implements ConfirmationLease {
+        private final long userId;
+        private final long conversationId;
+        private final String runId;
+        private final RunnableConfig config;
+        private final Checkpoint checkpoint;
+        private final RLock lock;
+        private final long owner;
+        private final AtomicBoolean released = new AtomicBoolean();
+
+        private HeldConfirmationLease(long userId, long conversationId, String runId, RunnableConfig config,
+                                      Checkpoint checkpoint, RLock lock, long owner) {
+            this.userId = userId;
+            this.conversationId = conversationId;
+            this.runId = runId;
+            this.config = config;
+            this.checkpoint = checkpoint;
+            this.lock = lock;
+            this.owner = owner;
+        }
+
+        @Override
+        public RunnableConfig config() {
+            return config;
+        }
+
+        @Override
+        public Checkpoint checkpoint() {
+            return checkpoint;
+        }
+
+        private final AtomicBoolean started = new AtomicBoolean();
+
+        @Override
+        public Flux<NodeOutput> startRun() {
+            return Flux.defer(() -> Flux.create(sink -> {
+                if (!started.compareAndSet(false, true)) {
+                    // 重复订阅只拒绝本次订阅，不能释放第一次运行正在持有的同一把会话锁。
+                    sink.error(new IllegalStateException("确认已启动模型运行，不能重复订阅"));
+                    return;
+                }
+                try {
+                    // 锁已由确认阶段持有，这里只启动模型运行，不再二次加锁。
+                    checkAccess(userId, conversationId);
+                    var traces = new AiAgentTraceRecorder(traceMapper, mapper,
+                            new AiAgentTraceRecorder.Scope(userId, conversationId, runId, "MAIN"));
+                    var recorder = new AgentRunRecorder(messageStore, mapper, traces, userId, conversationId, runId);
+                    String runKey = userId + ":" + conversationId;
+                    runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
+                    sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
+                            Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true);
+                } catch (Exception error) {
+                    log.error("主智能体启动失败 conversationId={}", conversationId, error);
+                    finish(lock, owner, sink, error);
+                }
+            }));
+        }
+
+        @Override
+        public void release() {
+            if (!released.compareAndSet(false, true)) {
+                return;
+            }
+            lock.unlockAsync(owner).whenComplete((ignored, error) -> {
+                if (error != null) {
+                    log.error("确认失败后释放会话锁失败 conversationId={}", conversationId, error);
+                }
+            });
+        }
     }
 
     /** 组装本轮运行配置，补上可信身份与业务日期。 */
@@ -406,6 +540,21 @@ public final class MainAgentService implements AgentRunResumePort {
         }
     }
 
+    /** 只在首次订阅前重建一次，不能对已启动的流 retry，否则可能重放业务工具。 */
+    private Flux<NodeOutput> openResumeStream(Map<String, Object> input, RunnableConfig config,
+                                              boolean retryStart, FluxSink<NodeOutput> sink) throws Exception {
+        try {
+            return agent.stream(input, config);
+        } catch (Exception failure) {
+            if (!retryStart || sink.isCancelled() || Thread.currentThread().isInterrupted()
+                    || failure instanceof InterruptedException) {
+                throw failure;
+            }
+            log.warn("确认已写入，重新构建模型运行流 threadId={}", config.threadId(), failure);
+            return agent.stream(input, config);
+        }
+    }
+
     /**
      * 订阅内部运行流，持久化完整消息并维护本轮状态。
      *
@@ -417,10 +566,12 @@ public final class MainAgentService implements AgentRunResumePort {
      * @param lock 会话执行锁
      * @param owner 本次锁持有者标识
      * @param sink 外部事件出口
+     * @param retryStart 仅已落确认结果并持有租约的恢复请求可重试构建运行流
      * @throws Exception 订阅建立失败
      */
     private void subscribeRun(RunnableConfig config, AgentRunRecorder recorder, String runKey, String runId,
-                              Object input, RLock lock, long owner, FluxSink<NodeOutput> sink) throws Exception {
+                              Object input, RLock lock, long owner, FluxSink<NodeOutput> sink,
+                              boolean retryStart) throws Exception {
         var events = new RuntimeEventForwarder(sink::next, runId);
         var runConfig = RunnableConfig.builder(config)
                 .addMetadata("runId", runId)
@@ -459,7 +610,7 @@ public final class MainAgentService implements AgentRunResumePort {
         Flux<NodeOutput> stream;
         try {
             stream = input instanceof Map<?, ?> map
-                    ? agent.stream((Map<String, Object>) map, runConfig)
+                    ? openResumeStream((Map<String, Object>) map, runConfig, retryStart, sink)
                     : agent.stream(String.valueOf(input), runConfig);
         } catch (Exception error) {
             recorder.status("FAILED", "AGENT_EXECUTION_FAILED");
@@ -792,6 +943,19 @@ public final class MainAgentService implements AgentRunResumePort {
                 || !(messages.getLast() instanceof AssistantMessage assistant)
                 || assistant.getToolCalls().isEmpty()) {
             return;
+        }
+        // 采购单已经创建时，不能把确认作废；否则模型会认为用户放弃，而数据库已有采购单。
+        if (operationReceipts != null) {
+            for (var call : assistant.getToolCalls()) {
+                if (!"prepare_purchase_order_draft".equals(call.name())) {
+                    continue;
+                }
+                String key = PurchaseConfirmationKeys.createOperationKey(conversationId, call.id());
+                if (operationReceipts.find(userId, BusinessOperationTypes.PURCHASE_ORDER_CREATE, key) != null) {
+                    throw new BizException(ErrorCode.STATUS_INVALID.getCode(),
+                            "上一采购单已创建，请先继续确认后再发送新消息");
+                }
+            }
         }
         var responses = assistant.getToolCalls().stream()
                 .map(call -> new ToolResponseMessage.ToolResponse(call.id(), call.name(), CANCELLED_MODEL_RESULT))

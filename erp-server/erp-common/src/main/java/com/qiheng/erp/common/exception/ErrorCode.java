@@ -16,6 +16,7 @@ public enum ErrorCode {
     DATA_DUPLICATE(10003, "数据重复"),
     OPERATION_FAILED(10004, "操作失败"),
     STATUS_INVALID(10005, "状态不允许此操作"),
+    OPERATION_IN_PROGRESS(10006, "操作处理中，请稍后重试"),
 
     // 认证错误 2xxxx
     UNAUTHORIZED(20001, "未登录或登录已过期"),

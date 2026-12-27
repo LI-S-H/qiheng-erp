@@ -13,6 +13,9 @@ import com.qiheng.erp.common.exception.BizException;
 import com.qiheng.erp.common.exception.ErrorCode;
 import com.qiheng.erp.security.context.UserContext;
 import com.qiheng.erp.ai.agent.main.clarification.ClarificationAnswer;
+import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftConfirmRequest;
+import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftConfirmResponse;
+import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftExecution;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseOrderActionReceipt;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftReceipt;
 import com.qiheng.erp.ai.business.order.confirmation.OrderConfirmationService;
@@ -133,7 +136,7 @@ public class MainAgentController {
                 producer.doFinally(signal -> Schedulers.parallel().schedule(
                                 () -> channels.remove(key, channel), 2, TimeUnit.MINUTES))
                         .subscribe(value -> channel.publish(value.event(), (Map<String, Object>) value.data()),
-                                error -> channel.publish("run_failed", Map.of("message", "本次任务执行失败，请稍后重试。")),
+                                error -> channel.publish("run_failed", Map.of("message", runFailureMessage(error))),
                                 () -> {
                                     if (!channel.isClosed()) {
                                         channel.publish("run_failed", Map.of("message", "任务流异常结束，请重新进入会话确认。"));
@@ -218,6 +221,68 @@ public class MainAgentController {
             throw new BizException(ErrorCode.PARAM_ERROR.getCode(), error.getMessage());
         }
         return Result.ok();
+    }
+
+    /**
+     * 采购草稿创建确认：由后端在会话锁内完成幂等创建或驳回，并写入 AI 确认结果。
+     *
+     * <p>返回成功时，采购单与执行回执已提交、Tool Response 已写入 Checkpoint，
+     * 模型后续推理在后台异步执行。</p>
+     *
+     * @param conversationId 会话编号
+     * @param draftRequestId 草稿请求编号
+     * @param body 用户决定与最终参数
+     * @return 确认结果
+     */
+    @PostMapping("/{conversationId}/drafts/{draftRequestId}/confirm-create")
+    public Result<PurchaseDraftConfirmResponse> confirmPurchaseCreate(
+            @PathVariable String conversationId, @PathVariable String draftRequestId,
+            @RequestBody PurchaseDraftConfirmRequest body) {
+        long id = IdUtil.parseRequiredLongId(conversationId, "conversationId");
+        OrderConfirmationService service = requireConfirmations("采购草稿确认功能未启用");
+        long userId = UserContext.requireCurrentUser().getUserId();
+        try {
+            var outcome = service.confirmPurchaseCreateForUser(userId, id, draftRequestId, body);
+            if (outcome.outputs() != null) {
+                try {
+                    startBackgroundRun(id, userId, outcome.outputs(), outcome.runId());
+                } catch (RuntimeException error) {
+                    // 订阅前启动失败时确认租约尚未被运行流接管，必须释放会话锁。
+                    if (outcome.releaseOnStartFailure() != null) {
+                        outcome.releaseOnStartFailure().run();
+                    }
+                    throw error;
+                }
+            }
+            return Result.ok(outcome.response());
+        } catch (ConfirmationExpiredException error) {
+            throw new BizException(ErrorCode.STATUS_INVALID.getCode(), "确认已失效，请刷新会话后重试");
+        } catch (IllegalArgumentException error) {
+            throw new BizException(ErrorCode.PARAM_ERROR.getCode(), error.getMessage());
+        } catch (IllegalStateException error) {
+            throw new BizException(ErrorCode.STATUS_INVALID.getCode(),
+                    error.getMessage() == null ? "当前会话暂时无法确认" : error.getMessage());
+        } catch (BizException error) {
+            throw error;
+        } catch (Exception error) {
+            throw new IllegalStateException("采购草稿确认失败", error);
+        }
+    }
+
+    /**
+     * 查询采购草稿业务执行结果与 AI 确认状态，供刷新后恢复界面。
+     *
+     * @param conversationId 会话编号
+     * @param draftRequestId 草稿请求编号
+     * @return 执行结果与确认状态
+     */
+    @GetMapping("/{conversationId}/drafts/{draftRequestId}/execution")
+    public Result<PurchaseDraftExecution> purchaseDraftExecution(
+            @PathVariable String conversationId, @PathVariable String draftRequestId) {
+        long id = IdUtil.parseRequiredLongId(conversationId, "conversationId");
+        OrderConfirmationService service = requireConfirmations("采购草稿确认功能未启用");
+        long userId = UserContext.requireCurrentUser().getUserId();
+        return Result.ok(service.queryPurchaseDraftExecution(userId, id, draftRequestId));
     }
 
     /**
@@ -359,7 +424,7 @@ public class MainAgentController {
                 .doFinally(signal -> Schedulers.parallel().schedule(
                         () -> channels.remove(key, channel), 2, TimeUnit.MINUTES))
                 .subscribe(value -> channel.publish(value.event(), (Map<String, Object>) value.data()),
-                        error -> channel.publish("run_failed", Map.of("message", "本次任务执行失败，请稍后重试。")),
+                        error -> channel.publish("run_failed", Map.of("message", runFailureMessage(error))),
                         () -> {
                             if (!channel.isClosed()) {
                                 channel.publish("run_failed", Map.of("message", "任务流异常结束，请重新进入会话确认。"));
@@ -511,8 +576,20 @@ public class MainAgentController {
                             ? Map.of("runId", runId.get() == null ? "" : runId.get(), "status", "FAILED",
                             "code", "CONFIRMATION_EXPIRED", "message", error.getMessage())
                             : Map.of("runId", runId.get() == null ? "" : runId.get(), "status", "FAILED",
-                            "message", "本次任务执行失败，请稍后重试。"))));
+                            "message", runFailureMessage(error)))));
         });
+    }
+
+    /** 保留业务异常的安全提示，避免新消息被已创建确认拦截时只显示通用失败文案。 */
+    private static String runFailureMessage(Throwable error) {
+        if (error instanceof BizException biz && biz.getMessage() != null && !biz.getMessage().isBlank()) {
+            return biz.getMessage();
+        }
+        if (error instanceof ConfirmationExpiredException && error.getMessage() != null
+                && !error.getMessage().isBlank()) {
+            return error.getMessage();
+        }
+        return "本次任务执行失败，请稍后重试。";
     }
 
     /** 把图事件包装成前端约定的事件流帧。 */

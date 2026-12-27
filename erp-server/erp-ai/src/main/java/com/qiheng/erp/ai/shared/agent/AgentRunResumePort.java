@@ -32,4 +32,14 @@ public interface AgentRunResumePort {
      */
     Flux<NodeOutput> resumeAfterConfirmation(long userId, long conversationId, String runId,
                                              ConfirmationApplier applier);
+
+    /**
+     * 同步获取会话锁，供确认接口在返回 HTTP 响应前完成校验和结果写入。
+     *
+     * @param userId 会话所属用户
+     * @param conversationId 会话编号
+     * @param runId 本轮运行标识
+     * @return 已持有会话锁的确认租约；拿不到锁或检查点缺失时抛异常
+     */
+    ConfirmationLease acquireConfirmationLease(long userId, long conversationId, String runId);
 }

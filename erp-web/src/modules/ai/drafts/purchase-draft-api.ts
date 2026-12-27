@@ -1,8 +1,16 @@
-import { http } from '@/api/http';
+import { getResult, http } from '@/api/http';
 import { createPurchaseOrder, getSupplierDetail, listSupplierProducts, updatePurchaseOrder } from '@/modules/purchase/api';
 import { getWarehouseDetail } from '@/modules/warehouse/warehouses/api';
 import { ORDER_CONFIRM_REQUEST_CONFIG } from './order-confirm-request';
-import type { PurchaseDraftHeader, PurchaseDraftLine, PurchaseDraftRequest, PurchaseDraftReceipt } from './purchase-draft-types';
+import type {
+  PurchaseDraftConfirmRequest,
+  PurchaseDraftConfirmResponse,
+  PurchaseDraftExecution,
+  PurchaseDraftHeader,
+  PurchaseDraftLine,
+  PurchaseDraftRequest,
+  PurchaseDraftReceipt,
+} from './purchase-draft-types';
 
 /** 草稿确认页需要的展示信息：名称按编号回查，不在前端拼推测值。 */
 export interface PurchaseDraftContext {
@@ -152,11 +160,37 @@ export async function updatePurchaseOrderFromDraft(
   return { purchaseNo: order.purchaseNo, purchaseOrderId: order.purchaseOrderId, status: order.status };
 }
 
-/** 把用户处置结果交回等待中的模型。 */
+/** 把用户处置结果交回等待中的模型（采购修改、销售、退货继续使用原流程）。 */
 export async function resolvePurchaseDraft(conversationId: string, request: PurchaseDraftRequest, receipt: PurchaseDraftReceipt) {
   await http.post(
     `/ai/assistant/conversations/${encodeURIComponent(conversationId)}/drafts/${encodeURIComponent(request.draftRequestId)}/resolve`,
     receipt,
     { skipPageLoading: true },
+  );
+}
+
+/** 采购创建确认：一次请求由后端完成幂等创建或驳回，并写入 AI 确认结果。 */
+export async function confirmPurchaseDraftCreate(
+  conversationId: string,
+  request: PurchaseDraftRequest,
+  payload: PurchaseDraftConfirmRequest,
+): Promise<PurchaseDraftConfirmResponse> {
+  const response = await http.post<{ data: PurchaseDraftConfirmResponse }>(
+    `/ai/assistant/conversations/${encodeURIComponent(conversationId)}/drafts/${encodeURIComponent(request.draftRequestId)}/confirm-create`,
+    payload,
+    { skipPageLoading: true, suppressErrorToast: true },
+  );
+  return response.data.data;
+}
+
+/** 查询采购草稿业务是否已创建及 AI 确认状态，供刷新后恢复。 */
+export function getPurchaseDraftExecution(
+  conversationId: string,
+  request: PurchaseDraftRequest,
+): Promise<PurchaseDraftExecution> {
+  return getResult<PurchaseDraftExecution>(
+    `/ai/assistant/conversations/${encodeURIComponent(conversationId)}/drafts/${encodeURIComponent(request.draftRequestId)}/execution`,
+    undefined,
+    { skipPageLoading: true, suppressErrorToast: true },
   );
 }

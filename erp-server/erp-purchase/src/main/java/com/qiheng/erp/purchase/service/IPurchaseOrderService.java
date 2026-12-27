@@ -45,6 +45,16 @@ public interface IPurchaseOrderService extends IService<PurchaseOrder> {
     PurchaseOrderDetailVo createDraft(PurchaseOrderCreateDto dto);
 
     /**
+     * AI 人工确认内部调用：接受系统生成的确认幂等键并执行幂等创建。
+     *
+     * <p>普通 ERP 接口不能使用系统确认命名空间的幂等键，避免预置或复用他人确认结果。</p>
+     *
+     * @param dto 采购创建参数（必须携带 PURCHASE_ORDER_CREATE 前缀幂等键）
+     * @return 采购订单详情VO
+     */
+    PurchaseOrderDetailVo createDraftFromConfirmation(PurchaseOrderCreateDto dto);
+
+    /**
      * 编辑采购订单（全量替换明细，重算总金额）
      * @param purchaseOrderId 采购订单ID
      * @param dto 编辑采购订单请求DTO

@@ -1,5 +1,6 @@
 package com.qiheng.erp.purchase.domain.purchaseorder.vo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -61,6 +62,10 @@ public class PurchaseOrderItemVo {
     @Schema(description = "采购单价")
     @JsonSerialize(using = MoneyStringSerializer.class)
     private BigDecimal unitPrice;
+
+    /** 仅供创建回执识别供货关系默认价，不扩展普通采购详情接口。 */
+    @JsonIgnore
+    private boolean matchesLatestPrice;
 
     @Schema(description = "明细金额")
     @JsonSerialize(using = MoneyStringSerializer.class)

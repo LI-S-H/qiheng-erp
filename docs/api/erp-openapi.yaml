@@ -418,7 +418,9 @@ paths:
     post:
       tags: [AIAssistant]
       summary: 提交采购草稿的处置结果
-      description: 用户在前端确认卡片上完成创建、修改或驳回后提交。服务端校验会话归属与草稿归属，把结果交回等待中的工具，主智能体继续运行。创建和修改由前端调用采购模块接口完成，本接口只回传处置结果。
+      description: |
+        采购修改继续由前端调用采购修改接口后通过本接口回传处置结果。
+        采购创建已改由 `confirm-create` 统一完成；旧页面调用本接口提交采购创建确认时会被后端拒绝并提示刷新，避免绕过幂等创建。
       operationId: aiAssistantResolvePurchaseDraft
       security: [{ SaTokenAuth: [] }]
       requestBody:
@@ -433,6 +435,77 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/EmptyResult' }
         "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+
+  /ai/assistant/conversations/{conversationId}/drafts/{draftRequestId}/confirm-create:
+    parameters:
+      - $ref: '#/components/parameters/AiConversationId'
+      - name: draftRequestId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: purchase_draft 事件中服务端生成的草稿请求标识
+    post:
+      tags: [AIAssistant]
+      summary: 采购草稿创建确认（同意创建或驳回）
+      description: |
+        用户确认采购草稿后调用。后端在会话锁内校验待确认工具调用、查询业务回执并完成幂等采购创建或驳回；
+        幂等键由后端按 `PURCHASE_ORDER_CREATE:{conversationId}:{draftRequestId}` 生成，前端不再直接调用采购创建接口。
+        只有执行回执和 Tool Response 写入成功后，接口才返回确认成功并在后台继续运行模型。
+        重复确认同一工具调用返回 `ALREADY_CONFIRMED`，不重复创建采购单、不重复恢复模型；
+        采购已成功但 Checkpoint 写入失败时返回 `BUSINESS_CREATED_CONFIRMATION_PENDING`，前端可继续确认复用已有回执。
+        采购业务校验失败时生成 failed 工具结果交回模型；网络或数据库结果未知时返回 `RESULT_UNKNOWN`，不向模型报失败。
+        已存在采购成功回执时拒绝驳回或失败结果。
+      operationId: aiAssistantConfirmPurchaseDraftCreate
+      security: [{ SaTokenAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AiPurchaseDraftConfirmRequest' }
+      responses:
+        "200":
+          description: 确认处理结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/AiPurchaseDraftConfirmResponse' }
+        "400": { $ref: '#/components/responses/BadRequest' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "403": { $ref: '#/components/responses/Forbidden' }
+        "404": { $ref: '#/components/responses/NotFound' }
+
+  /ai/assistant/conversations/{conversationId}/drafts/{draftRequestId}/execution:
+    parameters:
+      - $ref: '#/components/parameters/AiConversationId'
+      - name: draftRequestId
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+        description: purchase_draft 事件中服务端生成的草稿请求标识
+    get:
+      tags: [AIAssistant]
+      summary: 查询采购草稿执行结果与 AI 确认状态
+      description: 刷新后查询采购单是否已经创建、AI 确认处于待确认/已完成/已失效等状态；接口只读，不修改 Checkpoint、不恢复模型。
+      operationId: aiAssistantPurchaseDraftExecution
+      security: [{ SaTokenAuth: [] }]
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Result'
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/AiPurchaseDraftExecution' }
         "401": { $ref: '#/components/responses/Unauthorized' }
         "403": { $ref: '#/components/responses/Forbidden' }
         "404": { $ref: '#/components/responses/NotFound' }
@@ -2850,6 +2923,7 @@ paths:
         采购单号、供应商和产品快照、订单总金额、创建人和审计字段由后端维护，前端不提交；创建后状态为 `DRAFT`，不生成入库流水。
         草稿阶段 `expectedArrivalDate` 可为空；提交或审核前，后端必须校验单头预计到货日期非空。
         明细数量和金额使用业务真实值传输，数据库以 BIGINT 保存真实值放大 100 倍后的整数；创建和编辑时不得提交 `selectedSupplierScore`，未审核明细保存 null。后端在审核通过时按该明细当时供货关系的推荐分写入评分快照，之后评分变化不回写历史订单。
+        请求可携带可选 `idempotencyKey`：同一用户、同一标识与同一参数重复提交时返回首次创建的采购单；相同标识但参数不同返回冲突；普通 ERP 创建不传时保持原行为。
         本接口需要 `purchase:create` 权限。
       operationId: purchaseOrderCreate
       security:
@@ -5353,6 +5427,66 @@ components:
         pageNum: { type: integer, minimum: 1 }
         pageSize: { type: integer, minimum: 1, maximum: 100 }
 
+    AiPurchaseDraftConfirmRequest:
+      type: object
+      required: [decision]
+      description: 采购草稿创建确认请求；APPROVE 首次确认时 params 必填，已有执行回执继续确认时可省略；REJECT 时 reasons 与 suggestion 至少一项
+      properties:
+        decision:
+          type: string
+          enum: [APPROVE, REJECT]
+          description: APPROVE 同意创建；REJECT 驳回草稿
+        userNote: { type: string, nullable: true, maxLength: 500, description: 用户修改说明 }
+        params:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: 用户确认后的采购参数，APPROVE 首次确认必填；字段结构同采购创建请求，数量必须大于 0、单价不小于 0、备注不超过 500 字符
+        reasons:
+          type: array
+          nullable: true
+          maxItems: 20
+          items: { type: string, maxLength: 200 }
+          description: 驳回原因
+        suggestion: { type: string, nullable: true, maxLength: 500, description: 驳回补充要求 }
+
+    AiPurchaseDraftConfirmResponse:
+      type: object
+      required: [outcome, confirmationStatus, alreadyResolved]
+      properties:
+        outcome:
+          type: string
+          enum: [CONFIRMED, REJECTED, FAILED_REPORTED, ALREADY_CONFIRMED, BUSINESS_CREATED_CONFIRMATION_PENDING, PROCESSING, RESULT_UNKNOWN]
+          description: 本次确认处理结果
+        confirmationStatus:
+          type: string
+          enum: [PENDING, RESOLVED, REJECTED, FAILED, CANCELLED, EXPIRED, UNKNOWN]
+          description: AI 确认状态
+        alreadyResolved: { type: boolean, description: 是否命中已完成的同一确认 }
+        purchaseOrderId: { type: string, nullable: true, description: 采购单 ID }
+        orderNo: { type: string, nullable: true, description: 采购单号 }
+        orderStatus: { type: string, nullable: true, description: 采购单状态 }
+        message: { type: string, description: 补充说明或失败原因 }
+
+    AiPurchaseDraftExecution:
+      type: object
+      required: [executed, confirmationStatus]
+      properties:
+        executed: { type: boolean, description: 采购单是否已经创建成功 }
+        confirmationStatus:
+          type: string
+          enum: [PENDING, RESOLVED, REJECTED, FAILED, CANCELLED, EXPIRED, UNKNOWN]
+          description: AI 确认状态
+        purchaseOrderId: { type: string, nullable: true, description: 采购单 ID }
+        orderNo: { type: string, nullable: true, description: 采购单号 }
+        orderStatus: { type: string, nullable: true, description: 采购单状态 }
+        executeTime: { type: string, format: date-time, nullable: true, description: 业务执行时间 }
+        finalParams:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: 实际创建的采购业务参数快照，供刷新后还原展示
+
     AiPurchaseDraftReceipt:
       type: object
       required: [status]
@@ -7723,6 +7857,10 @@ components:
       type: object
       required: [supplierId, warehouseId, expectedArrivalDate, remark, items]
       properties:
+        idempotencyKey:
+          type: string
+          maxLength: 128
+          description: 可选业务幂等标识；AI 人工确认场景由后端生成，普通 ERP 创建不传。同用户同标识仅成功执行一次，参数不一致返回冲突
         supplierId: { type: string, description: 启用供应商 ID；后端保存供应商编码和名称快照 }
         warehouseId: { type: string, description: 启用仓库 ID；后端保存仓库名称快照 }
         expectedArrivalDate: { type: string, nullable: true, description: 对应 `purchase_order.expected_arrival_date`；草稿可为空，提交和审核前必须非空 }

@@ -44,7 +44,7 @@ const conversation = { conversationId: '123', title: '采购审批会话', descr
 const order = {
   purchaseOrderId: '7001', purchaseNo: 'PO001', status: 'DRAFT', version: 1,
   supplierId: '5', supplierCode: 'S1', supplierName: '测试供应商',
-  warehouseId: '6', warehouseName: '测试仓库', expectedArrivalDate: '2026-12-02',
+  warehouseId: '6', warehouseName: '测试仓库', expectedArrivalDate: '2099-12-31',
   totalAmount: '10.00', remark: '',
   items: [{
     purchaseOrderItemId: '71', purchaseOrderId: '7001', supplierProductId: '51',
@@ -57,7 +57,7 @@ const order = {
 };
 
 const scenarios = [
-  { action: 'CREATE', openButton: '确认创建', receiptStatus: 'created', expectedWrite: 'POST /purchase/orders' },
+  { action: 'CREATE', openButton: '确认创建', receiptStatus: 'created', expectedWrite: 'POST /ai/assistant/conversations/123/drafts/call-1/confirm-create' },
   { action: 'UPDATE', openButton: '保存修改', receiptStatus: 'updated', expectedWrite: 'PUT /purchase/orders/7001' },
 ];
 
@@ -67,12 +67,13 @@ async function check(browser, scenario) {
   const errors = [];
   const writeCalls = [];
   const receipts = [];
+  const confirmBodies = [];
   let resolved = false;
   let messages = [];
   const isUpdate = scenario.action === 'UPDATE';
   const draftArguments = JSON.stringify({
     ...(isUpdate ? { purchaseOrderId: '7001' } : {}),
-    supplierId: '5', warehouseId: '6', expectedArrivalDate: '2026-12-02', remark: '',
+    supplierId: '5', warehouseId: '6', expectedArrivalDate: '2099-12-31', remark: '',
     items: [{ productId: '4', quantity: 1, unitPrice: 10, remark: '' }],
   });
 
@@ -115,6 +116,15 @@ async function check(browser, scenario) {
       data = { status: resolved ? 'COMPLETED' : 'WAITING_USER' };
     } else if (pathname.endsWith('/messages') || pathname === '/ai/assistant/conversations/123/messages') {
       data = { records: messages, pageNum: 1, pageSize: 50, total: messages.length };
+    } else if (/drafts\/.*\/execution/.test(pathname)) {
+      data = { executed: false, confirmationStatus: 'PENDING', purchaseOrderId: null, orderNo: null, orderStatus: null, executeTime: null };
+    } else if (/drafts\/.*\/confirm-create/.test(pathname)) {
+      confirmBodies.push(request.postDataJSON());
+      writeCalls.push(`${method} ${pathname}`);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      resolved = true;
+      data = { outcome: 'CONFIRMED', confirmationStatus: 'RESOLVED', alreadyResolved: false,
+        purchaseOrderId: '7001', orderNo: 'PO001', orderStatus: 'DRAFT', message: '采购单已创建' };
     } else if (/drafts\/.*\/resolve/.test(pathname)) {
       receipts.push(request.postDataJSON());
       resolved = true;
@@ -206,8 +216,13 @@ async function check(browser, scenario) {
     });
     assert.ok(resolved, `${scenario.action} 未提交审批回执`);
     assert.ok(writeCalls.includes(scenario.expectedWrite), `${scenario.action} 未发出预期写请求 ${scenario.expectedWrite}，实际 ${JSON.stringify(writeCalls)}`);
-    assert.equal(receipts[0]?.status, scenario.receiptStatus, `${scenario.action} 回执状态不正确：${JSON.stringify(receipts[0])}`);
-    if (scenario.action === 'UPDATE') {
+    if (scenario.action === 'CREATE') {
+      assert.equal(confirmBodies.length, 1, `创建确认应只发一次确认请求：${JSON.stringify(confirmBodies)}`);
+      assert.equal(confirmBodies[0]?.decision, 'APPROVE', `创建确认决定不正确：${JSON.stringify(confirmBodies[0])}`);
+      assert.equal(confirmBodies[0]?.params?.items?.[0]?.supplierProductId, '51', '确认参数应带供货关系编号');
+      assert.ok(!writeCalls.some(call => call === 'POST /purchase/orders'), '前端不应再直接调用采购创建接口');
+    } else {
+      assert.equal(receipts[0]?.status, scenario.receiptStatus, `${scenario.action} 回执状态不正确：${JSON.stringify(receipts[0])}`);
       assert.equal(receipts[0]?.finalParams, undefined, '用户未改参数时不应携带最终参数');
       assert.equal(receipts[0]?.originalParams, undefined, '用户未改参数时不应携带比较基线');
     }
@@ -281,7 +296,14 @@ async function checkReject(browser) {
     else if (pathname === '/ai/assistant/conversations/123') data = conversation;
     else if (pathname.endsWith('/runtime')) data = { status: resolved ? 'COMPLETED' : 'WAITING_USER' };
     else if (pathname.endsWith('/messages')) data = { records: [], pageNum: 1, pageSize: 50, total: 0 };
-    else if (/drafts\/.*\/resolve/.test(pathname)) {
+    else if (/drafts\/.*\/execution/.test(pathname)) {
+      data = { executed: false, confirmationStatus: 'PENDING', purchaseOrderId: null, orderNo: null, orderStatus: null, executeTime: null };
+    } else if (/drafts\/.*\/confirm-create/.test(pathname)) {
+      receipts.push(request.postDataJSON());
+      resolved = true;
+      data = { outcome: 'REJECTED', confirmationStatus: 'REJECTED', alreadyResolved: false,
+        purchaseOrderId: null, orderNo: null, orderStatus: null, message: '已驳回采购草稿' };
+    } else if (/drafts\/.*\/resolve/.test(pathname)) {
       receipts.push(request.postDataJSON());
       resolved = true;
       data = null;
@@ -292,7 +314,7 @@ async function checkReject(browser) {
   });
 
   const draftArguments = JSON.stringify({
-    supplierId: '5', warehouseId: '6', expectedArrivalDate: '2026-12-02', remark: '',
+    supplierId: '5', warehouseId: '6', expectedArrivalDate: '2099-12-31', remark: '',
     items: [{ productId: '4', quantity: 1, unitPrice: 10, remark: '' }],
   });
 
@@ -361,7 +383,8 @@ async function checkReject(browser) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(screenshotDir, 'purchase-edit-reject-settled.png') });
     assert.ok(resolved, '采购驳回未交回模型');
-    assert.equal(receipts[receipts.length - 1]?.status, 'rejected', `采购驳回回执不正确：${JSON.stringify(receipts)}`);
+    assert.equal(receipts[receipts.length - 1]?.decision, 'REJECT', `采购驳回确认请求不正确：${JSON.stringify(receipts)}`);
+    assert.ok(receipts[receipts.length - 1]?.reasons?.length > 0, '采购驳回应携带驳回原因');
     assert.deepEqual(errors, []);
     console.log('purchase REJECT OK');
   } finally {

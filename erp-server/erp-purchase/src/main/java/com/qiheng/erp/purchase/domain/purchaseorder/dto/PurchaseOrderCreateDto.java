@@ -21,6 +21,14 @@ import java.util.List;
 @Schema(description = "新增采购订单草稿请求")
 public class PurchaseOrderCreateDto {
 
+    /**
+     * 可选业务幂等标识。普通 ERP 页面不传；AI 人工确认创建场景在确认锁内传入，
+     * 同一标识只能对应同一组采购参数，重复请求返回首次创建结果。
+     */
+    @Size(max = 128, message = "幂等标识最长128个字符")
+    @Schema(description = "可选幂等标识；不传时按普通创建处理")
+    private String idempotencyKey;
+
     @NotBlank(message = "供应商ID不能为空")
     @Schema(description = "供应商ID")
     private String supplierId;

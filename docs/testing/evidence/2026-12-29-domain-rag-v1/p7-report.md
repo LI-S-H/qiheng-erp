@@ -37,7 +37,7 @@
 
 ## 全量回归与真实联调命令
 
-1. `mvn -pl erp-search,erp-ai -am test`：erp-search 56 个测试通过；erp-ai 912 个测试通过，0 失败，26 个既有环境开关测试跳过（非本次引入）。
+1. `mvn -pl erp-search,erp-ai -am test`（审核修复后）：erp-search 56 个测试通过；erp-ai 913 个测试通过，0 失败，26 个既有环境开关测试跳过（非本次引入）。
 2. 显式真实 IT（环境 `ERP_DOMAIN_REAL_IT=true`、`ERP_DOMAIN_REDIS_TEST=true`、`ERP_DOMAIN_FIRST_BATCH_CHECK=true`、`ERP_DOMAIN_IT_URL/USERNAME/PASSWORD`、`ERP_DOMAIN_DEV_DB_URL/USERNAME/PASSWORD`、`ERP_SEARCH_ES_PASSWORD`）：
    - `DomainSearchInfrastructureIT` 2/2（真实 Embedding 1024、IK、kNN、局部更新、对账）
    - `DomainRetrievalModelIT` 2/2（真实 2B 提示词、四路检索与评分）
@@ -55,8 +55,14 @@
 - 已提交的独立改动包括 `AiPropertiesConfiguration`（仅 Domain 属性注册），`TrustedToolContextInterceptor`、`ContextCompressionHook`、`AgentRunRecorder`、`ToolJsonInterceptor` 的领域独立增量（未夹带指标差异）。
 - 未验证项：未调用生产 DeepSeek 主模型跑完整 HTTP 用户会话（主/分析注入、工具与审批逻辑已通过带真实工具/状态/Redis/MySQL/本地 2B 的集成测试）；GPU 显存未采样；生产部署配置未修改。
 
+## 独立审核与提交清单
+
+- 独立审核已完成两路只读复审（方案符合性/测试与质量），高/中问题已修复并追加提交 `10f776b5 fix: 修复领域知识重建回滚、长表切片与预算边界问题`；记录见 `p7-review-fixes.md`。
+- 提交清单（按时间顺序）：`9482596c` P1 切片解析、`4a6bd3fb` P2 向量/kNN/patch、`f24e0a3b` P3 两表同步与对账、`9160578f` P4 提示词/四路/评分、`acb4fab0` P5 状态/升级/渲染、`d7c324e0` P6 工具/Agent 接入、`01549658` P7 只读核对与评测、`10f776b5` 审核修复。
+- 修复后复测：全量单元测试 erp-search 56 + erp-ai 913 通过；显式真实 IT 9/9（SearchInfra 2、RetrievalModel 2、DocumentSync 3、Redis 2、TraceMySql 1、FirstBatchReadOnly 1 中的对应测试）及 EvaluationIT 1/1 通过。
+
 ## 回滚办法
 
-- 代码：按依赖逆序 `git revert d7c324e0 acb4fab0 9160578f f24e0a3b 4a6bd3fb 9482596c`（加上 P7 提交）；不实际执行回滚，需用户确认。
+- 代码：按依赖逆序 `git revert 10f776b5 01549658 d7c324e0 acb4fab0 9160578f f24e0a3b 4a6bd3fb 9482596c`；不实际执行回滚，需用户确认。
 - 共享集成未提交改动与 `erp-search/pom.xml` 依赖改动保留在工作区，回滚需人工还原；关闭 `erp.ai.domain-knowledge.enabled=false`（配置生效后）即可回到既有指标路径。
 - 数据：本次未修改开发主 MySQL、ES 首批索引和本地连接凭据；Git 回滚不会恢复任何数据库/索引数据。隔离测试库/索引由测试临时创建并清理；开发首批如需回退应由数据负责人单独处理，本功能不自动删除或重建。

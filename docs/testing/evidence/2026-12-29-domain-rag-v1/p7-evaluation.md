@@ -7,7 +7,7 @@
 |---|---|---|---|
 | q1 | 仓库还压着很多货，为什么采购还一直补 | [02-warehouse.md, 30-analysis.md, 06-warehouse.md, 03-warehouse.md, 01-warehouse.md, 07-purchase.md] | [02-warehouse.md, 30-analysis.md, 06-warehouse.md, 02-warehouse.md, 02-warehouse.md] |
 
-- 抽样改写：采购部门为何持续向仓库补货，尽管仓库中积压了大量库存？；检索耗时=4647ms；路由失败=0。
+- 抽样改写：采购部门为何持续向仓库补货，尽管仓库中积压了大量库存？；检索耗时=4995ms；路由失败=0。
 
 | q2 | 供应商这边呢？ | [10-purchase.md, 01-warehouse.md, 02-warehouse.md, 30-analysis.md] | [10-purchase.md, 01-warehouse.md, 02-warehouse.md, 30-analysis.md, 10-purchase.md] |
 | q3 | 给供货商退的货怎么还占库存 | [21-return.md, 06-warehouse.md] | [21-return.md, 06-warehouse.md, 21-return.md] |
@@ -29,8 +29,8 @@
 
 ## 延迟与注入预算
 
-- 检索总耗时（含改写已单独发生在外部、四路+评分）：中位数=4565ms，P95=4681ms；首题冷启动=4681ms（按排序后最大值仅作参考；真实单题耗时见下表记录）。
-- 评分耗时中位数=4467ms，P95=4553ms。
+- 检索总耗时（含改写已单独发生在外部、四路+评分）：中位数=4582ms，P95=4995ms；首题冷启动=4995ms（按排序后最大值仅作参考；真实单题耗时见下表记录）。
+- 评分耗时中位数=4452ms，P95=4719ms。
 - 每次调用 2B 显式 num_ctx=10240、stream=false、think=false；评分输入预算 8500、输出预留 1024、误差 716。
 - 注入渲染预算边界（16999/17000/18999/19000/19001、提示计费）已在 P5 `DomainKnowledgeRendererTest` 实测覆盖。
 - 显存/GPU 指标未单独采样（本地 Ollama 共享进程），列为未验证项。

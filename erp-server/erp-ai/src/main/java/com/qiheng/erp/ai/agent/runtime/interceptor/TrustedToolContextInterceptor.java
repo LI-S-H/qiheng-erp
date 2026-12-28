@@ -7,6 +7,7 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.agent.analysis.AnalysisTaskContext;
 import com.qiheng.erp.ai.capability.python.AnalysisResultTool;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
 
 import java.util.HashMap;
 
@@ -44,6 +45,10 @@ public final class TrustedToolContextInterceptor extends ToolInterceptor {
         context.remove(AnalysisResultTool.CONTEXT_TASK_ID);
         request.getExecutionContext().orElseThrow().config().metadata(AnalysisResultTool.CONTEXT_TASK_ID)
                 .ifPresent(value -> context.put(AnalysisResultTool.CONTEXT_TASK_ID, value));
+        // 领域知识同样只从服务端配置元数据传递，禁止模型参数伪造或覆盖。
+        context.remove(DomainKnowledgeRuntime.METADATA_KEY);
+        request.getExecutionContext().orElseThrow().config().metadata(DomainKnowledgeRuntime.METADATA_KEY)
+                .ifPresent(value -> context.put(DomainKnowledgeRuntime.METADATA_KEY, value));
         // 框架复制构建器不会保留执行上下文，后续拦截器仍需读取恢复配置。
         return handler.call(ToolCallRequest.builder(request)
                 .context(context).executionContext(request.getExecutionContext().orElseThrow()).build());

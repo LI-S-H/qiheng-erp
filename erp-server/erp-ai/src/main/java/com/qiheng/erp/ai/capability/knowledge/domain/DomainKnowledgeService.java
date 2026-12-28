@@ -158,6 +158,81 @@ public final class DomainKnowledgeService {
     }
 
     /**
+     * 工具主动搜索入口：强制检索，复用改写/四路/评分/升级；历史命中也返回有效正文。
+     *
+     * @param query   自然语言查询
+     * @param current 当前会话 Map
+     * @return 更新后的 Map、返回块与轨迹；服务不可用时 updatedMap 为 null
+     */
+    public DomainToolOutcome searchForTool(String query, Map<Long, DomainKnowledgeBlock> current) {
+        long started = System.nanoTime();
+        Map<Long, DomainKnowledgeBlock> base = current == null ? Map.of() : new LinkedHashMap<>(current);
+        List<String> warnings = new ArrayList<>();
+        Map<Long, DomainKnowledgeBlock> verified;
+        try {
+            verified = revalidate(base).current();
+        } catch (DomainStoreUnavailableException error) {
+            DomainTurnTrace trace = new DomainTurnTrace("tool", null, null, List.of(), List.of(), List.of(),
+                    Map.of(), List.of(), 0, 0, List.of(NOTICE_LOAD_FAILED), elapsed(started));
+            return DomainToolOutcome.unavailable(trace, "领域知识暂时无法核实，请稍后重试");
+        }
+        List<String> knownTopics = verified.values().stream().map(DomainKnowledgeBlock::title)
+                .filter(title -> title != null && !title.isBlank()).distinct().toList();
+        DomainQueryDecision decision = rewriter.rewrite(query, List.of(), knownTopics, true);
+        DomainRetrievalResult retrieval = retrievalService.retrieve(decision, query, "tool", verified.keySet(), 0,
+                knownTopics.size());
+        if (retrieval.unavailable()) {
+            warnings.addAll(retrieval.warnings());
+            DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(), List.of(), List.of(),
+                    List.of(), Map.of(), List.of(), 0, knownTopics.size(), warnings, elapsed(started));
+            return DomainToolOutcome.unavailable(trace, NOTICE_RETRIEVAL_UNAVAILABLE);
+        }
+        MergeOutcome merge;
+        try {
+            merge = mergePassed(verified, retrieval, warnings);
+        } catch (DomainStoreUnavailableException error) {
+            DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(), List.of(), List.of(),
+                    retrieval.rehitIds(), Map.of(), List.of(), 0, knownTopics.size(),
+                    List.of(NOTICE_LOAD_FAILED), elapsed(started));
+            return DomainToolOutcome.unavailable(trace, "领域知识正文暂时无法核实，请稍后重试");
+        }
+        warnings.addAll(retrieval.warnings());
+        warnings.addAll(merge.warnings());
+        List<Long> resultIds = new ArrayList<>();
+        for (Long id : merge.orderedBlocks().keySet()) {
+            DomainKnowledgeBlock block = merge.orderedBlocks().get(id);
+            if (merge.addedIds().contains(id) || merge.upgradedIds().contains(id)
+                    || merge.rehitBlockIds().contains(id) || block != null && !block.searchable()
+                    && merge.upgradedIds().contains(id)) {
+                resultIds.add(id);
+            }
+        }
+        List<DomainKnowledgeBlock> resultBlocks = new ArrayList<>();
+        for (Long id : resultIds) {
+            DomainKnowledgeBlock block = merge.orderedBlocks().get(id);
+            if (block != null) {
+                resultBlocks.add(block);
+            }
+        }
+        String error = null;
+        String message = null;
+        if (retrieval.rerankAllFailed()) {
+            warnings.add(NOTICE_RERANK_UNAVAILABLE);
+            if (resultBlocks.isEmpty()) {
+                error = NOTICE_RERANK_UNAVAILABLE;
+            }
+        } else if (resultBlocks.isEmpty()) {
+            message = "未找到相关领域知识";
+        }
+        DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(),
+                List.copyOf(merge.addedIds()), List.copyOf(merge.upgradedIds()), retrieval.rehitIds(),
+                merge.coverageByParent(), merge.invalidCandidateIds(), 0, knownTopics.size(),
+                List.copyOf(warnings), elapsed(started));
+        return new DomainToolOutcome(merge.orderedBlocks(), List.copyOf(resultBlocks), trace,
+                List.copyOf(warnings), message, error, false);
+    }
+
+    /**
      * 恢复运行或人工审批继续时仅复核会话已有块，不重新判断或检索。
      */
     public DomainTurnResult revalidateOnly(Object existingRaw) {

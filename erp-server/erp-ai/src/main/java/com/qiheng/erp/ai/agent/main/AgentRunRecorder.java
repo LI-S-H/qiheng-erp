@@ -79,6 +79,11 @@ final class AgentRunRecorder implements ClarificationTraceSink {
         return runId;
     }
 
+    /** 记录额外结构化轨迹（如 DOMAIN_INJECTION），沿用本轮流水的任务标识。 */
+    void recordTrace(String eventType, Object content) {
+        traces.record(eventType, content);
+    }
+
     long userId() {
         return userId;
     }

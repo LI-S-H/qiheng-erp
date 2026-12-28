@@ -44,7 +44,8 @@ public final class ToolJsonInterceptor extends ToolInterceptor {
     @Override
     public ToolCallResponse interceptToolCall(ToolCallRequest request, ToolCallHandler handler) {
         if (!Set.of("query_sql_data", "readDataset", "listDatasets", "listAnalysisResults", "readAnalysisResult",
-                "analyzeData", "createReport", "forecastDemand")
+                "analyzeData", "createReport", "forecastDemand", "search_domain_knowledge",
+                "read_domain_knowledge")
                 .contains(request.getToolName())) {
             return handler.call(request);
         }

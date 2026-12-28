@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.shared.text.CompressionTranscript;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 /**
@@ -81,7 +82,8 @@ public final class ContextCompressionHook extends MessagesModelHook {
         if (!properties.enabled() || messages == null || messages.size() <= properties.minKeepMessages()) {
             return unchanged();
         }
-        int before = TokenEstimator.estimate(messages);
+        int knowledgeTokens = DomainKnowledgeRuntime.tokensFromConfig(config);
+        int before = TokenEstimator.estimate(messages) + knowledgeTokens;
         if (before < properties.maxTokensBeforeSummary()) {
             return unchanged();
         }

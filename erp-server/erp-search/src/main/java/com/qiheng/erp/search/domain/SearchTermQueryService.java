@@ -17,6 +17,7 @@ import com.qiheng.erp.search.model.SearchResult;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** 按精确 term 读取某一文档/分组在索引中的全部条目，供同步对账和残留检查使用。 */
 public final class SearchTermQueryService {
@@ -98,6 +99,51 @@ public final class SearchTermQueryService {
         } catch (IOException | ElasticsearchException error) {
             throw new SearchUnavailableException("Elasticsearch 查询不可用：" + error.getClass().getSimpleName(),
                     error);
+        }
+    }
+
+    /**
+     * 查询指定 term 匹配且某字段存在（例如向量字段 exists）的文档 ID，用于同步对账。
+     *
+     * @param index       索引或别名
+     * @param termField   term 字段
+     * @param value       term 值
+     * @param existsField 必须存在的字段
+     * @param scope       服务端授权范围
+     * @return 文档 ID 列表
+     */
+    public List<String> searchIdsWithTermAndExists(String index, String termField, Object value,
+                                                   String existsField, SearchScope scope) {
+        String target = requireIndex(index);
+        if (!properties.isAllowedIndex(target)) {
+            throw new IllegalArgumentException("索引未在允许清单中：" + target);
+        }
+        if (scope == null || scope.isDenied()) {
+            return List.of();
+        }
+        List<String> known = properties.fieldsOf(target);
+        if (!known.contains(termField) || !known.contains(existsField)) {
+            throw new IllegalArgumentException("字段未在索引配置中声明：" + target);
+        }
+        List<Query> filters = new ArrayList<>();
+        filters.add(Query.of(q -> q.term(t -> t.field(termField).value(fieldValue(value)))));
+        filters.add(Query.of(q -> q.exists(e -> e.field(existsField))));
+        scope.permissionFilter().ifPresent(filters::add);
+        SearchRequest request = SearchRequest.of(s -> s.index(target)
+                .query(Query.of(q -> q.bool(b -> b.filter(filters))))
+                .size(10_000).source(src -> src.fetch(false)));
+        try {
+            SearchResponse<Map> response = client.search(request, Map.class);
+            HitsMetadata<Map> metadata = response.hits();
+            List<Hit<Map>> raw = metadata == null || metadata.hits() == null ? List.of() : metadata.hits();
+            List<String> ids = new ArrayList<>(raw.size());
+            for (Hit<Map> hit : raw) {
+                ids.add(hit.id());
+            }
+            return List.copyOf(ids);
+        } catch (IOException | ElasticsearchException error) {
+            throw new SearchUnavailableException("Elasticsearch 对账查询不可用："
+                    + error.getClass().getSimpleName(), error);
         }
     }
 

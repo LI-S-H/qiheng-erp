@@ -39,9 +39,9 @@ public final class DomainKnowledgeRuntime {
     private volatile long renderedVersion = -1;
 
     private static final class SharedState {
-        private Map<Long, DomainKnowledgeBlock> blocks;
+        private volatile Map<Long, DomainKnowledgeBlock> blocks;
         private final Map<Long, Long> upgradedChildToParent = new LinkedHashMap<>();
-        private long version;
+        private volatile long version;
 
         private SharedState(Map<Long, DomainKnowledgeBlock> blocks) {
             this.blocks = copyBlocks(blocks);
@@ -171,29 +171,26 @@ public final class DomainKnowledgeRuntime {
 
     /** 按当前块优先级过滤已工具展示的块后渲染并缓存，共享版本变化时重建。 */
     public DomainKnowledgeRenderer.Rendered rendered() {
-        long currentVersion;
-        synchronized (shared) {
-            currentVersion = shared.version;
-        }
+        long currentVersion = shared.version;
+        Map<Long, DomainKnowledgeBlock> snapshot = shared.blocks;
         DomainKnowledgeRenderer.Rendered value = rendered;
         if (value != null && renderedVersion == currentVersion) {
             return value;
         }
         synchronized (this) {
-            synchronized (shared) {
-                currentVersion = shared.version;
-            }
+            currentVersion = shared.version;
+            snapshot = shared.blocks;
             if (rendered != null && renderedVersion == currentVersion) {
                 return rendered;
             }
             List<DomainKnowledgeBlock> visible = new ArrayList<>();
-            for (DomainKnowledgeBlock block : shared.blocks.values()) {
+            for (DomainKnowledgeBlock block : snapshot.values()) {
                 if (!toolShownIds.contains(block.id())) {
                     visible.add(block);
                 }
             }
             boolean noticeStillVisible = !visible.isEmpty() || notices.isEmpty()
-                    || shared.blocks.isEmpty() || shared.blocks.keySet().stream()
+                    || snapshot.isEmpty() || snapshot.keySet().stream()
                     .anyMatch(id -> !toolShownIds.contains(id));
             rendered = DomainKnowledgeRenderer.render(visible, maxTokens, overflowTokens, availableTokens,
                     noticeStillVisible ? notices : List.of());

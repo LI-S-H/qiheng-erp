@@ -122,6 +122,14 @@ class MarkdownStructureParserTest {
         assertThat(headings).isEqualTo(6);
     }
 
+    @Test
+    void atxHeadingFollowedByHorizontalRuleKeepsRuleAsDirectContent() {
+        DocumentSection root = parser.parse("# 标题\n\n---\n\n正文内容。\n\n## 二级\n\n---\n\n二级正文。");
+        DocumentSection h1 = root.children().getFirst();
+        assertThat(h1.directContent()).contains("---", "正文内容。");
+        assertThat(h1.children().getFirst().directContent()).contains("---", "二级正文。");
+    }
+
     private long count(DocumentSection section) {
         long count = section.title().isBlank() ? 0 : 1;
         for (DocumentSection child : section.children()) {

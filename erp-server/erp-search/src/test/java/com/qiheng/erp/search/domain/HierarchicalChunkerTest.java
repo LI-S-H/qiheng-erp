@@ -115,6 +115,26 @@ class HierarchicalChunkerTest {
     }
 
     @Test
+    void tableAfterExplanationParagraphPreservesPrefixAndHeader() {
+        StringBuilder rows = new StringBuilder("说明段：下表列出字段含义。\n\n| 字段 | 含义 |\n| --- | --- |\n");
+        for (int index = 0; index < 100; index++) {
+            rows.append("| 字段").append(index).append(" | 解释").append(index).append(" |\n");
+        }
+        rows.append("\n表后补充说明。");
+        DocumentSection root = parser.parse("# 文档\n\n## 说明表\n\n" + rows);
+        List<KnowledgeChunk> chunks = chunker.chunk(root, options, this::tokens);
+        List<String> contents = chunks.stream().filter(KnowledgeChunk::searchable)
+                .map(KnowledgeChunk::content).toList();
+        assertThat(contents).anyMatch(content -> content.startsWith("说明段：下表列出字段含义。"));
+        assertThat(contents.stream().filter(content -> content.startsWith("| 字段 | 含义 |")).count())
+                .isGreaterThan(1);
+        assertThat(contents).anyMatch(content -> content.contains("表后补充说明。"));
+        assertThat(contents.stream().filter(content -> content.startsWith("| 字段 | 含义 |"))
+                .allMatch(content -> content.startsWith("| 字段 | 含义 |\n| --- | --- |")));
+        assertThat(String.join("\n", contents)).contains("| 字段0 | 解释0 |", "| 字段99 | 解释99 |");
+    }
+
+    @Test
     void longContinuousTextCreatesLogicalParentsAndChildrenAndAvoidsDuplicate() {
         String body = "这是一个较长的业务规则说明，用于验证超长正文按语义拆分和父子关系。".repeat(120);
         DocumentSection root = parser.parse("# 文档\n\n## 长文\n\n" + body + "\n");

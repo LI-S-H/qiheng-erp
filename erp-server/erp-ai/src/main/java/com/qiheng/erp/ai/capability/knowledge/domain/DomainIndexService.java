@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * 领域知识 ES 投影与对账服务。
@@ -46,6 +47,8 @@ public final class DomainIndexService {
     private final SearchTermQueryService terms;
     private final EmbeddingService embeddings;
     private final ObjectMapper mapper;
+    /** 同进程文档同步与全量重建互斥：重建扫描期间发布的新文档等待切别名后投影到新索引。 */
+    private final ReentrantReadWriteLock indexLock = new ReentrantReadWriteLock();
 
     public DomainIndexService(AiDomainKnowledgeProperties properties, AiDomainDocumentMapper documentMapper,
                               AiDomainChunkMapper chunkMapper, SearchIndexService indices,
@@ -67,7 +70,7 @@ public final class DomainIndexService {
     }
 
     /** 显式初始化别名与首个物理索引，不自动扫描目录或重建已有数据。 */
-    public synchronized DomainSyncReport initializeAlias() {
+    public DomainSyncReport initializeAlias() {
         long started = System.nanoTime();
         String alias = alias();
         try {
@@ -146,6 +149,7 @@ public final class DomainIndexService {
                     "文档版本已变化，旧任务不得回写", elapsed(started));
         }
         String alias = alias();
+        indexLock.readLock().lock();
         try {
             if (!indices.aliasExists(alias)) {
                 DomainSyncReport init = initializeAlias();
@@ -158,9 +162,11 @@ public final class DomainIndexService {
                     || document.getDeleted() != null && document.getDeleted() == 1;
             List<AiDomainChunk> searchable = inactive ? List.of() : chunks.stream()
                     .filter(chunk -> chunk.getSearchable() != null && chunk.getSearchable() == 1).toList();
-            if (!inactive && !Objects.equals(properties.embedding().model(), embeddings.model())) {
-                return markFailed(document, "向量模型配置漂移：配置=" + properties.embedding().model()
-                        + "，服务=" + embeddings.model(), started);
+            if (!inactive && (!Objects.equals(properties.embedding().model(), embeddings.model())
+                    || !Objects.equals(document.getEmbeddingModel(), embeddings.model()))) {
+                return markFailed(document, "向量模型配置漂移：文档=" + document.getEmbeddingModel()
+                        + "，配置=" + properties.embedding().model() + "，服务=" + embeddings.model()
+                        + "；需显式重算，不在同步时自动覆盖", started);
             }
             ApplyOutcome outcome = applyDifferences(document, chunks, searchable, alias);
             if (outcome.failures().size() > 0) {
@@ -189,6 +195,8 @@ public final class DomainIndexService {
         } catch (RuntimeException error) {
             log.warn("领域文档同步异常 documentId={} errorType={}", documentId, error.getClass().getSimpleName());
             return markFailed(document, error.getClass().getSimpleName() + ": " + safeMessage(error), started);
+        } finally {
+            indexLock.readLock().unlock();
         }
     }
 
@@ -381,19 +389,61 @@ public final class DomainIndexService {
                 searchable.size(), actual.size(), List.copyOf(missing), List.copyOf(extra), List.copyOf(issues));
     }
 
-    /** 只读对账所有文档，按文档 ID 分页，不修改 MySQL 或 ES。 */
+    /** 只读对账所有文档，按文档 ID 分页，不修改 MySQL 或 ES；同时检查错误 documentId 的孤儿残留。 */
     public List<DomainReconcileReport> reconcileAll() {
         List<DomainReconcileReport> reports = new ArrayList<>();
+        Set<Long> allExpectedIds = new LinkedHashSet<>();
         long lastId = 0;
         while (true) {
             List<AiDomainDocument> page = documentMapper.selectPageAfter(lastId, 100);
             if (page.isEmpty()) {
                 break;
             }
+            List<Long> activeIds = new ArrayList<>();
             for (AiDomainDocument document : page) {
                 reports.add(reconcileDocument(document.getId()));
                 lastId = Math.max(lastId, document.getId());
+                boolean active = document.getStatus() != null && document.getStatus() == 1
+                        && (document.getDeleted() == null || document.getDeleted() == 0);
+                if (active) {
+                    activeIds.add(document.getId());
+                }
             }
+            if (!activeIds.isEmpty()) {
+                for (AiDomainChunk chunk : chunkMapper.selectByDocumentIds(activeIds)) {
+                    if (chunk.getSearchable() != null && chunk.getSearchable() == 1 && chunk.getId() != null) {
+                        allExpectedIds.add(chunk.getId());
+                    }
+                }
+            }
+        }
+        try {
+            List<Long> orphanIds = new ArrayList<>();
+            Set<String> seenExpectedStrings = new LinkedHashSet<>();
+            for (Long id : allExpectedIds) {
+                seenExpectedStrings.add(String.valueOf(id));
+            }
+            for (String esId : terms.listAllIds(alias(), SearchScope.unrestricted())) {
+                if (!seenExpectedStrings.contains(esId)) {
+                    Long parsed = parseLong(esId);
+                    if (parsed != null) {
+                        orphanIds.add(parsed);
+                    }
+                }
+            }
+            if (!orphanIds.isEmpty()) {
+                List<DomainReconcileReport.Issue> issues = orphanIds.stream()
+                        .map(id -> new DomainReconcileReport.Issue(id, "orphan",
+                                "ES 存在未归属 MySQL 有效文档的孤儿块"))
+                        .toList();
+                reports.add(new DomainReconcileReport(null, null, null, null, false, allExpectedIds.size(),
+                        orphanIds.size(), List.of(), orphanIds, issues));
+            }
+        } catch (RuntimeException error) {
+            log.warn("领域索引全局孤儿对账失败 alias={} errorType={}", alias(), error.getClass().getSimpleName());
+            reports.add(new DomainReconcileReport(null, null, null, null, false, allExpectedIds.size(), 0,
+                    List.of(), List.of(), List.of(new DomainReconcileReport.Issue(null, "reconcile",
+                    "全局孤儿对账失败：" + safeMessage(error)))));
         }
         return List.copyOf(reports);
     }
@@ -401,11 +451,13 @@ public final class DomainIndexService {
     /**
      * 全量重建到新物理索引，校验后切换别名并保留旧索引用于回退；仅显式调用，不在启动时执行。
      */
-    public synchronized DomainSyncReport rebuildAll() {
+    public DomainSyncReport rebuildAll() {
         long started = System.nanoTime();
         String alias = alias();
         String physical = alias + "_v" + System.currentTimeMillis();
         List<String> oldIndices = List.of();
+        boolean switched = false;
+        indexLock.writeLock().lock();
         try {
             if (indices.indexExists(alias) && !indices.aliasExists(alias)) {
                 return DomainSyncReport.failed("rebuild", null, null, null,
@@ -441,9 +493,13 @@ public final class DomainIndexService {
                         byId.put(document.getId(), document);
                     }
                     for (AiDomainChunk chunk : pageChunks) {
+                        AiDomainDocument document = byId.get(chunk.getDocumentId());
+                        if (document == null || !Objects.equals(document.getEmbeddingModel(), embeddings.model())) {
+                            throw new IllegalStateException("全量重建检测到向量模型配置漂移，需人工确认后显式重算");
+                        }
                         chunks.add(chunk);
                         contents.add(chunk.getContent());
-                        documentsList.add(byId.get(chunk.getDocumentId()));
+                        documentsList.add(document);
                     }
                 }
             }
@@ -478,16 +534,31 @@ public final class DomainIndexService {
                 return DomainSyncReport.failed("rebuild", null, null, null, error, elapsed(started));
             }
             indices.switchAlias(alias, physical, oldIndices);
-            indices.refresh(alias);
+            switched = true;
+            try {
+                indices.refresh(alias);
+            } catch (RuntimeException refreshError) {
+                log.warn("重建已切换别名但刷新失败 alias={} index={} errorType={}", alias, physical,
+                        refreshError.getClass().getSimpleName());
+                return DomainSyncReport.failed("rebuild", null, null, null,
+                        "已切换别名到 " + physical + " 但刷新失败，禁止删除新索引，请人工刷新校验；旧索引="
+                                + oldIndices, elapsed(started));
+            }
             return new DomainSyncReport("rebuild", null, null, null, true, false, items.size(), 0, 0,
                     List.of(), null, elapsed(started), oldIndices);
         } catch (RuntimeException error) {
-            try {
-                indices.deleteIndex(physical);
-            } catch (RuntimeException cleanupError) {
-                log.warn("重建异常后的临时索引清理失败 index={}", physical);
+            if (!switched) {
+                try {
+                    indices.deleteIndex(physical);
+                } catch (RuntimeException cleanupError) {
+                    log.warn("重建异常后的临时索引清理失败 index={}", physical);
+                }
+            } else {
+                log.warn("重建切别名后异常，保留新索引避免线上失效 alias={} index={}", alias, physical);
             }
             return DomainSyncReport.failed("rebuild", null, null, null, safeMessage(error), elapsed(started));
+        } finally {
+            indexLock.writeLock().unlock();
         }
     }
 

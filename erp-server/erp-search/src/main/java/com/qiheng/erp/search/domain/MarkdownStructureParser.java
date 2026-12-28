@@ -131,9 +131,13 @@ public final class MarkdownStructureParser {
      */
     private static int headingContentStartLine(Heading heading, int startLine, List<String> lines) {
         if ((heading.getLevel() == 1 || heading.getLevel() == 2) && startLine + 1 < lines.size()) {
-            String next = lines.get(startLine + 1);
-            if (next.matches("^ {0,3}(=+|-+)\\s*$")) {
-                return startLine + 2;
+            String headingLine = lines.get(startLine).stripLeading();
+            // ATX 标题自身以 # 开头时，下一行 --- 是正文/分隔线，不是 Setext 下划线。
+            if (!headingLine.startsWith("#")) {
+                String next = lines.get(startLine + 1);
+                if (next.matches("^ {0,3}(=+|-+)\\s*$")) {
+                    return startLine + 2;
+                }
             }
         }
         return startLine + 1;

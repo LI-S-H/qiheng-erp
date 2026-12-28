@@ -38,6 +38,11 @@ public record AiDomainKnowledgeProperties(
         if (enabled && (indexName == null || indexName.isBlank())) {
             throw new IllegalArgumentException("领域知识索引名不能为空");
         }
+        if (rerank.inputBudget() > 0 && rerank.outputReserve() > 0
+                && (long) rerank.inputBudget() + rerank.outputReserve() + Math.max(0, rerank.margin())
+                > llm.context()) {
+            throw new IllegalArgumentException("领域评分输入预算、输出预留与误差余量之和不能超过 2B 模型窗口");
+        }
     }
 
     public record Embedding(@DefaultValue("qwen3-embedding:0.6b") String model,

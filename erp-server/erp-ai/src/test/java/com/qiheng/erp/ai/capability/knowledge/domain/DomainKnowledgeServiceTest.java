@@ -179,6 +179,12 @@ class DomainKnowledgeServiceTest {
         var read = f.service.readBlocks(List.of(403L), result.domainContext(), result.runtime());
         assertThat(read.error()).isNull();
         assertThat(read.blocks()).singleElement().extracting(DomainKnowledgeBlock::id).isEqualTo(202L);
+        // 跨轮/恢复后无内存映射时，通过 MySQL parent_id 仍能把旧子块 ID 映射到会话完整父块。
+        var readWithoutMapping = f.service.readBlocks(List.of(403L), result.domainContext(),
+                new DomainKnowledgeRuntime("MAIN", result.domainContext(), 17000));
+        assertThat(readWithoutMapping.error()).isNull();
+        assertThat(readWithoutMapping.blocks()).singleElement().extracting(DomainKnowledgeBlock::id)
+                .isEqualTo(202L);
         var unrelated = f.service.readBlocks(List.of(9999L), result.domainContext(), result.runtime());
         assertThat(unrelated.blocks()).isEmpty();
         assertThat(unrelated.invalidIds()).containsExactly(9999L);

@@ -86,20 +86,14 @@ public final class DomainKnowledgeRenderer {
         }
         List<DomainKnowledgeBlock> included = new ArrayList<>();
         List<DomainKnowledgeBlock> omitted = new ArrayList<>();
-        boolean stop = false;
         boolean overflowUsed = false;
+        boolean acceptedOverflow = false;
         for (int index = 0; index < blocks.size(); index++) {
             DomainKnowledgeBlock block = blocks.get(index);
             List<DomainKnowledgeBlock> remainingAfter = blocks.subList(index + 1, blocks.size());
-            List<DomainKnowledgeBlock> currentOmitted = new ArrayList<>();
-            currentOmitted.add(block);
-            currentOmitted.addAll(remainingAfter);
-            int currentTokens = TokenEstimator.estimate(compose(HEADER, included, currentOmitted,
-                    effectiveNotices, false));
-            if (stop || currentTokens >= effectiveSoft) {
+            if (acceptedOverflow) {
                 omitted.add(block);
                 omitted.addAll(remainingAfter);
-                stop = true;
                 break;
             }
             List<DomainKnowledgeBlock> trialIncluded = new ArrayList<>(included);
@@ -113,13 +107,12 @@ public final class DomainKnowledgeRenderer {
             if (trialTokens <= hardLimit) {
                 included.add(block);
                 overflowUsed = true;
+                acceptedOverflow = true;
                 omitted.addAll(remainingAfter);
-                stop = true;
                 break;
             }
             omitted.add(block);
             omitted.addAll(remainingAfter);
-            stop = true;
             break;
         }
         String finalText = compose(HEADER, included, omitted, effectiveNotices, false);

@@ -62,6 +62,8 @@ public final class DomainQueryRewriter {
                 properties.query().historyTurns());
         turns = trimHistory(turns, properties.query().historyTokens());
         List<String> topics = trimTopics(knownTopics, properties.query().topicTokens());
+        int schemaTokens = TokenEstimator.estimate(outputSchemaJson());
+        int hardLimit = properties.llm().context() - QUERY_OUTPUT_RESERVE - Math.max(0, properties.rerank().margin());
         ObjectNode data = buildData(normalizedQuestion, turns, topics, forceSearch);
         String dataJson;
         try {
@@ -69,24 +71,30 @@ public final class DomainQueryRewriter {
         } catch (Exception error) {
             return fallback(normalizedQuestion, "改写输入序列化失败", started);
         }
-        int estimated = TokenEstimator.estimate(DomainQueryPrompt.SYSTEM_PROMPT) + TokenEstimator.estimate(dataJson)
-                + DomainQueryPrompt.SYSTEM_PROMPT.length() / 4;
-        int hardLimit = properties.llm().context() - QUERY_OUTPUT_RESERVE;
-        if (estimated > hardLimit) {
-            // 优先保留当前问题和系统约束，逐轮删除历史，再删主题。
-            turns = List.of();
-            topics = List.of();
-            data = buildData(normalizedQuestion, turns, topics, forceSearch);
+        int estimated = estimateQueryInput(dataJson, schemaTokens);
+        // 按完整轮从 2 降 1 再降 0，必要时逐项删除已有主题，每一步重新估算完整请求。
+        while (estimated > hardLimit && !turns.isEmpty()) {
+            turns = List.copyOf(turns.subList(1, turns.size()));
             try {
+                data = buildData(normalizedQuestion, turns, topics, forceSearch);
                 dataJson = mapper.writeValueAsString(data);
             } catch (Exception error) {
                 return fallback(normalizedQuestion, "改写输入序列化失败", started);
             }
-            estimated = TokenEstimator.estimate(DomainQueryPrompt.SYSTEM_PROMPT) + TokenEstimator.estimate(dataJson)
-                    + DomainQueryPrompt.SYSTEM_PROMPT.length() / 4;
-            if (estimated > hardLimit) {
-                return fallback(normalizedQuestion, "改写输入超过 2B 模型窗口", started);
+            estimated = estimateQueryInput(dataJson, schemaTokens);
+        }
+        while (estimated > hardLimit && !topics.isEmpty()) {
+            topics = List.copyOf(topics.subList(0, topics.size() - 1));
+            try {
+                data = buildData(normalizedQuestion, turns, topics, forceSearch);
+                dataJson = mapper.writeValueAsString(data);
+            } catch (Exception error) {
+                return fallback(normalizedQuestion, "改写输入序列化失败", started);
             }
+            estimated = estimateQueryInput(dataJson, schemaTokens);
+        }
+        if (estimated > hardLimit) {
+            return fallback(normalizedQuestion, "改写输入超过 2B 模型窗口", started);
         }
         try {
             String response = client.generate(DomainQueryPrompt.SYSTEM_PROMPT, dataJson, outputSchema(),
@@ -214,6 +222,19 @@ public final class DomainQueryRewriter {
         topics.forEach(topicArray::add);
         data.put("forceSearch", forceSearch);
         return data;
+    }
+
+    private int estimateQueryInput(String dataJson, int schemaTokens) {
+        return TokenEstimator.estimate(DomainQueryPrompt.SYSTEM_PROMPT) + TokenEstimator.estimate(dataJson)
+                + schemaTokens + Math.max(0, properties.rerank().margin());
+    }
+
+    private String outputSchemaJson() {
+        try {
+            return mapper.writeValueAsString(outputSchema());
+        } catch (Exception error) {
+            return "";
+        }
     }
 
     private ObjectNode outputSchema() {

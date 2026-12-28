@@ -19,6 +19,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 适配本地 Ollama /api/embed 的 Spring AI EmbeddingModel。
@@ -27,6 +29,9 @@ import java.util.List;
  * 维度、有限值和非零向量，任何异常都抛出 {@link EmbeddingException} 供上层待重试。</p>
  */
 public final class OllamaEmbeddingModel implements EmbeddingModel {
+
+    /** 同机本地向量模型调用限制并发，避免与 2B 生成争抢 GPU。 */
+    private static final Semaphore GPU_SLOTS = new Semaphore(1, true);
 
     private final String url;
     private final String model;
@@ -87,6 +92,16 @@ public final class OllamaEmbeddingModel implements EmbeddingModel {
             throw new EmbeddingException("向量请求构造失败：" + error.getClass().getSimpleName(), error);
         }
         HttpResponse<String> response;
+        boolean acquired;
+        try {
+            acquired = GPU_SLOTS.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new EmbeddingException("向量服务排队被中断", error);
+        }
+        if (!acquired) {
+            throw new EmbeddingException("向量服务排队超时");
+        }
         try {
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException error) {
@@ -94,6 +109,8 @@ public final class OllamaEmbeddingModel implements EmbeddingModel {
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new EmbeddingException("向量服务调用被中断", error);
+        } finally {
+            GPU_SLOTS.release();
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new EmbeddingException("向量服务返回状态 " + response.statusCode());

@@ -114,7 +114,7 @@ public final class ReadDomainKnowledgeTool {
     private int toolBudget(DomainKnowledgeRuntime runtime) {
         int configured = properties.context().toolMaxTokens();
         int available = runtime == null ? -1 : runtime.availableTokens();
-        return available > 0 ? Math.max(1, Math.min(configured, available)) : configured;
+        return available >= 0 ? Math.min(configured, available) : configured;
     }
 
     private long elapsed(long started) {

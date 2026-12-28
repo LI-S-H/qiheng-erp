@@ -206,7 +206,7 @@ public final class HierarchicalChunker {
         private List<String> splitTable(String content, int maxTokens) {
             String[] lines = content.split("\n", -1);
             int separator = -1;
-            for (int index = 1; index < Math.min(lines.length, 6); index++) {
+            for (int index = 1; index < lines.length; index++) {
                 if (lines[index].matches("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)+\\|?\\s*$")) {
                     separator = index;
                     break;
@@ -215,10 +215,23 @@ public final class HierarchicalChunker {
             if (separator < 1 || separator + 1 >= lines.length) {
                 return null;
             }
-            String header = String.join("\n", List.of(lines[0], lines[1]));
+            int tableStart = separator - 1;
+            if (!lines[tableStart].contains("|")) {
+                return null;
+            }
+            int tableEnd = separator + 1;
+            while (tableEnd < lines.length && lines[tableEnd].contains("|")
+                    && !lines[tableEnd].isBlank()) {
+                tableEnd++;
+            }
+            String header = lines[tableStart] + "\n" + lines[separator];
             List<String> chunks = new ArrayList<>();
+            String prefix = String.join("\n", java.util.Arrays.copyOfRange(lines, 0, tableStart)).strip();
+            if (!prefix.isEmpty()) {
+                chunks.addAll(splitContent(prefix, maxTokens));
+            }
             StringBuilder current = new StringBuilder(header);
-            for (int index = separator + 1; index < lines.length; index++) {
+            for (int index = separator + 1; index < tableEnd; index++) {
                 String row = lines[index];
                 String candidate = current + "\n" + row;
                 if (counter.applyAsInt(candidate) > maxTokens && current.length() > header.length()) {
@@ -229,6 +242,10 @@ public final class HierarchicalChunker {
             }
             if (current.length() > header.length()) {
                 chunks.add(current.toString().strip());
+            }
+            String suffix = String.join("\n", java.util.Arrays.copyOfRange(lines, tableEnd, lines.length)).strip();
+            if (!suffix.isEmpty()) {
+                chunks.addAll(splitContent(suffix, maxTokens));
             }
             for (String chunk : chunks) {
                 if (counter.applyAsInt(chunk) > maxTokens) {

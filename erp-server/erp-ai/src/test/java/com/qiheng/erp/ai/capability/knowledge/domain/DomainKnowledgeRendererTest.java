@@ -120,6 +120,31 @@ class DomainKnowledgeRendererTest {
     }
 
     @Test
+    void manyOmittedTitlesDoNotBlockLastBlockCrossingSoftBudget() {
+        List<java.util.ArrayList<DomainKnowledgeBlock>> ignored = List.of();
+        DomainKnowledgeBlock small = block(1, "第一块正文", 1);
+        DomainKnowledgeBlock crossing = block(2, "字".repeat(16500), 2);
+        // 额外 200 个短块只在省略提示中占少量 Token，不应导致第二块尚未尝试跨线就被停止。
+        java.util.ArrayList<DomainKnowledgeBlock> blocks = new java.util.ArrayList<>();
+        blocks.add(small);
+        blocks.add(crossing);
+        for (int index = 0; index < 200; index++) {
+            blocks.add(block(100 + index, "短", index + 3));
+        }
+        var rendered = DomainKnowledgeRenderer.render(blocks, SOFT, OVERFLOW, List.of());
+        assertThat(rendered.tokens()).isLessThanOrEqualTo(HARD);
+        assertThat(rendered.includedIds()).contains(1L);
+        // 16500 与大量省略提示合计可能超过 19000，因此要么整块拒绝并保留提示，要么包含且不溢出；
+        // 关键是不能截断正文，也不能把已选第一块反向淘汰造成无知识输出。
+        if (rendered.includedIds().contains(2L)) {
+            assertThat(rendered.tokens()).isLessThanOrEqualTo(HARD);
+        } else {
+            assertThat(rendered.omittedIds()).contains(2L);
+            assertThat(rendered.text()).contains("领域知识补充提示");
+        }
+    }
+
+    @Test
     void noticesOnlyAndEmptyCasesDoNotEmitEmptyHeader() {
         assertThat(DomainKnowledgeRenderer.render(List.of(), SOFT, OVERFLOW, List.of()).text()).isEmpty();
         var notice = DomainKnowledgeRenderer.render(List.of(), SOFT, OVERFLOW, List.of("本轮未新增领域知识。"));

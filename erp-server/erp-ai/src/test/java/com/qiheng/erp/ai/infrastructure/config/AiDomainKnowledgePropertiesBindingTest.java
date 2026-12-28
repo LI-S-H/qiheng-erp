@@ -69,5 +69,7 @@ class AiDomainKnowledgePropertiesBindingTest {
                 .run(context -> assertThat(context).hasFailed());
         runner.withPropertyValues("erp.ai.domain-knowledge.parent.coverage-threshold=-0.1")
                 .run(context -> assertThat(context).hasFailed());
+        runner.withPropertyValues("erp.ai.domain-knowledge.rerank.input-budget=10000")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

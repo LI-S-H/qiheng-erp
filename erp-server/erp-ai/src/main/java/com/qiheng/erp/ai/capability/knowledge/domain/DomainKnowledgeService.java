@@ -229,7 +229,7 @@ public final class DomainKnowledgeService {
                 merge.coverageByParent(), merge.invalidCandidateIds(), 0, knownTopics.size(),
                 List.copyOf(warnings), elapsed(started));
         return new DomainToolOutcome(merge.orderedBlocks(), List.copyOf(resultBlocks), trace,
-                List.copyOf(warnings), message, error, false);
+                List.copyOf(warnings), message, error, false, merge.upgradedChildToParent());
     }
 
     /**
@@ -278,6 +278,7 @@ public final class DomainKnowledgeService {
         Map<Long, Long> resolved = new LinkedHashMap<>();
         List<Long> invalid = new ArrayList<>();
         for (Long requested : unique) {
+            // 先按当前会话已有块判断，后续再对已升级子块做父块映射。
             Long effective = requested;
             if (!session.containsKey(effective) && runtime != null) {
                 Long upgraded = runtime.mapUpgradedParent(requested);
@@ -290,6 +291,31 @@ public final class DomainKnowledgeService {
             } else {
                 resolved.put(requested, effective);
             }
+        }
+        // 允许把历史对话中已升级的旧子块 ID 映射到当前会话中的完整父块。
+        if (!invalid.isEmpty()) {
+            Map<Long, AiDomainChunk> staleRows;
+            try {
+                staleRows = loadValidChunkRows(invalid);
+            } catch (DomainStoreUnavailableException error) {
+                return new DomainReadResult(List.of(), List.of(), "领域知识暂时无法核实，请稍后重试");
+            }
+            List<Long> stillInvalid = new ArrayList<>();
+            for (Long requested : invalid) {
+                AiDomainChunk stale = staleRows.get(requested);
+                Long parentId = stale == null ? null : stale.getParentId();
+                DomainKnowledgeBlock parent = parentId == null ? null : session.get(parentId);
+                if (parentId != null && parent != null && !parent.searchable()
+                        && parent.documentId() == stale.getDocumentId()) {
+                    resolved.put(requested, parentId);
+                    if (runtime != null) {
+                        runtime.recordUpgradeMapping(Map.of(requested, parentId));
+                    }
+                } else {
+                    stillInvalid.add(requested);
+                }
+            }
+            invalid = stillInvalid;
         }
         if (resolved.isEmpty()) {
             return new DomainReadResult(List.of(), List.copyOf(invalid),
@@ -350,6 +376,8 @@ public final class DomainKnowledgeService {
             if (row == null || !validDocument(document) || row.getSearchable() == null
                     || row.getSearchable() != 1 || row.getDocumentId() == null
                     || row.getDocumentId() != candidate.documentId()
+                    || !Objects.equals(document.getEmbeddingModel(), properties.embedding().model())
+                    || !Objects.equals(candidate.embeddingModel(), properties.embedding().model())
                     || !Objects.equals(row.getContentHash(), candidate.contentHash())
                     || !Objects.equals(row.getParentId(), candidate.parentId())
                     || !Objects.equals(row.getContent(), candidate.content())) {
@@ -549,6 +577,7 @@ public final class DomainKnowledgeService {
             AiDomainChunk row = rows.get(id);
             AiDomainDocument document = row == null ? null : docs.get(row.getDocumentId());
             if (stored == null || row == null || !validDocument(document)
+                    || !Objects.equals(document.getEmbeddingModel(), properties.embedding().model())
                     || document.getVersion() == null || stored.documentVersion() != document.getVersion()
                     || !Objects.equals(stored.documentId(), row.getDocumentId())
                     || !Objects.equals(stored.contentHash(), row.getContentHash())

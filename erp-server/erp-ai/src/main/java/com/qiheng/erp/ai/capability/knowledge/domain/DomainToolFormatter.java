@@ -69,18 +69,20 @@ public final class DomainToolFormatter {
 
     private static Formatted formatBlocks(List<DomainKnowledgeBlock> blocks, Map<String, Object> metadata,
                                           int maxTokens) {
-        int budget = Math.max(1, maxTokens);
+        int budget = Math.max(0, maxTokens);
         List<DomainKnowledgeBlock> source = blocks == null ? List.of() : blocks;
         List<DomainKnowledgeBlock> included = new ArrayList<>();
         Map<String, Object> base = new LinkedHashMap<>(metadata);
-        // 先放最小的截断提示，保证元数据本身不超出预算。
-        String compact = serialize(Map.of("status", "TRUNCATED",
-                "message", "工具结果超出上下文预算，请缩小查询或使用 read_domain_knowledge 补读。"));
-        if (TokenEstimator.estimate(compact) > budget) {
-            compact = "{\"status\":\"TRUNCATED\"}";
-            if (TokenEstimator.estimate(compact) > budget) {
-                return new Formatted("", List.of(), idsOf(source), 0);
-            }
+        // 先放带可补读 ID 的截断提示；ID 很多时仅保留预算内能列出的 ID。
+        Map<String, Object> compactMap = new LinkedHashMap<>();
+        compactMap.put("status", "TRUNCATED");
+        compactMap.put("omittedIds", idsOf(source));
+        compactMap.put("omittedCount", source.size());
+        compactMap.put("message", "工具结果超出上下文预算，请缩小查询或使用 read_domain_knowledge 补读以下 ID。");
+        String compact = compactWithinBudget(compactMap, budget);
+        List<Long> compactIds = listedIds(compact);
+        if (compact.isEmpty()) {
+            return new Formatted("", List.of(), List.of(), 0);
         }
         Map<String, Object> initial = buildPayload(base, List.of(), source, null);
         if (TokenEstimator.estimate(serialize(initial)) > budget) {
@@ -96,7 +98,7 @@ public final class DomainToolFormatter {
             }
             initial = buildPayload(base, List.of(), source, null);
             if (TokenEstimator.estimate(serialize(initial)) > budget) {
-                return new Formatted(compact, List.of(), idsOf(source), TokenEstimator.estimate(compact));
+                return new Formatted(compact, List.of(), compactIds, TokenEstimator.estimate(compact));
             }
         }
         for (DomainKnowledgeBlock block : source) {
@@ -125,11 +127,49 @@ public final class DomainToolFormatter {
         }
         if (TokenEstimator.estimate(finalJson) > budget) {
             int compactTokens = TokenEstimator.estimate(compact);
-            return new Formatted(compact, List.of(), idsOf(source), compactTokens);
+            return new Formatted(compact, List.of(), compactIds, compactTokens);
         }
         List<Long> displayed = included.stream().map(DomainKnowledgeBlock::id).toList();
         List<Long> omittedIds = omitted.stream().map(DomainKnowledgeBlock::id).toList();
         return new Formatted(finalJson, displayed, omittedIds, TokenEstimator.estimate(finalJson));
+    }
+
+    private static String compactWithinBudget(Map<String, Object> compactMap, int budget) {
+        @SuppressWarnings("unchecked")
+        List<Long> ids = (List<Long>) compactMap.get("omittedIds");
+        String candidate = serialize(compactMap);
+        while (TokenEstimator.estimate(candidate) > budget && !ids.isEmpty()) {
+            ids.removeLast();
+            compactMap.put("listedOmittedCount", ids.size());
+            candidate = serialize(compactMap);
+        }
+        if (TokenEstimator.estimate(candidate) <= budget) {
+            return candidate;
+        }
+        Map<String, Object> minimal = new LinkedHashMap<>();
+        minimal.put("status", "TRUNCATED");
+        minimal.put("message", "工具结果超出上下文预算，请缩小查询后重新搜索。");
+        candidate = serialize(minimal);
+        if (TokenEstimator.estimate(candidate) <= budget) {
+            return candidate;
+        }
+        candidate = "{\"status\":\"TRUNCATED\"}";
+        return TokenEstimator.estimate(candidate) <= budget ? candidate : "";
+    }
+
+    private static List<Long> listedIds(String compact) {
+        if (compact == null || compact.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Long> ids = new ArrayList<>();
+            for (var node : MAPPER.readTree(compact).path("omittedIds")) {
+                ids.add(node.asLong());
+            }
+            return List.copyOf(ids);
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private static Map<String, Object> buildPayload(Map<String, Object> metadata,

@@ -85,14 +85,15 @@ public final class DomainRerankService {
             if (batch.isEmpty()) {
                 continue;
             }
+            int effectiveInputBudget = effectiveInputBudget();
             // 单项超限候选：先尝试去掉非必要改写上下文后重算，仍超限则明确失败。
             String batchRewritten = rewrittenQuery;
-            if (batch.size() == 1 && inputTokens(question, batchRewritten, batch) > properties.rerank().inputBudget()
+            if (batch.size() == 1 && inputTokens(question, batchRewritten, batch) > effectiveInputBudget
                     && batchRewritten != null && !batchRewritten.isBlank()) {
                 batchRewritten = "";
             }
             int inputTokens = inputTokens(question, batchRewritten, batch);
-            if (inputTokens > properties.rerank().inputBudget()) {
+            if (inputTokens > effectiveInputBudget) {
                 failedIds.addAll(ids);
                 errors.add("评分候选超过输入预算：" + ids);
                 batchTraces.add(new DomainRerankResult.BatchTrace(batchIndex, ids, inputTokens, false,
@@ -104,16 +105,25 @@ public final class DomainRerankService {
             Map<Long, Double> batchScores = null;
             int attempts = 1 + properties.rerank().retry();
             for (int attempt = 1; attempt <= attempts; attempt++) {
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0) {
+                    error = "TIMEOUT: 评分总超时";
+                    break;
+                }
                 try {
                     String dataJson = dataJson(question, batchRewritten, batch);
                     String response = client.generate(DomainRerankPrompt.SYSTEM_PROMPT, dataJson, outputSchema(),
                             properties.rerank().outputReserve(),
-                            Duration.ofMillis(Math.max(1, (deadlineNanos - System.nanoTime()) / 1_000_000L)));
+                            Duration.ofMillis(Math.max(1, remainingNanos / 1_000_000L)));
                     batchScores = parseScores(response, batch);
                     error = null;
                     break;
                 } catch (RuntimeException failure) {
                     error = failure.getClass().getSimpleName() + ": " + safeMessage(failure);
+                    if (deadlineNanos - System.nanoTime() <= 0) {
+                        error = "TIMEOUT: " + error;
+                        break;
+                    }
                 }
             }
             long batchElapsed = elapsed(batchStarted);
@@ -140,7 +150,7 @@ public final class DomainRerankService {
     private List<List<DomainRerankCandidate>> buildBatches(String question, String rewrittenQuery,
                                                            List<DomainRerankCandidate> candidates) {
         int maxPerBatch = Math.min(15, properties.rerank().candidateLimit());
-        int budget = properties.rerank().inputBudget();
+        int budget = effectiveInputBudget();
         List<List<DomainRerankCandidate>> batches = new ArrayList<>();
         List<DomainRerankCandidate> current = new ArrayList<>();
         for (DomainRerankCandidate candidate : candidates) {
@@ -168,6 +178,12 @@ public final class DomainRerankService {
             batches.add(List.copyOf(current));
         }
         return batches;
+    }
+
+    private int effectiveInputBudget() {
+        int windowBudget = properties.llm().context() - properties.rerank().outputReserve()
+                - Math.max(0, properties.rerank().margin());
+        return Math.min(properties.rerank().inputBudget(), windowBudget);
     }
 
     private int inputTokens(String question, String rewrittenQuery, List<DomainRerankCandidate> batch) {

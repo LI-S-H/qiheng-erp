@@ -63,6 +63,7 @@ public final class SearchDomainKnowledgeTool {
         DomainToolOutcome outcome = service.searchForTool(normalized, current);
         if (outcome.updatedMap() != null) {
             runtime.replaceBlocks(outcome.updatedMap());
+            runtime.recordUpgradeMapping(outcome.upgradedChildToParent());
             writeStateUpdate(toolContext, outcome.updatedMap());
         }
         int budget = toolBudget(runtime);
@@ -108,7 +109,7 @@ public final class SearchDomainKnowledgeTool {
     private int toolBudget(DomainKnowledgeRuntime runtime) {
         int configured = properties.context().toolMaxTokens();
         int available = runtime == null ? -1 : runtime.availableTokens();
-        return available > 0 ? Math.max(1, Math.min(configured, available)) : configured;
+        return available >= 0 ? Math.min(configured, available) : configured;
     }
 
     private void writeStateUpdate(ToolContext toolContext, Map<Long, DomainKnowledgeBlock> updated) {

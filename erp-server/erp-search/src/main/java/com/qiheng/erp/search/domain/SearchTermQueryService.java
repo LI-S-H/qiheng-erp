@@ -8,6 +8,7 @@ import co.elastic.clients.elasticsearch.core.SearchRequest;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import co.elastic.clients.elasticsearch.core.search.HitsMetadata;
+import com.qiheng.erp.search.SearchFilters;
 import com.qiheng.erp.search.SearchScope;
 import com.qiheng.erp.search.SearchUnavailableException;
 import com.qiheng.erp.search.config.SearchProperties;
@@ -99,6 +100,36 @@ public final class SearchTermQueryService {
         } catch (IOException | ElasticsearchException error) {
             throw new SearchUnavailableException("Elasticsearch 查询不可用：" + error.getClass().getSimpleName(),
                     error);
+        }
+    }
+
+    /** 列出索引内全部文档 ID（只取 _id），用于发现错误 documentId 的孤儿残留块。 */
+    public List<String> listAllIds(String index, SearchScope scope) {
+        String target = requireIndex(index);
+        if (!properties.isAllowedIndex(target)) {
+            throw new IllegalArgumentException("索引未在允许清单中：" + target);
+        }
+        if (scope == null || scope.isDenied()) {
+            return List.of();
+        }
+        SearchRequest request = SearchRequest.of(s -> {
+            s.index(target).query(SearchFilters.matchAll()).size(10_000).source(src -> src.fetch(false));
+            scope.permissionFilter().ifPresent(filter -> s.query(Query.of(q -> q.bool(b -> b
+                    .must(SearchFilters.matchAll()).filter(filter)))));
+            return s;
+        });
+        try {
+            SearchResponse<Map> response = client.search(request, Map.class);
+            HitsMetadata<Map> metadata = response.hits();
+            List<Hit<Map>> raw = metadata == null || metadata.hits() == null ? List.of() : metadata.hits();
+            List<String> ids = new ArrayList<>(raw.size());
+            for (Hit<Map> hit : raw) {
+                ids.add(hit.id());
+            }
+            return List.copyOf(ids);
+        } catch (IOException | ElasticsearchException error) {
+            throw new SearchUnavailableException("Elasticsearch 列表查询不可用："
+                    + error.getClass().getSimpleName(), error);
         }
     }
 

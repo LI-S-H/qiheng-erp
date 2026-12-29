@@ -2,6 +2,7 @@ package com.qiheng.erp.ai.agent.knowledge.context;
 
 import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
 
@@ -40,6 +41,8 @@ public final class MetricKnowledgeRuntime {
     private final boolean tableOnlyAuthorization;
     private final Set<String> catalogTables;
     private final Set<String> catalogColumns;
+    private final List<KnowledgeOmissionHint> omittedHints;
+    private final Map<Long, Integer> toolShownVersions = new LinkedHashMap<>();
     private volatile MetricKnowledgeRenderer.Rendered rendered;
 
     public MetricKnowledgeRuntime(String agentType, Map<Long, MetricDefinition> definitions,
@@ -91,10 +94,21 @@ public final class MetricKnowledgeRuntime {
                                   AuthorizedSchemaSnapshot snapshot, int maxContextTokens, int overflowTokens,
                                   List<String> notices, boolean stateReplace, Set<Long> addedIds,
                                   boolean tableOnlyAuthorization, AuthorizedSchemaSnapshot catalog) {
+        this(agentType, definitions, snapshot, maxContextTokens, overflowTokens, notices, stateReplace, addedIds,
+                tableOnlyAuthorization, catalog, List.of());
+    }
+
+    /** 携带因预算省略的指标提示列表；提示只含 ID/名称/版本，不含正文。 */
+    public MetricKnowledgeRuntime(String agentType, Map<Long, MetricDefinition> definitions,
+                                  AuthorizedSchemaSnapshot snapshot, int maxContextTokens, int overflowTokens,
+                                  List<String> notices, boolean stateReplace, Set<Long> addedIds,
+                                  boolean tableOnlyAuthorization, AuthorizedSchemaSnapshot catalog,
+                                  List<KnowledgeOmissionHint> omittedHints) {
         this(agentType, definitions, snapshot == null ? Set.of() : snapshot.tableNames(),
                 snapshot == null ? Map.of() : columnsOf(snapshot), maxContextTokens, overflowTokens, notices,
                 stateReplace, addedIds, tableOnlyAuthorization,
-                catalog == null ? null : catalog.tableNames(), catalog == null ? null : catalog.allColumnNames());
+                catalog == null ? null : catalog.tableNames(), catalog == null ? null : catalog.allColumnNames(),
+                omittedHints);
     }
 
     private MetricKnowledgeRuntime(String agentType, Map<Long, MetricDefinition> definitions,
@@ -110,6 +124,16 @@ public final class MetricKnowledgeRuntime {
                                   int maxContextTokens, int overflowTokens, List<String> notices,
                                   boolean stateReplace, Set<Long> addedIds, boolean tableOnlyAuthorization,
                                   Set<String> catalogTables, Set<String> catalogColumns) {
+        this(agentType, definitions, authorizedTables, authorizedColumns, maxContextTokens, overflowTokens,
+                notices, stateReplace, addedIds, tableOnlyAuthorization, catalogTables, catalogColumns, List.of());
+    }
+
+    private MetricKnowledgeRuntime(String agentType, Map<Long, MetricDefinition> definitions,
+                                  Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns,
+                                  int maxContextTokens, int overflowTokens, List<String> notices,
+                                  boolean stateReplace, Set<Long> addedIds, boolean tableOnlyAuthorization,
+                                  Set<String> catalogTables, Set<String> catalogColumns,
+                                  List<KnowledgeOmissionHint> omittedHints) {
         this.agentType = agentType == null || agentType.isBlank() ? AGENT_MAIN : agentType.trim();
         this.definitions = sorted(definitions);
         // null 或空授权均按无可见表处理，禁止退化为不过滤。
@@ -131,6 +155,7 @@ public final class MetricKnowledgeRuntime {
         this.tableOnlyAuthorization = tableOnlyAuthorization;
         this.catalogTables = catalogTables == null ? null : Set.copyOf(catalogTables);
         this.catalogColumns = catalogColumns == null ? null : Set.copyOf(catalogColumns);
+        this.omittedHints = omittedHints == null ? List.of() : List.copyOf(omittedHints);
     }
 
     private static Map<String, Set<String>> columnsOf(AuthorizedSchemaSnapshot snapshot) {
@@ -203,17 +228,46 @@ public final class MetricKnowledgeRuntime {
         if (value == null) {
             value = MetricKnowledgeRenderer.render(agentType, definitions, authorizedTables, authorizedColumns,
                     maxContextTokens, overflowTokens, notices, addedIds, tableOnlyAuthorization,
-                    catalogTables, catalogColumns);
+                    catalogTables, catalogColumns, omittedHints);
             rendered = value;
         }
         return value;
+    }
+
+    /** 当前智能体实际可见的指标 ID 与版本（System 已展示正文 + 本请求工具已展示）。 */
+    public synchronized Map<Long, Integer> visibleVersions() {
+        Map<Long, Integer> visible = new LinkedHashMap<>();
+        for (Long id : rendered().includedIds()) {
+            MetricDefinition definition = definitions.get(id);
+            if (definition != null) {
+                visible.put(id, definition.version());
+            }
+        }
+        toolShownVersions.forEach(visible::putIfAbsent);
+        return Collections.unmodifiableMap(visible);
+    }
+
+    /** 记录本请求工具正文已展示的指标版本；不写共享 Map。 */
+    public synchronized void markToolShown(Map<Long, Integer> shownVersions) {
+        if (shownVersions != null && !shownVersions.isEmpty()) {
+            toolShownVersions.putAll(shownVersions);
+            this.rendered = null;
+        }
+    }
+
+    /** 工具消息被历史压缩后可再次检索已展示知识。 */
+    public synchronized void clearToolShown() {
+        if (!toolShownVersions.isEmpty()) {
+            toolShownVersions.clear();
+            this.rendered = null;
+        }
     }
 
     /** 同一份指标定义切换使用方模板，不改变原始 Map。 */
     public MetricKnowledgeRuntime forAgent(String targetAgentType) {
         return new MetricKnowledgeRuntime(targetAgentType, definitions, authorizedTables, authorizedColumns,
                 maxContextTokens, overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization,
-                catalogTables, catalogColumns);
+                catalogTables, catalogColumns, omittedHints);
     }
 
     /** 保持当前使用方模板，用 SQL 子图当前授权快照过滤未授权表依赖。 */
@@ -226,7 +280,8 @@ public final class MetricKnowledgeRuntime {
             }
         }
         return new MetricKnowledgeRuntime(agentType, definitions, intersection, columns, maxContextTokens,
-                overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization, catalogTables, catalogColumns);
+                overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization, catalogTables, catalogColumns,
+                omittedHints);
     }
 
     /** 保持当前使用方模板，用 SQL 子图当前授权快照的表和列过滤依赖说明。 */
@@ -242,7 +297,8 @@ public final class MetricKnowledgeRuntime {
             columns.put(table, names);
         }
         return new MetricKnowledgeRuntime(agentType, definitions, intersection, columns, maxContextTokens,
-                overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization, catalogTables, catalogColumns);
+                overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization, catalogTables, catalogColumns,
+                omittedHints);
     }
 
     private Set<String> intersectTables(Set<String> tables) {
@@ -276,6 +332,13 @@ public final class MetricKnowledgeRuntime {
         return new MetricKnowledgeRuntime(AGENT_MAIN, result.metricContext(), result.authorizedSchema(),
                 result.maxContextTokens(), result.overflowTokens(), result.notices(), result.stateReplace(),
                 result.addedIds(), result.tableOnlyAuthorization(), result.catalog());
+    }
+
+    /** 由准入结果构建运行时，携带实际展示的省略提示列表。 */
+    public MetricKnowledgeRuntime withOmittedHints(List<KnowledgeOmissionHint> hints) {
+        return new MetricKnowledgeRuntime(agentType, definitions, authorizedTables, authorizedColumns,
+                maxContextTokens, overflowTokens, notices, stateReplace, addedIds, tableOnlyAuthorization,
+                catalogTables, catalogColumns, hints);
     }
 
     /** 从运行配置读取可信指标上下文；不存在返回 null。 */

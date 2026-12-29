@@ -2,6 +2,7 @@ package com.qiheng.erp.ai.agent.knowledge.renderer;
 
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricContentGuard;
+import com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDependency;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
@@ -92,6 +93,16 @@ public final class MetricKnowledgeRenderer {
                                   Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns,
                                   int maxContextTokens, int overflowTokens, List<String> notices, Set<Long> addedIds,
                                   boolean tableOnly, Set<String> catalogTables, Set<String> catalogColumns) {
+        return render(agentType, definitions, authorizedTables, authorizedColumns, maxContextTokens, overflowTokens,
+                notices, addedIds, tableOnly, catalogTables, catalogColumns, List.of());
+    }
+
+    public static Rendered render(String agentType, Map<Long, MetricDefinition> definitions,
+                                  Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns,
+                                  int maxContextTokens, int overflowTokens, List<String> notices, Set<Long> addedIds,
+                                  boolean tableOnly, Set<String> catalogTables, Set<String> catalogColumns,
+                                  List<KnowledgeOmissionHint> omittedHints) {
+        List<KnowledgeOmissionHint> hints = cleanHints(omittedHints);
         if (tableOnly && (catalogTables == null || catalogTables.isEmpty() || catalogColumns == null)) {
             String notice = "【指标知识】暂时无法核实指标数据范围。";
             int tokens = TokenEstimator.estimate(notice);
@@ -121,7 +132,7 @@ public final class MetricKnowledgeRenderer {
             }
         }
         Map<Long, MetricDefinition> ordered = MetricKnowledgeRuntime.sorted(definitions);
-        if (ordered.isEmpty() && effectiveNotices.isEmpty()) {
+        if (ordered.isEmpty() && effectiveNotices.isEmpty() && hints.isEmpty()) {
             return new Rendered("", 0, List.of(), List.of(), List.of(), false);
         }
         List<Long> restrictedIds = new ArrayList<>();
@@ -157,7 +168,7 @@ public final class MetricKnowledgeRenderer {
             Block block = blocks.get(index);
             List<String> candidateBlocks = textBlocks(accepted);
             candidateBlocks.add(block.text());
-            String candidate = compose(header, candidateBlocks, 0, effectiveNotices);
+            String candidate = compose(header, candidateBlocks, 0, effectiveNotices, hints);
             int tokens = TokenEstimator.estimate(candidate);
             if (tokens <= budget) {
                 accepted.add(block);
@@ -177,7 +188,7 @@ public final class MetricKnowledgeRenderer {
         for (int index = stopIndex; index < blocks.size(); index++) {
             omitted.add(blocks.get(index).id());
         }
-        String result = compose(header, textBlocks(accepted), omitted.size(), effectiveNotices);
+        String result = compose(header, textBlocks(accepted), omitted.size(), effectiveNotices, hints);
         int resultTokens = TokenEstimator.estimate(result);
         int hardLimit = safeAdd(budget, overflow);
         // 省略提示和本页提示同样占预算；按统一 B+G 重新核算并最多回退已加入的完整块。
@@ -185,7 +196,7 @@ public final class MetricKnowledgeRenderer {
             Block removed = accepted.removeLast();
             included.remove(removed.id());
             omitted.add(0, removed.id());
-            result = compose(header, textBlocks(accepted), omitted.size(), effectiveNotices);
+            result = compose(header, textBlocks(accepted), omitted.size(), effectiveNotices, hints);
             resultTokens = TokenEstimator.estimate(result);
         }
         overflowUsed = resultTokens > budget;
@@ -196,11 +207,17 @@ public final class MetricKnowledgeRenderer {
             if (retainedNotices.remove("本轮未新增指标知识。")) {
                 retainedNotices.add("本轮未新增指标知识。");
             }
-            String candidate = compose(header, List.of(), omitted.size(), retainedNotices);
+            List<KnowledgeOmissionHint> retainedHints = new ArrayList<>(hints);
+            String candidate = compose(header, List.of(), omitted.size(), retainedNotices, retainedHints);
             int tokens = TokenEstimator.estimate(candidate);
+            while (tokens > hardLimit && !retainedHints.isEmpty()) {
+                retainedHints.removeLast();
+                candidate = compose(header, List.of(), omitted.size(), retainedNotices, retainedHints);
+                tokens = TokenEstimator.estimate(candidate);
+            }
             while (tokens > hardLimit && !retainedNotices.isEmpty()) {
                 retainedNotices.removeLast();
-                candidate = compose(header, List.of(), omitted.size(), retainedNotices);
+                candidate = compose(header, List.of(), omitted.size(), retainedNotices, retainedHints);
                 tokens = TokenEstimator.estimate(candidate);
             }
             if (tokens > hardLimit) {
@@ -225,7 +242,7 @@ public final class MetricKnowledgeRenderer {
     }
 
     private static String compose(String header, List<String> blocks, int omittedCount,
-                                  List<String> notices) {
+                                  List<String> notices, List<KnowledgeOmissionHint> hints) {
         StringBuilder text = new StringBuilder();
         if (!blocks.isEmpty()) {
             text.append(header);
@@ -241,6 +258,19 @@ public final class MetricKnowledgeRenderer {
             }
             text.append("注意：本轮有 ").append(omittedCount)
                     .append(" 条指标因上下文限制未展开，不得推测其口径。");
+        }
+        if (hints != null && !hints.isEmpty()) {
+            if (!text.isEmpty()) {
+                text.append('\n');
+            } else {
+                text.append(header).append('\n');
+            }
+            text.append("【本轮未注入的指标知识】\n")
+                    .append("以下指标已检索到，但由于指标知识上下文达到上限，未提供完整正文。\n");
+            for (KnowledgeOmissionHint hint : hints) {
+                text.append("ID ").append(hint.id()).append("：").append(hint.name()).append('\n');
+            }
+            text.append("如需查看，请调用 search_metric_knowledge，输入上述对应 ID。");
         }
         boolean noNewMetrics = notices.contains("本轮未新增指标知识。");
         List<String> actionableNotices = notices.stream()
@@ -592,6 +622,19 @@ public final class MetricKnowledgeRenderer {
             return "";
         }
         return value.replaceAll("\\s+", " ").strip();
+    }
+
+    private static List<KnowledgeOmissionHint> cleanHints(List<KnowledgeOmissionHint> source) {
+        if (source == null || source.isEmpty()) {
+            return List.of();
+        }
+        List<KnowledgeOmissionHint> result = new ArrayList<>();
+        for (KnowledgeOmissionHint hint : source) {
+            if (hint != null && hint.id() > 0) {
+                result.add(hint);
+            }
+        }
+        return List.copyOf(result);
     }
 
     private static int safeAdd(int budget, int overflow) {

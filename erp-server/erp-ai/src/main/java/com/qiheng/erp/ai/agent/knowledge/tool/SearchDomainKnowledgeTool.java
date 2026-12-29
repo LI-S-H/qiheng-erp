@@ -66,7 +66,7 @@ public final class SearchDomainKnowledgeTool {
                     properties.context().maxTokens(), properties.context().overflowTokens(), List.of(), false,
                     Set.of(), Set.of(), Set.of());
         }
-        DomainToolOutcome outcome = service.searchForTool(normalized, runtime.visibleIds());
+        DomainToolOutcome outcome = service.searchForToolByRefs(normalized, runtime.visibleReferences());
         var formatted = DomainToolFormatter.formatSearch(normalized, outcome,
                 properties.context().toolMaxTokens(), runtime.availableTokens());
         runtime.rememberToolResults(outcome.resultBlocks().stream()

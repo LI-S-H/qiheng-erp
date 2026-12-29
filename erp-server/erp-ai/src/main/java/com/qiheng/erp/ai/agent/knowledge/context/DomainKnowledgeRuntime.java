@@ -1,10 +1,10 @@
 package com.qiheng.erp.ai.agent.knowledge.context;
 
 import com.qiheng.erp.ai.agent.knowledge.renderer.DomainKnowledgeRenderer;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainBlockReference;
-import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.alibaba.cloud.ai.graph.RunnableConfig;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -36,6 +36,7 @@ public final class DomainKnowledgeRuntime {
     private final Set<Long> upgradedIds;
     private final Set<Long> rehitIds;
     private final Set<Long> toolShownIds = new LinkedHashSet<>();
+    private final List<KnowledgeOmissionHint> promptOmitted;
     private final SharedState shared;
     private volatile int availableTokens = -1;
     private volatile DomainKnowledgeRenderer.Rendered rendered;
@@ -56,13 +57,13 @@ public final class DomainKnowledgeRuntime {
                                   int overflowTokens, List<String> notices, boolean stateReplace,
                                   Set<Long> addedIds, Set<Long> upgradedIds, Set<Long> rehitIds) {
         this(agentType, maxTokens, overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds,
-                new SharedState(blocks));
+                new SharedState(blocks), List.of());
     }
 
     private DomainKnowledgeRuntime(String agentType, int maxTokens,
                                    int overflowTokens, List<String> notices, boolean stateReplace,
                                    Set<Long> addedIds, Set<Long> upgradedIds, Set<Long> rehitIds,
-                                   SharedState shared) {
+                                   SharedState shared, List<KnowledgeOmissionHint> promptOmitted) {
         this.agentType = normalizeAgent(agentType);
         this.shared = shared;
         this.maxTokens = Math.max(1, maxTokens);
@@ -72,6 +73,15 @@ public final class DomainKnowledgeRuntime {
         this.addedIds = addedIds == null ? Set.of() : Set.copyOf(addedIds);
         this.upgradedIds = upgradedIds == null ? Set.of() : Set.copyOf(upgradedIds);
         this.rehitIds = rehitIds == null ? Set.of() : Set.copyOf(rehitIds);
+        this.promptOmitted = promptOmitted == null ? List.of() : List.copyOf(promptOmitted);
+    }
+
+    /** 携带因预算未入 Map 的领域补读提示，提示只含 ID/标题，不携带正文。 */
+    public DomainKnowledgeRuntime withPromptOmitted(List<KnowledgeOmissionHint> hints) {
+        DomainKnowledgeRuntime copy = new DomainKnowledgeRuntime(agentType, maxTokens, overflowTokens, notices,
+                stateReplace, addedIds, upgradedIds, rehitIds, shared, hints);
+        copy.availableTokens = availableTokens;
+        return copy;
     }
 
     public DomainKnowledgeRuntime(String agentType, Map<Long, DomainKnowledgeBlock> blocks, int maxTokens) {
@@ -156,6 +166,29 @@ public final class DomainKnowledgeRuntime {
         return Set.copyOf(visible);
     }
 
+    /** 当前智能体实际可见的知识正文引用（ID→文档/版本/Hash），用于工具按版本去重。 */
+    public synchronized Map<Long, DomainBlockReference> visibleReferences() {
+        Map<Long, DomainBlockReference> visible = new LinkedHashMap<>();
+        for (Long id : rendered().includedIds()) {
+            DomainKnowledgeBlock block = shared.blocks.get(id);
+            if (block != null) {
+                visible.put(id, new DomainBlockReference(block.documentId(), block.documentVersion(),
+                        block.contentHash()));
+            }
+        }
+        for (Long id : toolShownIds) {
+            DomainBlockReference reference = toolReferences.get(id);
+            DomainKnowledgeBlock block = shared.blocks.get(id);
+            if (reference != null) {
+                visible.putIfAbsent(id, reference);
+            } else if (block != null) {
+                visible.putIfAbsent(id, new DomainBlockReference(block.documentId(), block.documentVersion(),
+                        block.contentHash()));
+            }
+        }
+        return Collections.unmodifiableMap(visible);
+    }
+
     public synchronized void rememberToolResults(List<DomainKnowledgeBlock> blocks) {
         for (var block : blocks) {
             toolReferences.put(block.id(), new DomainBlockReference(block.documentId(), block.documentVersion(),
@@ -187,6 +220,18 @@ public final class DomainKnowledgeRuntime {
         }
     }
 
+    /** 工具消息被历史压缩后，已通过工具展示的正文可能不再可见，允许再次检索。 */
+    public synchronized void clearToolShown() {
+        if (!toolShownIds.isEmpty()) {
+            toolShownIds.clear();
+            this.rendered = null;
+        }
+    }
+
+    public synchronized List<KnowledgeOmissionHint> promptOmitted() {
+        return promptOmitted;
+    }
+
     public synchronized void recordUpgradeMapping(Map<Long, Long> childToParent) {
         if (childToParent != null && !childToParent.isEmpty()) {
             synchronized (shared) {
@@ -210,14 +255,15 @@ public final class DomainKnowledgeRuntime {
         if (rendered == null) {
             List<DomainKnowledgeBlock> visible = shared.blocks.values().stream()
                     .filter(block -> !toolShownIds.contains(block.id())).toList();
-            rendered = DomainKnowledgeRenderer.render(visible, maxTokens, overflowTokens, availableTokens, notices);
+            rendered = DomainKnowledgeRenderer.render(visible, maxTokens, overflowTokens, availableTokens, notices,
+                    promptOmitted);
         }
         return rendered;
     }
 
     public DomainKnowledgeRuntime forAgent(String targetAgentType) {
         DomainKnowledgeRuntime copy = new DomainKnowledgeRuntime(targetAgentType, maxTokens,
-                overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds, shared);
+                overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds, shared, promptOmitted);
         copy.availableTokens = availableTokens;
         return copy;
     }

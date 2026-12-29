@@ -116,12 +116,12 @@ class DomainV2AgentTraceScenarioTest {
                 2000, List.of(), true, Set.of(201L), Set.of(), Set.of());
 
         DomainKnowledgeService service = mock(DomainKnowledgeService.class);
-        List<Set<Long>> searchVisibleIds = new CopyOnWriteArrayList<>();
-        when(service.searchForTool(anyString(), any())).thenAnswer(invocation -> {
+        List<Map<Long, DomainBlockReference>> searchVisibleIds = new CopyOnWriteArrayList<>();
+        when(service.searchForToolByRefs(anyString(), any())).thenAnswer(invocation -> {
             String query = invocation.getArgument(0);
             @SuppressWarnings("unchecked")
-            Set<Long> visible = invocation.getArgument(1);
-            searchVisibleIds.add(Set.copyOf(visible));
+            Map<Long, DomainBlockReference> visible = invocation.getArgument(1);
+            searchVisibleIds.add(Map.copyOf(visible));
             if (query.contains("分析搜索")) {
                 return new DomainToolOutcome(List.of(c), toolTrace(401L, query), List.of(), null, null, false);
             }
@@ -261,7 +261,7 @@ class DomainV2AgentTraceScenarioTest {
                 .doesNotContain("主图搜索B正文", "分析搜索C正文");
         // 工具调用传入了当前可见 ID（前置快照 A），且主/分析各自独立。
         assertThat(searchVisibleIds).hasSize(2);
-        assertThat(searchVisibleIds).allMatch(ids -> ids.contains(201L));
+        assertThat(searchVisibleIds).allMatch(ids -> ids.containsKey(201L));
 
         // 任务结束后主图长期 Map 只有 A；B/C 不会进入共享 Map。
         Object persisted = mainAgent.getAndCompileGraph().getState(

@@ -71,7 +71,7 @@ class DomainAgentToolsIntegrationTest {
                         List.of(), List.of(), 0.6, List.of(), List.of(301L), List.of(), "m", false, false,
                         false, List.of(), 1, 2, 3), List.of(301L), List.of(), List.of(), Map.of(), List.of(),
                 0, 0, List.of(), 5);
-        when(service.searchForTool(anyString(), any())).thenReturn(new DomainToolOutcome(
+        when(service.searchForToolByRefs(anyString(), any())).thenReturn(new DomainToolOutcome(
                 List.of(newBlock), trace, List.of(), null, null, false));
         var runtime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, Map.of(201L, oldBlock),
                 17000, 2000, List.of(), true, Set.of(), Set.of(), Set.of());

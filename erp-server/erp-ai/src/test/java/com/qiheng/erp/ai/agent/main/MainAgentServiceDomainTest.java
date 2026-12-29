@@ -157,7 +157,7 @@ class MainAgentServiceDomainTest {
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));
         when(metricService.prepareTurn(anyLong(), anyLong(), anyList(), anyString(), anyList(), any(),
                 any(MetricDeadline.class))).thenReturn(new MetricTurnResult(Map.of(), Map.of(1005L, definition),
-                Set.of(), List.of(), true, com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(),
+                Set.of(), Set.of(), List.of(), true, com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(),
                 12000, 0, false, null, metricTrace));
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null,

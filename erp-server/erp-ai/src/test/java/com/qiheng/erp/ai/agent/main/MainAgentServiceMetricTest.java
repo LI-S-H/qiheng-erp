@@ -93,7 +93,7 @@ class MainAgentServiceMetricTest {
         var trace = new MetricRetrievalTrace("查询库存金额", MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), 0.7, false, false, null, 0, 0, 1,
                 List.of(1005L), List.of());
-        var turn = new MetricTurnResult(Map.of(), Map.of(1005L, definition), Set.of(), List.of(), true,
+        var turn = new MetricTurnResult(Map.of(), Map.of(1005L, definition), Set.of(), Set.of(), List.of(), true,
                 com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 12000, 0, false, null, trace);
         var metricService = mock(MetricKnowledgeService.class);
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));
@@ -202,7 +202,7 @@ class MainAgentServiceMetricTest {
         Map<Long, MetricDefinition> existing = Map.of(1005L, definition);
         var runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN,
                 existing, null, 12000);
-        var turn = new MetricTurnResult(existing, existing, Set.of(), List.of(), true,
+        var turn = new MetricTurnResult(existing, existing, Set.of(), Set.of(), List.of(), true,
                 com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 12000, 0, false, null, null);
         var metricService = mock(MetricKnowledgeService.class);
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));

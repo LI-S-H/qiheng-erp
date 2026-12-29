@@ -93,8 +93,13 @@ public final class DomainKnowledgeService {
         List<ConversationTurn> history = recentTurns == null ? List.of() : recentTurns;
         int historyTurns = Math.min(history.size(), Math.max(0, properties.query().historyTurns()));
         DomainQueryDecision decision = rewriter.rewrite(question, history, knownTopics, forceSearch);
-        DomainRetrievalResult retrieval = retrievalService.retrieve(decision, question, trigger,
-                current.keySet(), historyTurns, knownTopics.size());
+        Map<Long, DomainBlockReference> visibleRefs = new LinkedHashMap<>();
+        for (DomainKnowledgeBlock block : current.values()) {
+            visibleRefs.put(block.id(), new DomainBlockReference(block.documentId(), block.documentVersion(),
+                    block.contentHash()));
+        }
+        DomainRetrievalResult retrieval = retrievalService.retrieveByVisibleRefs(decision, question, trigger,
+                visibleRefs, historyTurns, knownTopics.size());
         if (!decision.needRetrieval()) {
             DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
                     List.of(), Map.of(), List.of(), historyTurns, knownTopics.size(), warnings, elapsed(started));
@@ -171,10 +176,24 @@ public final class DomainKnowledgeService {
      * @return 本次工具消息的正文与轨迹
      */
     public DomainToolOutcome searchForTool(String query, Set<Long> visibleIds) {
+        Map<Long, DomainBlockReference> refs = new LinkedHashMap<>();
+        if (visibleIds != null) {
+            for (Long id : visibleIds) {
+                if (id != null) {
+                    refs.put(id, new DomainBlockReference(0, 0, null));
+                }
+            }
+        }
+        return searchForToolByRefs(query, refs);
+    }
+
+    /** 按当前智能体实际可见正文的版本/Hash 去重，仅返回新增或版本变化的块。 */
+    public DomainToolOutcome searchForToolByRefs(String query, Map<Long, DomainBlockReference> visibleRefs) {
         long started = System.nanoTime();
         List<String> warnings = new ArrayList<>();
         DomainQueryDecision decision = rewriter.rewrite(query, List.of(), List.of(), true);
-        DomainRetrievalResult retrieval = retrievalService.retrieve(decision, query, "tool", visibleIds, 0, 0);
+        DomainRetrievalResult retrieval = retrievalService.retrieveByVisibleRefs(decision, query, "tool",
+                visibleRefs, 0, 0);
         if (retrieval.unavailable()) {
             warnings.addAll(retrieval.warnings());
             DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(), List.of(), List.of(),

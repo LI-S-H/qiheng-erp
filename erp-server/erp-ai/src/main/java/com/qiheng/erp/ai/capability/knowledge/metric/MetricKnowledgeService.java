@@ -217,17 +217,25 @@ public final class MetricKnowledgeService implements AutoCloseable {
                 injection.rerankMillis(), retrieved.raw().elapsedMillis() + expansion.elapsedMillis(),
                 deadline.elapsedMillis(), injection.injectedIds(), warnings);
         logSummary(userId, conversationId, existing.size(), merged.size(), injection.injectedIds().size(), trace);
-        return metricResult(existingContext, current, Set.copyOf(injection.injectedIds()), notices, true,
-                schemaOutcome, trace);
+        return metricResult(existingContext, current, Set.copyOf(injection.injectedIds()),
+                Set.copyOf(injection.invalidIds()), notices, true, schemaOutcome, trace);
     }
 
     private MetricTurnResult metricResult(Map<Long, MetricDefinition> existingContext,
                                           Map<Long, MetricDefinition> context, Set<Long> addedIds,
                                           List<String> notices, boolean stateReplace, SchemaOutcome schemaOutcome,
                                           MetricRetrievalTrace trace) {
+        return metricResult(existingContext, context, addedIds, Set.of(), notices, stateReplace, schemaOutcome,
+                trace);
+    }
+
+    private MetricTurnResult metricResult(Map<Long, MetricDefinition> existingContext,
+                                          Map<Long, MetricDefinition> context, Set<Long> addedIds,
+                                          Set<Long> invalidIds, List<String> notices, boolean stateReplace,
+                                          SchemaOutcome schemaOutcome, MetricRetrievalTrace trace) {
         boolean tableOnly = properties.tableOnlyAuthorization() && schemaOutcome != null
                 && schemaOutcome.catalog() != null;
-        return new MetricTurnResult(existingContext, context, addedIds, notices, stateReplace,
+        return new MetricTurnResult(existingContext, context, addedIds, invalidIds, notices, stateReplace,
                 schemaOutcome == null ? AuthorizedSchemaSnapshot.empty() : schemaOutcome.snapshot(),
                 properties.contextMaxTokens(), properties.contextOverflowTokens(),
                 tableOnly, schemaOutcome == null ? null : schemaOutcome.catalog(), trace);
@@ -565,7 +573,8 @@ public final class MetricKnowledgeService implements AutoCloseable {
         if (!passed.isEmpty() && injected.isEmpty()) {
             warnings.add("通过阈值的候选均未通过回表复核，未注入新指标");
         }
-        return new InjectionOutcome(scored, true, true, null, rerankMillis, injected, load.incomplete());
+        return new InjectionOutcome(scored, true, true, null, rerankMillis, injected, load.incomplete(),
+                load.invalidIds());
     }
 
     private double fusionWeight(String source, AiMetricProperties.Fusion config) {
@@ -854,11 +863,13 @@ public final class MetricKnowledgeService implements AutoCloseable {
             byId.put(row.getId(), row);
         }
         List<Long> injected = new ArrayList<>();
+        List<Long> invalid = new ArrayList<>();
         for (ScoredCandidate scored : passed) {
             Long id = scored.candidate.id;
             AiMetric row = byId.get(id);
             if (row == null || AiMetricConverter.isDeleted(row) || !AiMetricConverter.isEnabled(row)) {
                 warnings.add("候选指标回表后已停用或删除，跳过：" + id);
+                invalid.add(id);
                 continue;
             }
             if (!allowedModule(row.getModuleCode(), scope)) {
@@ -867,12 +878,13 @@ public final class MetricKnowledgeService implements AutoCloseable {
             }
             if (!Objects.equals(row.getVersion(), scored.candidate.version)) {
                 warnings.add("候选指标索引版本与库版本不一致，未沿用旧评分：" + id);
+                invalid.add(id);
                 continue;
             }
             current.put(id, AiMetricConverter.definition(row));
             injected.add(id);
         }
-        return new LoadOutcome(List.copyOf(injected), injected.size() != passed.size());
+        return new LoadOutcome(List.copyOf(injected), injected.size() != passed.size(), List.copyOf(invalid));
     }
 
     private void addNoticeIfAbsent(List<String> notices, String notice) {
@@ -1087,15 +1099,25 @@ public final class MetricKnowledgeService implements AutoCloseable {
 
     private record InjectionOutcome(List<MetricRetrievalTrace.ScoredTrace> scores, boolean rerankCalled,
                                     boolean rerankSucceeded, String rerankError, long rerankMillis,
-                                    List<Long> injectedIds, boolean incompleteLoad) {
+                                    List<Long> injectedIds, boolean incompleteLoad, List<Long> invalidIds) {
         private InjectionOutcome(List<MetricRetrievalTrace.ScoredTrace> scores, boolean rerankCalled,
                                  boolean rerankSucceeded, String rerankError, long rerankMillis,
                                  List<Long> injectedIds) {
-            this(scores, rerankCalled, rerankSucceeded, rerankError, rerankMillis, injectedIds, false);
+            this(scores, rerankCalled, rerankSucceeded, rerankError, rerankMillis, injectedIds, false, List.of());
+        }
+
+        private InjectionOutcome(List<MetricRetrievalTrace.ScoredTrace> scores, boolean rerankCalled,
+                                 boolean rerankSucceeded, String rerankError, long rerankMillis,
+                                 List<Long> injectedIds, boolean incompleteLoad) {
+            this(scores, rerankCalled, rerankSucceeded, rerankError, rerankMillis, injectedIds, incompleteLoad,
+                    List.of());
         }
     }
 
-    private record LoadOutcome(List<Long> injectedIds, boolean incomplete) {
+    private record LoadOutcome(List<Long> injectedIds, boolean incomplete, List<Long> invalidIds) {
+        private LoadOutcome(List<Long> injectedIds, boolean incomplete) {
+            this(injectedIds, incomplete, List.of());
+        }
     }
 
     private record RerankOutcome(Map<Long, Double> scores, String error, boolean called) {

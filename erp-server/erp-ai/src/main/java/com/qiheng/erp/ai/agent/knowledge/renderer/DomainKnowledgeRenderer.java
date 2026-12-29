@@ -1,5 +1,6 @@
 package com.qiheng.erp.ai.agent.knowledge.renderer;
 
+import com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 
@@ -68,6 +69,15 @@ public final class DomainKnowledgeRenderer {
      */
     public static Rendered render(List<DomainKnowledgeBlock> orderedBlocks, int softBudget, int overflowTokens,
                                   int availableTokens, List<String> notices) {
+        return render(orderedBlocks, softBudget, overflowTokens, availableTokens, notices, List.of());
+    }
+
+    /**
+     * 携带因预算未进入权威 Map 的补读提示；提示只展示 ID 与标题，不占正文配额。
+     */
+    public static Rendered render(List<DomainKnowledgeBlock> orderedBlocks, int softBudget, int overflowTokens,
+                                  int availableTokens, List<String> notices,
+                                  List<KnowledgeOmissionHint> promptHints) {
         if (softBudget < 1) {
             throw new IllegalArgumentException("软预算必须大于零");
         }
@@ -81,8 +91,9 @@ public final class DomainKnowledgeRenderer {
             return Rendered.empty();
         }
         List<DomainKnowledgeBlock> blocks = orderedBlocks == null ? List.of() : orderedBlocks;
+        List<KnowledgeOmissionHint> hints = cleanHints(promptHints);
         List<String> effectiveNotices = cleanNotices(notices);
-        if (blocks.isEmpty()) {
+        if (blocks.isEmpty() && hints.isEmpty()) {
             return renderNoticesOnly(effectiveNotices, hardLimit);
         }
         List<DomainKnowledgeBlock> included = new ArrayList<>();
@@ -100,7 +111,7 @@ public final class DomainKnowledgeRenderer {
             List<DomainKnowledgeBlock> trialIncluded = new ArrayList<>(included);
             trialIncluded.add(block);
             int trialTokens = TokenEstimator.estimate(compose(HEADER, trialIncluded, remainingAfter,
-                    effectiveNotices, false));
+                    effectiveNotices, hints, false));
             if (trialTokens <= effectiveSoft) {
                 included.add(block);
                 continue;
@@ -116,25 +127,29 @@ public final class DomainKnowledgeRenderer {
             omitted.addAll(remainingAfter);
             break;
         }
-        String finalText = compose(HEADER, included, omitted, effectiveNotices, false);
+        String finalText = compose(HEADER, included, omitted, effectiveNotices, hints, false);
         int finalTokens = TokenEstimator.estimate(finalText);
         while (finalTokens > hardLimit && !included.isEmpty()) {
             DomainKnowledgeBlock removed = included.removeLast();
             omitted.add(0, removed);
-            finalText = compose(HEADER, included, omitted, effectiveNotices, false);
+            finalText = compose(HEADER, included, omitted, effectiveNotices, hints, false);
             finalTokens = TokenEstimator.estimate(finalText);
         }
         if (finalTokens > hardLimit) {
-            return renderFallback(omitted, effectiveNotices, hardLimit);
+            return renderFallback(omitted, hints, effectiveNotices, hardLimit);
         }
         overflowUsed = overflowUsed || finalTokens > effectiveSoft;
-        return new Rendered(finalText, finalTokens, includedIds(included), omittedIds(omitted), overflowUsed);
+        List<Long> omittedIds = new ArrayList<>(omittedIds(omitted));
+        for (KnowledgeOmissionHint hint : hints) {
+            omittedIds.add(hint.id());
+        }
+        return new Rendered(finalText, finalTokens, includedIds(included), omittedIds, overflowUsed);
     }
 
     /** 便捷重载：未指定主模型剩余容量时按 17000/19000 默认预算渲染。 */
     public static Rendered render(List<DomainKnowledgeBlock> orderedBlocks, int softBudget, int overflowTokens,
                                   List<String> notices) {
-        return render(orderedBlocks, softBudget, overflowTokens, -1, notices);
+        return render(orderedBlocks, softBudget, overflowTokens, -1, notices, List.of());
     }
 
     private static Rendered renderNoticesOnly(List<String> notices, int hardLimit) {
@@ -156,17 +171,23 @@ public final class DomainKnowledgeRenderer {
         return Rendered.empty();
     }
 
-    private static Rendered renderFallback(List<DomainKnowledgeBlock> omitted, List<String> notices,
-                                           int hardLimit) {
-        if (!omitted.isEmpty()) {
+    private static Rendered renderFallback(List<DomainKnowledgeBlock> omitted,
+                                           List<KnowledgeOmissionHint> hints,
+                                           List<String> notices, int hardLimit) {
+        if (!omitted.isEmpty() || !hints.isEmpty()) {
+            List<DomainKnowledgeBlock> empty = List.of();
             List<String> candidates = new ArrayList<>();
-            candidates.add(compose(HEADER, List.of(), omitted, notices, true));
-            candidates.add(compactHint(omitted));
+            candidates.add(compose(HEADER, empty, omitted, notices, hints, true));
+            candidates.add(compactHint(omitted, hints));
             candidates.add(SHORT_HINT);
             for (String candidate : candidates) {
                 int tokens = TokenEstimator.estimate(candidate);
                 if (tokens <= hardLimit) {
-                    return new Rendered(candidate, tokens, List.of(), omittedIds(omitted), false);
+                    List<Long> ids = new ArrayList<>(omittedIds(omitted));
+                    for (KnowledgeOmissionHint hint : hints) {
+                        ids.add(hint.id());
+                    }
+                    return new Rendered(candidate, tokens, List.of(), ids, false);
                 }
             }
         }
@@ -174,7 +195,8 @@ public final class DomainKnowledgeRenderer {
     }
 
     private static String compose(String header, List<DomainKnowledgeBlock> included,
-                                  List<DomainKnowledgeBlock> omitted, List<String> notices, boolean compact) {
+                                  List<DomainKnowledgeBlock> omitted, List<String> notices,
+                                  List<KnowledgeOmissionHint> promptHints, boolean compact) {
         StringBuilder text = new StringBuilder();
         if (!included.isEmpty()) {
             text.append(header);
@@ -182,9 +204,10 @@ public final class DomainKnowledgeRenderer {
                 text.append("\n\n").append(renderBlock(block));
             }
         }
-        if (!omitted.isEmpty()) {
+        boolean hasOmitted = !omitted.isEmpty() || !promptHints.isEmpty();
+        if (hasOmitted) {
             if (compact) {
-                text.append(text.isEmpty() ? "" : "\n\n").append(compactHint(omitted));
+                text.append(text.isEmpty() ? "" : "\n\n").append(compactHint(omitted, promptHints));
             } else {
                 if (!text.isEmpty()) {
                     text.append("\n\n");
@@ -192,6 +215,9 @@ public final class DomainKnowledgeRenderer {
                 text.append(HINT_INTRO).append('\n');
                 for (DomainKnowledgeBlock block : omitted) {
                     text.append("- ").append(block.id()).append(' ').append(singleLine(block.title())).append('\n');
+                }
+                for (KnowledgeOmissionHint hint : promptHints) {
+                    text.append("- ").append(hint.id()).append(' ').append(singleLine(hint.name())).append('\n');
                 }
                 text.append(HINT_OUTRO);
             }
@@ -205,13 +231,22 @@ public final class DomainKnowledgeRenderer {
         return text.toString();
     }
 
-    private static String compactHint(List<DomainKnowledgeBlock> omitted) {
+    private static String compactHint(List<DomainKnowledgeBlock> omitted, List<KnowledgeOmissionHint> hints) {
         StringBuilder text = new StringBuilder("【领域知识补充提示】\n未展示 ID：");
-        for (int index = 0; index < omitted.size(); index++) {
-            if (index > 0) {
+        boolean first = true;
+        for (DomainKnowledgeBlock block : omitted) {
+            if (!first) {
                 text.append('、');
             }
-            text.append(omitted.get(index).id());
+            text.append(block.id());
+            first = false;
+        }
+        for (KnowledgeOmissionHint hint : hints) {
+            if (!first) {
+                text.append('、');
+            }
+            text.append(hint.id());
+            first = false;
         }
         text.append("。请调用 read_domain_knowledge 工具按 blockIds 读取。");
         return text.toString();
@@ -244,6 +279,19 @@ public final class DomainKnowledgeRenderer {
         for (String notice : notices) {
             if (notice != null && !notice.isBlank()) {
                 result.add(notice.strip());
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static List<KnowledgeOmissionHint> cleanHints(List<KnowledgeOmissionHint> hints) {
+        if (hints == null || hints.isEmpty()) {
+            return List.of();
+        }
+        List<KnowledgeOmissionHint> result = new ArrayList<>();
+        for (KnowledgeOmissionHint hint : hints) {
+            if (hint != null && hint.id() > 0) {
+                result.add(hint);
             }
         }
         return List.copyOf(result);

@@ -18,6 +18,7 @@ public record MetricTurnResult(
         Map<Long, MetricDefinition> existingContext,
         Map<Long, MetricDefinition> metricContext,
         Set<Long> addedIds,
+        Set<Long> invalidIds,
         List<String> notices,
         boolean stateReplace,
         AuthorizedSchemaSnapshot authorizedSchema,
@@ -30,7 +31,9 @@ public record MetricTurnResult(
     public MetricTurnResult {
         existingContext = sorted(existingContext);
         metricContext = sorted(metricContext);
-        addedIds = addedIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(addedIds));
+        addedIds = addedIds == null ? Set.of()
+                : Collections.unmodifiableSet(new LinkedHashSet<>(addedIds));
+        invalidIds = invalidIds == null ? Set.of() : Set.copyOf(invalidIds);
         notices = notices == null ? List.of() : List.copyOf(notices);
     }
 

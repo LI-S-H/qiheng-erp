@@ -67,6 +67,7 @@ import com.qiheng.erp.ai.agent.knowledge.interceptor.DomainKnowledgeInterceptor;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.agent.knowledge.hook.DomainStateHook;
+import com.qiheng.erp.ai.agent.knowledge.hook.KnowledgeOmissionStateHook;
 import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
 import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
 import com.qiheng.erp.ai.capability.skill.SkillIndexInterceptor;
@@ -204,6 +205,7 @@ public class MainAgentConfiguration {
         var hooks = new ArrayList<Hook>();
         hooks.add(new MetricStateHook());
         hooks.add(new DomainStateHook());
+        hooks.add(new KnowledgeOmissionStateHook());
         hooks.add(new MessageRecordingHook());
         // 测试直接构造配置时不注入压缩工厂，保持原有行为。
         if (compression != null) {

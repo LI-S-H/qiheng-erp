@@ -215,12 +215,12 @@ class DomainV2KnowledgeServiceScenarioTest {
         assertThat(runtime.visibleIds()).isEmpty();
 
         decision(f, true);
-        ArgumentCaptor<Set<Long>> visibleCaptor = ArgumentCaptor.forClass(Set.class);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), visibleCaptor.capture(), anyInt(), anyInt()))
+        ArgumentCaptor<Map<Long, com.qiheng.erp.ai.capability.knowledge.domain.DomainBlockReference>> visibleCaptor = ArgumentCaptor.forClass(Map.class);
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), visibleCaptor.capture(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(f.rows.get(402L), 0.9)), List.of()));
         var searchTool = new SearchDomainKnowledgeTool(f.service, props, MAPPER, null);
         String searchPayload = searchTool.search("查询子块C", toolContext(runtime));
-        assertThat(visibleCaptor.getValue()).doesNotContain(202L);
+        assertThat(visibleCaptor.getValue()).doesNotContainKey(202L);
         JsonNode searchJson = MAPPER.readTree(searchPayload);
         assertThat(searchJson.get("blocks")).hasSize(1);
         assertThat(searchJson.get("blocks").get(0).get("id").asLong()).isEqualTo(402L);
@@ -247,7 +247,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         var runtime = new DomainKnowledgeRuntime("MAIN", Map.of(401L, historyBlock), 17000, 2000,
                 List.of(), true, Set.of(), Set.of(), Set.of());
         decision(toolFixture, true);
-        when(toolFixture.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(toolFixture.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(toolFixture.rows.get(402L), 0.9)), List.of()));
         var searchTool = new SearchDomainKnowledgeTool(toolFixture.service, toolFixture.properties, MAPPER, null);
         String payload = searchTool.search("工具查询", toolContext(runtime));
@@ -264,7 +264,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         autoFixture.row(401, 1, 202L, true, 450, "历史子块401正文", "历史401");
         autoFixture.row(402, 1, 202L, true, 250, "新增子块402正文", "新增402");
         decision(autoFixture, true);
-        when(autoFixture.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(autoFixture.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(autoFixture.rows.get(402L), 0.9)), List.of()));
         var upgraded = autoFixture.service.prepareTurn("自动查询", List.of(), Map.of(401L, historyBlock),
                 "user_turn", false);
@@ -279,7 +279,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         belowFixture.row(401, 1, 202L, true, 449, "历史子块401正文", "历史401");
         belowFixture.row(402, 1, 202L, true, 250, "新增子块402正文", "新增402");
         decision(belowFixture, true);
-        when(belowFixture.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(belowFixture.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(belowFixture.rows.get(402L), 0.9)), List.of()));
         var notUpgraded = belowFixture.service.prepareTurn("自动查询", List.of(), Map.of(401L, historyBlock),
                 "user_turn", false);
@@ -293,7 +293,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         missingParent.row(401, 1, 202L, true, 450, "历史子块401正文", "历史401");
         missingParent.row(402, 1, 202L, true, 250, "新增子块402正文", "新增402");
         decision(missingParent, true);
-        when(missingParent.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(missingParent.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(missingParent.rows.get(402L), 0.9)), List.of()));
         var keptChildren = missingParent.service.prepareTurn("自动查询", List.of(), Map.of(401L, historyBlock),
                 "user_turn", false);
@@ -310,7 +310,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         f.row(301, 1, null, true, 3000, longA, "块301");
         f.row(302, 1, null, true, 3000, longB, "块302");
         decision(f, true);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(f.rows.get(301L), 0.9),
                         candidate(f.rows.get(302L), 0.8)), List.of()));
         var runtime = new DomainKnowledgeRuntime("MAIN", Map.of(), 17000);
@@ -360,7 +360,7 @@ class DomainV2KnowledgeServiceScenarioTest {
             passed.add(candidate(compactFixture.rows.get(id), 0.9 - i * 0.01));
         }
         decision(compactFixture, true);
-        when(compactFixture.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(compactFixture.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(passed, List.of()));
         var sessionBlock = stored(compactFixture.rows.get(201L), 1);
         var compactRuntime = new DomainKnowledgeRuntime("MAIN", Map.of(201L, sessionBlock), 17000);
@@ -395,7 +395,7 @@ class DomainV2KnowledgeServiceScenarioTest {
             f.row(501, 1, null, true, 200, "已有正文501", "已有501");
             Map<Long, DomainKnowledgeBlock> existing = Map.of(501L, stored(f.rows.get(501L), 1));
             decision(f, true);
-            when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+            when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                     .thenReturn(degradation(!rerankFailure, rerankFailure));
             var result = f.service.prepareTurn("新问题", List.of(), existing, "user_turn", false);
             assertThat(result.domainContext()).containsOnlyKeys(501L);
@@ -430,7 +430,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         decision(f, true);
         when(f.rewriter.rewrite(anyString(), anyList(), anyList(), eq(true)))
                 .thenReturn(DomainQueryDecision.retrieve("工具改写", false, null, "m", 1));
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(f.rows.get(503L), 0.9)), List.of()));
         var runtime = DomainKnowledgeRuntime.from(failed);
         var searchTool = new SearchDomainKnowledgeTool(f.service, f.properties, MAPPER, null);

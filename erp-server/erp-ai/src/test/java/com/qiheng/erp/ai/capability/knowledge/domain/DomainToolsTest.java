@@ -96,7 +96,7 @@ class DomainToolsTest {
                         List.of(), List.of(), 0.6, List.of(), List.of(301L), List.of(), "m", false, false,
                         false, List.of(), 1, 2, 3),
                 List.of(301L), List.of(), List.of(), Map.of(), List.of(), 0, 0, List.of(), 5);
-        when(service.searchForTool(eq("库存积压原因"), any())).thenReturn(new DomainToolOutcome(
+        when(service.searchForToolByRefs(eq("库存积压原因"), any())).thenReturn(new DomainToolOutcome(
                 List.of(newBlock), trace, List.of(), null, null,
                 false));
         var tool = new SearchDomainKnowledgeTool(service, properties(6000), MAPPER, traceMapper);
@@ -127,7 +127,7 @@ class DomainToolsTest {
         var outcome = new DomainToolOutcome(List.of(large),
                 new DomainTurnTrace("tool", null, null, List.of(301L), List.of(), List.of(), Map.of(), List.of(),
                         0, 0, List.of(), 1), List.of(), null, null, false);
-        when(service.searchForTool(anyString(), any())).thenReturn(outcome);
+        when(service.searchForToolByRefs(anyString(), any())).thenReturn(outcome);
         var runtime = new DomainKnowledgeRuntime("MAIN", mapOf(List.of(block(201, "旧知识"))), 17000);
         var tool = new SearchDomainKnowledgeTool(service, properties(120), MAPPER, null);
         JsonNode blank = MAPPER.readTree(tool.search("   ", toolContext(runtime, new LinkedHashMap<>())));

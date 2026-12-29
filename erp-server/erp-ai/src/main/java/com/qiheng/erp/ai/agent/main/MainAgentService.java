@@ -27,7 +27,11 @@ import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
 import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricDeadline;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
+import com.qiheng.erp.ai.agent.knowledge.budget.DomainKnowledgeAssembler;
+import com.qiheng.erp.ai.agent.knowledge.budget.KnowledgeAdmissionOutcome;
+import com.qiheng.erp.ai.agent.knowledge.budget.MetricKnowledgeAssembler;
 import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeConversationHistory;
+import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState;
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainInjectionTrace;
@@ -99,6 +103,8 @@ public final class MainAgentService implements AgentRunResumePort {
     private final BizOperationReceiptStore operationReceipts;
     private final MetricKnowledgeService metricKnowledge;
     private final DomainKnowledgeService domainKnowledge;
+    private final MetricKnowledgeAssembler metricAssembler = new MetricKnowledgeAssembler();
+    private final DomainKnowledgeAssembler domainAssembler = new DomainKnowledgeAssembler();
     private final Map<String, RuntimeSnapshot> runs = new ConcurrentHashMap<>();
     private static final AtomicLong LOCK_OWNER = new AtomicLong(UUID.randomUUID().getMostSignificantBits());
 
@@ -384,11 +390,18 @@ public final class MainAgentService implements AgentRunResumePort {
                     if (domainTurn != null && domainTurn.trace() != null) {
                         traces.record("DOMAIN_RETRIEVAL", domainTurn.trace());
                     }
+                    KnowledgeOmissionState omission = omissionStateOf(checkpoint.orElse(null));
+                    KnowledgeAdmissionOutcome<MetricKnowledgeRuntime> metricOutcome =
+                            metricAssembler.assemble(metricTurn, omission);
+                    omission = metricOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<DomainKnowledgeRuntime> domainOutcome =
+                            domainAssembler.assemble(domainTurn, omission);
+                    omission = domainOutcome.omissionState();
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
-                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false, metricTurn,
-                            domainTurn);
+                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false,
+                            metricOutcome.runtime(), domainOutcome.runtime(), omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -446,8 +459,11 @@ public final class MainAgentService implements AgentRunResumePort {
                     // 工具结果已经写入检查点，直接沿用原配置恢复，避免 withResume 注入的占位反馈被人工钩子拒绝。
                     MetricTurnResult metricTurn = revalidateMetricTurn(userId, checkpoint);
                     DomainTurnResult domainTurn = revalidateDomainTurn(userId, checkpoint);
-                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false, metricTurn,
-                            domainTurn);
+                    KnowledgeOmissionState omission = omissionStateOf(checkpoint);
+                    MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
+                    DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false,
+                            metricRuntime, domainRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -550,11 +566,14 @@ public final class MainAgentService implements AgentRunResumePort {
                     Checkpoint latest = saver.get(config).orElse(checkpoint);
                     MetricTurnResult metricTurn = revalidateMetricTurn(userId, latest);
                     DomainTurnResult domainTurn = revalidateDomainTurn(userId, latest);
+                    KnowledgeOmissionState omission = omissionStateOf(latest);
+                    MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
+                    DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
-                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true, metricTurn,
-                            domainTurn);
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true,
+                            metricRuntime, domainRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -637,7 +656,7 @@ public final class MainAgentService implements AgentRunResumePort {
 
     private MetricTurnResult unavailableMetricTurn() {
         // 复核/准备异常时本轮不使用未核验指标，但禁止替换已有检查点。
-        return new MetricTurnResult(Map.of(), Map.of(), java.util.Set.of(),
+        return new MetricTurnResult(Map.of(), Map.of(), java.util.Set.of(), java.util.Set.of(),
                 List.of("暂时无法核实会话中的指标定义，本轮未使用历史指标。"), false,
                 com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 512, 0, false, null, null);
     }
@@ -682,6 +701,12 @@ public final class MainAgentService implements AgentRunResumePort {
         return new DomainTurnResult(Map.of(), Map.of(), java.util.Set.of(), java.util.Set.of(),
                 java.util.Set.of(), Map.of(), List.of(), Map.of(),
                 List.of("暂时无法核实会话中的领域知识，本轮未使用历史知识。"), false, 512, 0, null);
+    }
+
+    private KnowledgeOmissionState omissionStateOf(Checkpoint checkpoint) {
+        Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                ? Map.of() : checkpoint.getState();
+        return KnowledgeOmissionState.read(state.get(KnowledgeOmissionState.STATE_KEY));
     }
 
     /** 在同一截止时间内读取指标权限，超时后不得把迟到结果交给本轮。 */
@@ -747,7 +772,8 @@ public final class MainAgentService implements AgentRunResumePort {
      */
     private void subscribeRun(RunnableConfig config, AgentRunRecorder recorder, String runKey, String runId,
                               Object input, RLock lock, long owner, FluxSink<NodeOutput> sink,
-                              boolean retryStart, MetricTurnResult metricTurn, DomainTurnResult domainTurn)
+                              boolean retryStart, MetricKnowledgeRuntime metricRuntime,
+                              DomainKnowledgeRuntime domainRuntime, KnowledgeOmissionState omissionState)
             throws Exception {
         var events = new RuntimeEventForwarder(sink::next, runId);
         var runConfigBuilder = RunnableConfig.builder(config)
@@ -782,14 +808,14 @@ public final class MainAgentService implements AgentRunResumePort {
                     }
                     recorder.toolCall(request.getToolCallId(), request.getToolName(), request.getArguments(), assistant);
                 });
-        MetricKnowledgeRuntime metricRuntime = MetricKnowledgeRuntime.from(metricTurn);
-        DomainKnowledgeRuntime domainRuntime = DomainKnowledgeRuntime.from(domainTurn);
         if (metricRuntime != null) {
             runConfigBuilder.addMetadata(MetricKnowledgeRuntime.METADATA_KEY, metricRuntime);
         }
         if (domainRuntime != null) {
             runConfigBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY, domainRuntime);
         }
+        runConfigBuilder.addMetadata(KnowledgeOmissionState.METADATA_KEY,
+                omissionState == null ? KnowledgeOmissionState.empty() : omissionState);
         var runConfig = runConfigBuilder.build();
         // 新消息交由模型结合已配对的工具历史处理。
         Flux<NodeOutput> stream;

@@ -157,7 +157,7 @@ class DomainKnowledgeServiceTest {
         existing.put(402L, stored(f.rows.get(402L), 1));
         existing.put(501L, stored(f.rows.get(501L), 1));
         decision(f, true);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f.rows.get(403L), 0.8), candidate(f.rows.get(601L), 0.75)),
                         List.of(301L, 401L, 501L),
                         List.of(new DomainRetrievalTrace.HitTrace(301L, 1, 1.0, 2L, 201L,
@@ -214,7 +214,7 @@ class DomainKnowledgeServiceTest {
         existing.put(402L, stored(f.rows.get(402L), 1));
         existing.put(501L, stored(f.rows.get(501L), 1));
         decision(f, true);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f.rows.get(403L), 0.8), candidate(f.rows.get(601L), 0.75)),
                         List.of(401L, 501L), List.of()));
         var result = f.service.prepareTurn("问题", List.of(), existing, "user_turn", false);
@@ -233,7 +233,7 @@ class DomainKnowledgeServiceTest {
         f1.row(401, 1, 202L, true, 698, "历史子块", "历史", "文档 > 主题 > 历史", 1);
         f1.row(402, 1, 202L, true, 1, "新子块", "新", "文档 > 主题 > 新", 2);
         decision(f1, true);
-        when(f1.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f1.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f1.rows.get(402L), 0.8)), List.of(), List.of()));
         var noUpgrade = f1.service.prepareTurn("问题", List.of(), Map.of(401L, stored(f1.rows.get(401L), 1)),
                 "user_turn", false);
@@ -248,7 +248,7 @@ class DomainKnowledgeServiceTest {
         f2.row(401, 1, 202L, true, 699, "历史子块", "历史", "文档 > 主题 > 历史", 1);
         f2.row(402, 1, 202L, true, 1, "新子块", "新", "文档 > 主题 > 新", 2);
         decision(f2, true);
-        when(f2.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f2.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f2.rows.get(402L), 0.8)), List.of(), List.of()));
         var upgraded = f2.service.prepareTurn("问题", List.of(), Map.of(401L, stored(f2.rows.get(401L), 1)),
                 "user_turn", false);
@@ -262,7 +262,7 @@ class DomainKnowledgeServiceTest {
         f3.row(401, 1, 202L, true, 10, "历史子块", "历史", "文档 > 短父 > 历史", 1);
         f3.row(402, 1, 202L, true, 10, "新子块", "新", "文档 > 短父 > 新", 2);
         decision(f3, true);
-        when(f3.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f3.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f3.rows.get(402L), 0.8)), List.of(), List.of()));
         var shortUpgrade = f3.service.prepareTurn("问题", List.of(), Map.of(401L, stored(f3.rows.get(401L), 1)),
                 "user_turn", false);
@@ -278,7 +278,7 @@ class DomainKnowledgeServiceTest {
         f4.row(203, 1, null, false, 300, "父203短父", "主题203", "文档 > 主题203", 4);
         f4.row(405, 1, 203L, true, 50, "新子块405", "新405", "文档 > 主题203 > 新405", 5);
         decision(f4, true);
-        when(f4.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f4.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f4.rows.get(403L), 0.8), candidate(f4.rows.get(404L), 0.8),
                                 candidate(f4.rows.get(405L), 0.8)),
                         List.of(), List.of()));
@@ -297,7 +297,7 @@ class DomainKnowledgeServiceTest {
         f.doc(1, 1);
         f.row(501, 1, null, true, 200, "独立501", "独立501", "文档 > 独立501", 1);
         decision(f, true);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(), List.of(501L), List.of(new DomainRetrievalTrace.HitTrace(501L, 1, 1.0, 1L,
                         null, KnowledgeTextUtils.sha256("独立501")))));
         var history = f.service.prepareTurn("重复问题", List.of(), Map.of(501L, stored(f.rows.get(501L), 1)),
@@ -311,7 +311,7 @@ class DomainKnowledgeServiceTest {
         f2.doc(1, 2);
         f2.row(501, 1, null, true, 200, "独立501", "独立501", "文档 > 独立501", 1);
         decision(f2, false);
-        when(f2.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f2.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 new DomainRetrievalResult(List.of(), List.of(), List.of(),
                         new DomainRetrievalTrace("user_turn", "查昨天销售额", null, false, false, null, 0, 0,
                                 List.of(), List.of(), List.of(), 0.6, List.of(), List.of(), List.of(), "m",
@@ -352,7 +352,7 @@ class DomainKnowledgeServiceTest {
         f.row(202, 1, null, false, 300, "短父块", "父", "父", 0);
         f.row(402, 1, 202L, true, 10, "新子块", "新", "父 > 新", 2);
         decision(f, true);
-        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+        when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
                 retrieval(List.of(candidate(f.rows.get(402L), 0.8)), List.of(401L), List.of()));
         var main = new DomainKnowledgeRuntime("MAIN", Map.of(), 17000);
         var result = f.service.searchForTool("查询", Set.of(401L));
@@ -365,5 +365,27 @@ class DomainKnowledgeServiceTest {
         assertThat(f.service.readBlocks(List.of(402L), Map.of(), child.references(), child.upgradedMappings()).blocks()).isEmpty();
         f.doc(1, 2);
         assertThat(f.service.readBlocks(List.of(402L), Map.of(), main.references(), main.upgradedMappings()).blocks()).isEmpty();
+    }
+
+    @Test
+    void trustedPromptReferenceReadsOmittedBlockWithoutEnteringAuthoritativeMap() throws Exception {
+        var f = new Fixture();
+        f.doc(1, 1);
+        f.row(601, 1, null, true, 80, "提示块完整正文", "提示块", "文档 > 提示块", 1);
+        DomainKnowledgeBlock omitted = stored(f.rows.get(601L), 1);
+        var runtime = new DomainKnowledgeRuntime("MAIN", Map.of(), 17000);
+        runtime.rememberToolResults(List.of(omitted));
+        assertThat(runtime.blocks()).isEmpty();
+        var read = f.service.readBlocks(List.of(601L), runtime.blocks(), runtime.references(),
+                runtime.upgradedMappings());
+        assertThat(read.error()).isNull();
+        assertThat(read.blocks()).singleElement().extracting(DomainKnowledgeBlock::content)
+                .isEqualTo("提示块完整正文");
+        // 正文版本变化后，可信提示引用不能再读取旧正文
+        f.doc(1, 2);
+        var expired = f.service.readBlocks(List.of(601L), runtime.blocks(), runtime.references(),
+                runtime.upgradedMappings());
+        assertThat(expired.blocks()).isEmpty();
+        assertThat(expired.invalidIds()).containsExactly(601L);
     }
 }

@@ -70,6 +70,23 @@ public final class DomainRetrievalService {
      */
     public DomainRetrievalResult retrieve(DomainQueryDecision decision, String question, String trigger,
                                           Set<Long> knownIds, int historyTurns, int knownTopicCount) {
+        Map<Long, DomainBlockReference> refs = new LinkedHashMap<>();
+        if (knownIds != null) {
+            for (Long id : knownIds) {
+                if (id != null) {
+                    refs.put(id, new DomainBlockReference(0, 0, null));
+                }
+            }
+        }
+        return retrieveByVisibleRefs(decision, question, trigger, refs, historyTurns, knownTopicCount);
+    }
+
+    /**
+     * 使用当前智能体可见正文的文档/版本/Hash 去重；同 ID 但 Hash 变化视为新知识。
+     */
+    public DomainRetrievalResult retrieveByVisibleRefs(DomainQueryDecision decision, String question,
+                                                        String trigger, Map<Long, DomainBlockReference> knownRefs,
+                                                        int historyTurns, int knownTopicCount) {
         long started = System.nanoTime();
         String rawQuery = question == null ? "" : question.strip();
         if (decision == null || !decision.needRetrieval()) {
@@ -199,11 +216,13 @@ public final class DomainRetrievalService {
             }
         }
         List<Long> rehitIds = new ArrayList<>();
-        Set<Long> known = knownIds == null ? Set.of() : knownIds;
+        Map<Long, DomainBlockReference> known = knownRefs == null ? Map.of() : knownRefs;
         List<MutableCandidate> newCandidates = new ArrayList<>();
         for (MutableCandidate candidate : merged.values()) {
-            if (known.contains(candidate.chunkId)
-                    || candidate.parentId != null && known.contains(candidate.parentId)) {
+            DomainBlockReference own = known.get(candidate.chunkId);
+            boolean ownVisible = own != null && (own.hash() == null || own.hash().equals(candidate.contentHash));
+            boolean parentVisible = candidate.parentId != null && known.containsKey(candidate.parentId);
+            if (ownVisible || parentVisible) {
                 rehitIds.add(candidate.chunkId);
             } else {
                 newCandidates.add(candidate);

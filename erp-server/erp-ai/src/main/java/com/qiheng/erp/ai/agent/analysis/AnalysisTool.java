@@ -2,6 +2,8 @@ package com.qiheng.erp.ai.agent.analysis;
 
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
@@ -52,6 +54,15 @@ public final class AnalysisTool {
         if (progress != null) {
             progress.start(goal);
         }
-        return analysis.analyzeForMainAgent(new AnalysisCommand(goal, context, identity, progress));
+        Object rawMetric = toolContext.getContext().get(MetricKnowledgeRuntime.METADATA_KEY);
+        MetricKnowledgeRuntime metricKnowledge = rawMetric instanceof MetricKnowledgeRuntime runtime
+                ? runtime.forAgent(MetricKnowledgeRuntime.AGENT_ANALYSIS) : null;
+        Object rawDomain = toolContext.getContext().get(DomainKnowledgeRuntime.METADATA_KEY);
+        DomainKnowledgeRuntime mainDomain = rawDomain instanceof DomainKnowledgeRuntime runtime ? runtime : null;
+        DomainKnowledgeRuntime analysisDomain = mainDomain == null ? null
+                : mainDomain.forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS);
+        var result = analysis.analyzeForMainAgent(new AnalysisCommand(goal, context, identity, progress,
+                metricKnowledge, analysisDomain));
+        return result;
     }
 }

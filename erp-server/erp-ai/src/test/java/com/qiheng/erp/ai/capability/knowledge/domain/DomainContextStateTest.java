@@ -62,8 +62,11 @@ class DomainContextStateTest {
         assertThat(runtime.rendered().includedIds()).containsExactly(302L);
         assertThat(runtime.rendered().text()).doesNotContain("正文301");
         DomainKnowledgeRuntime analysis = runtime.forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS);
-        assertThat(analysis.rendered().includedIds()).containsExactly(302L);
+        assertThat(analysis.rendered().includedIds()).containsExactlyInAnyOrder(301L, 302L);
+        assertThat(runtime.visibleIds()).containsExactlyInAnyOrder(301L, 302L);
+        analysis.setAvailableTokens(1);
+        assertThat(analysis.visibleIds()).isEmpty();
         runtime.markToolShown(List.of(302L));
-        assertThat(runtime.rendered().text()).isEmpty();
+        assertThat(runtime.rendered().includedIds()).isEmpty();
     }
 }

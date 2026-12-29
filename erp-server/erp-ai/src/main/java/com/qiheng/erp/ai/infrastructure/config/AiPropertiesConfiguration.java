@@ -4,6 +4,7 @@ import com.qiheng.erp.ai.infrastructure.config.properties.AiChatProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiContextProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiExperienceProperties;
+import com.qiheng.erp.ai.infrastructure.config.properties.AiMetricProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiSchemaProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiSkillProperties;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiSqlProperties;
@@ -33,6 +34,7 @@ import com.qiheng.erp.ai.infrastructure.config.condition.AiSqlEnabledCondition;
         AiExperienceProperties.class,
         AiSchemaProperties.class,
         AiSkillProperties.class,
+        AiMetricProperties.class,
         AiDomainKnowledgeProperties.class
 })
 public class AiPropertiesConfiguration {

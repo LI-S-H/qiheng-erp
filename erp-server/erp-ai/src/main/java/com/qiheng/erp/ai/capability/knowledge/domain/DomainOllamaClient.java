@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
@@ -12,12 +14,18 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 领域 2B 模型统一传输适配：/api/generate，关闭思考和流式，temperature=0，
  * 显式传入 num_ctx 和 num_predict，返回 response 文本供各自协议严格解析。
  */
 final class DomainOllamaClient {
+
+    private static final Logger log = LoggerFactory.getLogger(DomainOllamaClient.class);
+    /** 同机本地 2B GPU 调用限制并发，避免改写、评分和服务调用互相抢占。 */
+    private static final Semaphore GPU_SLOTS = new Semaphore(1, true);
 
     private final AiDomainKnowledgeProperties.Llm llm;
     private final ObjectMapper mapper;
@@ -64,6 +72,21 @@ final class DomainOllamaClient {
             throw new DomainModelException("领域 2B 请求构造失败：" + error.getClass().getSimpleName(), error);
         }
         HttpResponse<String> response;
+        long queueStarted = System.nanoTime();
+        boolean acquired;
+        try {
+            acquired = GPU_SLOTS.tryAcquire(effectiveTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new DomainModelException("领域 2B 排队被中断", error);
+        }
+        if (!acquired) {
+            throw new DomainModelException("领域 2B 服务排队超时");
+        }
+        long queuedMillis = (System.nanoTime() - queueStarted) / 1_000_000;
+        if (queuedMillis > 100) {
+            log.info("领域 2B GPU 调用排队 queueMillis={} model={}", queuedMillis, llm.model());
+        }
         try {
             response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException error) {
@@ -71,6 +94,8 @@ final class DomainOllamaClient {
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new DomainModelException("领域 2B 调用被中断", error);
+        } finally {
+            GPU_SLOTS.release();
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new DomainModelException("领域 2B 服务返回状态 " + response.statusCode());

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.shared.text.CompressionTranscript;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 /**
@@ -82,7 +83,9 @@ public final class ContextCompressionHook extends MessagesModelHook {
         if (!properties.enabled() || messages == null || messages.size() <= properties.minKeepMessages()) {
             return unchanged();
         }
-        int knowledgeTokens = DomainKnowledgeRuntime.tokensFromConfig(config);
+        // 知识区不进入摘要，但仍占用模型上下文预算，触发阈值必须计入。
+        int knowledgeTokens = MetricKnowledgeRuntime.tokensFromConfig(config)
+                + DomainKnowledgeRuntime.tokensFromConfig(config);
         int before = TokenEstimator.estimate(messages) + knowledgeTokens;
         if (before < properties.maxTokensBeforeSummary()) {
             return unchanged();
@@ -106,11 +109,11 @@ public final class ContextCompressionHook extends MessagesModelHook {
             return unchanged();
         }
         List<Message> compressed = buildCompressed(messages, cutoff, summary);
-        int after = TokenEstimator.estimate(compressed);
-        log.info("上下文压缩完成 beforeTokens={} afterTokens={} summarized={} kept={} omittedExchanges={} "
-                        + "summaryChars={} elapsedMs={}", before, after, transcript.summarizedMessages(),
-                messages.size() - cutoff, transcript.omittedExchanges(), summary.length(),
-                System.currentTimeMillis() - startedAt);
+        int after = TokenEstimator.estimate(compressed) + knowledgeTokens;
+        log.info("上下文压缩完成 beforeTokens={} afterTokens={} knowledgeTokens={} summarized={} kept={} "
+                        + "omittedExchanges={} summaryChars={} elapsedMs={}", before, after, knowledgeTokens,
+                transcript.summarizedMessages(), messages.size() - cutoff, transcript.omittedExchanges(),
+                summary.length(), System.currentTimeMillis() - startedAt);
         return new AgentCommand(compressed);
     }
 

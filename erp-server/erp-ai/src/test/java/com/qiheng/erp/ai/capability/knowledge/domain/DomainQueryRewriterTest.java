@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -16,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
@@ -71,7 +73,7 @@ class DomainQueryRewriterTest {
             assertThat(data.get("question").asText()).isEqualTo("那供应商这边呢？");
             assertThat(data.get("forceSearch").asBoolean()).isFalse();
             assertThat(data.get("history").get(0).get("user").asText()).isEqualTo("为什么仓库里这么多货卖不掉？");
-            assertThat(data.get("knownTopics").get(0).asText()).isEqualTo("库存积压的形成原因");
+            assertThat(data.has("knownTopics")).isFalse();
             assertThat(request.get("system").asText()).doesNotContain("那供应商这边呢");
         } finally {
             server.stop(0);
@@ -156,7 +158,7 @@ class DomainQueryRewriterTest {
             assertThat(history).hasSize(2);
             assertThat(history.get(0).get("user").asText()).isEqualTo("旧问题");
             assertThat(history.get(1).get("user").asText()).isEqualTo("工具轮问题");
-            assertThat(MAPPER.readTree(requests.get(0).get("prompt").asText()).get("knownTopics")).hasSize(2);
+            assertThat(MAPPER.readTree(requests.get(0).get("prompt").asText()).has("knownTopics")).isFalse();
 
             // 历史预算只保留最近完整轮
             var tightHistory = new DomainQueryRewriter(properties(port, 20, 512), MAPPER);
@@ -164,11 +166,14 @@ class DomainQueryRewriterTest {
             JsonNode trimmed = MAPPER.readTree(requests.get(1).get("prompt").asText()).get("history");
             assertThat(trimmed).hasSize(1);
 
-            // 主题预算截断
-            var tightTopic = new DomainQueryRewriter(properties(port, 1500, 4), MAPPER);
-            tightTopic.rewrite("当前问题", List.of(), List.of("一二三四五", "六七八九十"), false);
-            JsonNode topics = MAPPER.readTree(requests.get(2).get("prompt").asText()).get("knownTopics");
-            assertThat(topics).isEmpty();
+            // 已有知识标题不作为新的检索意图。
+            rewriter.rewrite("先不谈库存，客户信用额度如何核算？", messages, List.of("库存积压"), false);
+            JsonNode standalone = MAPPER.readTree(requests.get(2).get("prompt").asText());
+            assertThat(standalone.has("knownTopics")).isFalse();
+            assertThat(standalone.get("history")).isEmpty();
+
+            rewriter.rewrite("先不谈价格，那批了以后呢？", messages, List.of(), false);
+            assertThat(MAPPER.readTree(requests.get(3).get("prompt").asText()).get("history")).hasSize(2);
 
             // 超长问题不进入模型，直接降级原句
             int before = requests.size();
@@ -194,6 +199,34 @@ class DomainQueryRewriterTest {
         });
         server.start();
         return server;
+    }
+
+    @Test
+    void onlyPureEditsAndDateChangesAfterDataRequestsSkipTheModel() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = server(exchange -> {
+            calls.incrementAndGet();
+            respond(exchange, "{\"needRetrieval\":true,\"rewrittenQuery\":\"业务解释\"}");
+        });
+        try {
+            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500, 512), MAPPER);
+            List<Message> history = List.of(new UserMessage("查本周销售出库量"), new AssistantMessage("十件"));
+            for (String question : List.of("改成两句话", "只把上面的内容改成表格。", "那上周呢？", "换成老板听得懂的话")) {
+                assertThat(rewriter.rewrite(question, history, List.of("采购退货"), false).needRetrieval()).isFalse();
+            }
+            List<Message> longHistory = List.of(new UserMessage("查本周销售出库量"), new AssistantMessage("正文".repeat(2000)));
+            assertThat(rewriter.rewrite("昨天呢？", longHistory, List.of(), false).needRetrieval()).isFalse();
+            assertThat(calls.get()).isZero();
+            for (String question : List.of("改成两句话，再讲讲为什么", "那上周为什么更低？", "那批了以后呢？")) {
+                assertThat(rewriter.rewrite(question, history, List.of(), false).needRetrieval()).isTrue();
+            }
+            assertThat(rewriter.rewrite("那上周呢？", List.of(new UserMessage("查一下为什么销售下降"),
+                    new AssistantMessage("待核实")), List.of(), false).needRetrieval()).isTrue();
+            assertThat(rewriter.rewrite("改成两句话", history, List.of(), true).needRetrieval()).isTrue();
+            assertThat(calls.get()).isEqualTo(5);
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static void respond(HttpExchange exchange, String responseText) throws IOException {

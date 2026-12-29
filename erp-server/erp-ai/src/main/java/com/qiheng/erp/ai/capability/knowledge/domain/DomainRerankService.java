@@ -102,7 +102,8 @@ public final class DomainRerankService {
             }
             long batchStarted = System.nanoTime();
             String error = null;
-            Map<Long, Double> batchScores = null;
+            Map<Long, Double> batchScores = new LinkedHashMap<>();
+            List<DomainRerankCandidate> pending = batch;
             int attempts = 1 + properties.rerank().retry();
             for (int attempt = 1; attempt <= attempts; attempt++) {
                 long remainingNanos = deadlineNanos - System.nanoTime();
@@ -111,13 +112,18 @@ public final class DomainRerankService {
                     break;
                 }
                 try {
-                    String dataJson = dataJson(question, batchRewritten, batch);
+                    String dataJson = dataJson(question, batchRewritten, pending);
                     String response = client.generate(DomainRerankPrompt.SYSTEM_PROMPT, dataJson, outputSchema(),
                             properties.rerank().outputReserve(),
                             Duration.ofMillis(Math.max(1, remainingNanos / 1_000_000L)));
-                    batchScores = parseScores(response, batch);
-                    error = null;
-                    break;
+                    // 仅完整校验通过的有序子集可保留。补评分不能覆盖前一次的分数。
+                    batchScores.putAll(parseScores(response, pending));
+                    pending = pending.stream().filter(item -> !batchScores.containsKey(item.id())).toList();
+                    if (pending.isEmpty()) {
+                        error = null;
+                        break;
+                    }
+                    error = "领域评分缺项：" + idsOf(pending);
                 } catch (RuntimeException failure) {
                     error = failure.getClass().getSimpleName() + ": " + safeMessage(failure);
                     if (deadlineNanos - System.nanoTime() <= 0) {
@@ -127,13 +133,13 @@ public final class DomainRerankService {
                 }
             }
             long batchElapsed = elapsed(batchStarted);
-            if (batchScores != null) {
-                anySuccess = true;
-                scores.putAll(batchScores);
+            anySuccess |= !batchScores.isEmpty();
+            scores.putAll(batchScores);
+            if (pending.isEmpty()) {
                 batchTraces.add(new DomainRerankResult.BatchTrace(batchIndex, ids, inputTokens, true, null,
                         batchElapsed));
             } else {
-                failedIds.addAll(ids);
+                failedIds.addAll(idsOf(pending));
                 errors.add("批次 " + batchIndex + " 评分失败：" + error);
                 batchTraces.add(new DomainRerankResult.BatchTrace(batchIndex, ids, inputTokens, false, error,
                         batchElapsed));
@@ -254,26 +260,30 @@ public final class DomainRerankService {
         if (scoresNode == null || !scoresNode.isArray()) {
             throw new DomainModelException("领域评分 scores 必须为数组");
         }
-        if (scoresNode.size() != batch.size()) {
+        if (scoresNode.isEmpty() || scoresNode.size() > batch.size()) {
             throw new DomainModelException("领域评分数量不一致：期望 " + batch.size()
                     + "，实际 " + scoresNode.size());
         }
         Map<Long, Double> scores = new LinkedHashMap<>();
         Set<Long> seen = new HashSet<>();
-        for (int index = 0; index < batch.size(); index++) {
+        int cursor = 0;
+        for (int index = 0; index < scoresNode.size(); index++) {
             JsonNode item = scoresNode.get(index);
             if (item == null || !item.isObject() || item.size() != 2 || !item.has("id") || !item.has("score")) {
                 throw new DomainModelException("领域评分项只能包含 id 和 score");
             }
             JsonNode idNode = item.get("id");
-            if (idNode == null || !idNode.isIntegralNumber()) {
+            if (idNode == null || !idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
                 throw new DomainModelException("领域评分 id 必须为整数");
             }
             long id = idNode.longValue();
-            long expectedId = batch.get(index).id();
-            if (id != expectedId) {
-                throw new DomainModelException("领域评分顺序或 ID 不一致：期望 " + expectedId + "，实际 " + id);
+            while (cursor < batch.size() && batch.get(cursor).id() != id) {
+                cursor++;
             }
+            if (cursor == batch.size()) {
+                throw new DomainModelException("领域评分顺序或 ID 不一致：" + id);
+            }
+            cursor++;
             if (!seen.add(id)) {
                 throw new DomainModelException("领域评分包含重复 ID：" + id);
             }
@@ -286,9 +296,6 @@ public final class DomainRerankService {
                 throw new DomainModelException("领域评分 score 必须为 [0,1] 有限数值");
             }
             scores.put(id, score);
-        }
-        if (scores.size() != batch.size()) {
-            throw new DomainModelException("领域评分 ID 集合不完整");
         }
         return scores;
     }

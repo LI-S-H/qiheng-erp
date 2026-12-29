@@ -15,6 +15,15 @@ import com.qiheng.erp.ai.agent.runtime.interceptor.ToolJsonInterceptor;
 import com.qiheng.erp.ai.capability.experience.ExperienceInjectionFactory;
 import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.capability.experience.SearchExperienceToolFactory;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeInterceptor;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricStateHook;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainInjectionTrace;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeInterceptor;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainStateHook;
+import com.qiheng.erp.ai.capability.knowledge.domain.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.capability.knowledge.domain.SearchDomainKnowledgeTool;
 import com.qiheng.erp.ai.business.forecast.tool.ForecastAnalysisTool;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.capability.dataset.AnalysisDatasetSummaryService;
@@ -174,6 +183,26 @@ public final class AnalysisAgentService {
                                 ReadSkillFileTool skillFileTool,
                                 ForecastAnalysisTool forecastTool,
                                 Interceptor... additionalInterceptors) {
+        this(model, pythonTool, sandboxRuntime, prompt, traces, mapper, sql, readDatasetTool, jsonGuard,
+                listDatasetsTool, results, datasetManager, resultStore, compression, experienceInjection,
+                experienceTools, skillRegistry, skillFileTool, forecastTool, null, null, additionalInterceptors);
+    }
+
+    /** 注入领域知识工具；主/分析共享可信运行上下文，子图新增知识显式回写主状态。 */
+    public AnalysisAgentService(ChatModel model, PythonAnalysisTool pythonTool, PythonSandboxRuntime sandboxRuntime,
+                                String prompt, AiAgentTraceMapper traces, ObjectMapper mapper, SqlQueryTool sql,
+                                ReadDatasetTool readDatasetTool, ToolJsonInterceptor jsonGuard,
+                                ListDatasetsTool listDatasetsTool, AnalysisResultTool results,
+                                DatasetManager datasetManager, AnalysisResultStore resultStore,
+                                ContextCompressionFactory compression,
+                                ExperienceInjectionFactory experienceInjection,
+                                SearchExperienceToolFactory experienceTools,
+                                SkillRegistry skillRegistry,
+                                ReadSkillFileTool skillFileTool,
+                                ForecastAnalysisTool forecastTool,
+                                SearchDomainKnowledgeTool domainSearchTool,
+                                ReadDomainKnowledgeTool domainReadTool,
+                                Interceptor... additionalInterceptors) {
         this.sandboxRuntime = sandboxRuntime;
         this.traces = traces;
         this.mapper = mapper;
@@ -182,12 +211,15 @@ public final class AnalysisAgentService {
         this.datasetSummaries = datasetManager == null ? null : new AnalysisDatasetSummaryService(datasetManager);
         this.handoffValidation = new AnalysisHandoffValidationHook(mapper);
         var interceptors = new ArrayList<Interceptor>(List.of(new TrustedToolContextInterceptor(), jsonGuard,
-                new AnalysisDatasetInterceptor(mapper), new AnalysisModelFailureInterceptor()));
+                new AnalysisDatasetInterceptor(mapper), new AnalysisModelFailureInterceptor(),
+                new MetricKnowledgeInterceptor(MetricKnowledgeRuntime.AGENT_ANALYSIS),
+                new DomainKnowledgeInterceptor(DomainKnowledgeRuntime.AGENT_ANALYSIS)));
         interceptors.addAll(List.of(additionalInterceptors));
         if (skillRegistry != null) {
             interceptors.add(new SkillIndexInterceptor(skillRegistry));
         }
-        var hooks = new ArrayList<Hook>(List.of(new AnalysisTraceHook(), handoffValidation));
+        var hooks = new ArrayList<Hook>(List.of(new AnalysisTraceHook(), handoffValidation, new MetricStateHook(),
+                new DomainStateHook()));
         if (compression != null) {
             hooks.add(compression.create());
         }
@@ -211,6 +243,12 @@ public final class AnalysisAgentService {
         }
         if (forecastTool != null) {
             tools.add(forecastTool);
+        }
+        if (domainSearchTool != null) {
+            tools.add(domainSearchTool);
+        }
+        if (domainReadTool != null) {
+            tools.add(domainReadTool);
         }
         if (skillFileTool != null) {
             tools.add(skillFileTool);
@@ -395,6 +433,10 @@ public final class AnalysisAgentService {
         try (task) {
             var config = buildConfig(run, task, recorder);
             String answer = agent.call(run.modelInput(), config).getText();
+            if (run.command().domainKnowledge() != null) {
+                recorder.record("DOMAIN_INJECTION", DomainInjectionTrace.from(run.taskId(),
+                        DomainKnowledgeRuntime.fromConfig(config)));
+            }
             // 模型调用失败时框架返回错误文本，它不是结论；单独记录并给出可读说明。
             if (AgentModelFailure.isFailure(answer)) {
                 recorder.recordText("MODEL_FAILURE", answer);
@@ -494,6 +536,15 @@ public final class AnalysisAgentService {
         // 分析与主智能体使用同一轮冻结的业务日期。
         if (identity.businessDate() != null) {
             configBuilder.addMetadata("businessDate", identity.businessDate());
+        }
+        // 跨智能体通过服务端可信元数据传递指标知识，不让模型复述公式。
+        if (run.command().metricKnowledge() != null) {
+            configBuilder.addMetadata(MetricKnowledgeRuntime.METADATA_KEY,
+                    run.command().metricKnowledge().forAgent(MetricKnowledgeRuntime.AGENT_ANALYSIS));
+        }
+        if (run.command().domainKnowledge() != null) {
+            configBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY,
+                    run.command().domainKnowledge().forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS));
         }
         return configBuilder.build();
     }

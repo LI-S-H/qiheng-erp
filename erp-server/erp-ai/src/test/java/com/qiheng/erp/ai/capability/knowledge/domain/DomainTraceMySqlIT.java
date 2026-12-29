@@ -119,14 +119,12 @@ class DomainTraceMySqlIT {
         DomainKnowledgeService service = mock(DomainKnowledgeService.class);
         DomainKnowledgeBlock block = new DomainKnowledgeBlock(301, 10, 2, null, "库存积压",
                 "文档 > 库存积压", "库存积压原因正文", "h301", 30, 1, true);
-        Map<Long, DomainKnowledgeBlock> updated = new LinkedHashMap<>();
-        updated.put(301L, block);
         var trace = new DomainTurnTrace("tool", DomainQueryDecision.retrieve("改写", false, null, "m", 1),
                 new DomainRetrievalTrace("tool", "为什么积压", "改写", true, false, null, 0, 0, List.of(),
                         List.of(), List.of(), 0.6, List.of(), List.of(301L), List.of(), "m", false, false,
                         false, List.of(), 1, 2, 3), List.of(301L), List.of(), List.of(), Map.of(), List.of(),
                 0, 0, List.of(), 5);
-        when(service.searchForTool(anyString(), any())).thenReturn(new DomainToolOutcome(updated,
+        when(service.searchForTool(anyString(), any())).thenReturn(new DomainToolOutcome(
                 List.of(block), trace, List.of(), null, null, false));
         var runtime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, Map.of(), 17000, 2000,
                 List.of(), true, Set.of(), Set.of(), Set.of());
@@ -157,7 +155,7 @@ class DomainTraceMySqlIT {
             assertThat(mapper.readTree(contents.get("DOMAIN_RETRIEVAL")).path("addedIds").toString())
                     .contains("301");
             assertThat(mapper.readTree(contents.get("DOMAIN_INJECTION")).path("mapIds").toString())
-                    .contains("301");
+                    .doesNotContain("301");
         }
     }
 }

@@ -59,9 +59,20 @@ import com.qiheng.erp.ai.agent.analysis.AnalysisTool;
 import com.qiheng.erp.ai.agent.report.ReportTool;
 import com.qiheng.erp.ai.agent.main.clarification.AskUserTool;
 import com.qiheng.erp.ai.agent.main.clarification.ClarificationConfirmationService;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeInterceptor;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricStateHook;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeInterceptor;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainStateHook;
+import com.qiheng.erp.ai.capability.knowledge.domain.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.capability.knowledge.domain.SearchDomainKnowledgeTool;
 import com.qiheng.erp.ai.capability.skill.SkillIndexInterceptor;
 import com.qiheng.erp.ai.capability.skill.ReadSkillFileTool;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -102,6 +113,10 @@ public class MainAgentConfiguration {
     private ExperienceInjectionFactory experienceInjection;
     @Autowired(required = false)
     private SearchExperienceToolFactory experienceTools;
+    @Autowired(required = false)
+    private SearchDomainKnowledgeTool domainSearchTool;
+    @Autowired(required = false)
+    private ReadDomainKnowledgeTool domainReadTool;
 
     /**
      * 不挂载技能注册表的兼容入口，供测试和内部构造使用。
@@ -180,7 +195,15 @@ public class MainAgentConfiguration {
         if (experienceTools != null) {
             tools.add(experienceTools.create("MAIN"));
         }
+        if (domainSearchTool != null) {
+            tools.add(domainSearchTool);
+        }
+        if (domainReadTool != null) {
+            tools.add(domainReadTool);
+        }
         var hooks = new ArrayList<Hook>();
+        hooks.add(new MetricStateHook());
+        hooks.add(new DomainStateHook());
         hooks.add(new MessageRecordingHook());
         // 测试直接构造配置时不注入压缩工厂，保持原有行为。
         if (compression != null) {
@@ -216,7 +239,9 @@ public class MainAgentConfiguration {
                 .interceptors(new TrustedToolContextInterceptor(), new ToolRecordingInterceptor(),
                         new AnalysisProgressContextInterceptor(), new ReportProgressContextInterceptor(),
                         new ToolJsonInterceptor(new ObjectMapper(), publisher),
-                        new BusinessGraphInterceptor(businessGraph));
+                        new BusinessGraphInterceptor(businessGraph),
+                        new MetricKnowledgeInterceptor(MetricKnowledgeRuntime.AGENT_MAIN),
+                        new DomainKnowledgeInterceptor(DomainKnowledgeRuntime.AGENT_MAIN));
         if (skills != null) {
             builder.interceptors(new SkillIndexInterceptor(skills));
             builder.tools(ReadSkillTool.createReadSkillToolCallback(skills, ""));
@@ -278,9 +303,12 @@ public class MainAgentConfiguration {
                                              ConversationMessageStore messages, ObjectMapper mapper,
                                              AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
                                              ExperienceTaskService experienceTasks,
-                                             BizOperationReceiptStore operationReceipts) {
+                                             BizOperationReceiptStore operationReceipts,
+                                             ObjectProvider<MetricKnowledgeService> metricKnowledge,
+                                             ObjectProvider<DomainKnowledgeService> domainKnowledge) {
         return new MainAgentService(mainAgent, saver, conversations, users, locks, messages, mapper, traceMapper,
-                returnOrders, experienceTasks, operationReceipts);
+                returnOrders, experienceTasks, operationReceipts, metricKnowledge.getIfAvailable(),
+                domainKnowledge.getIfAvailable());
     }
 
     /**

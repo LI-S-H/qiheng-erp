@@ -20,7 +20,6 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,7 +36,7 @@ import static org.mockito.Mockito.when;
 class DomainAgentToolsIntegrationTest {
 
     @Test
-    void searchToolStateIsPersistedAndShownBlockIsNotDuplicatedInSystemPrompt() throws Exception {
+    void searchResponseIsVisibleOnlyInToolMessages() throws Exception {
         var mapper = new ObjectMapper();
         AiDomainKnowledgeProperties properties = new AiDomainKnowledgeProperties(true, "ai_domain_knowledge",
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
@@ -62,11 +61,8 @@ class DomainAgentToolsIntegrationTest {
                         List.of(), List.of(), 0.6, List.of(), List.of(301L), List.of(), "m", false, false,
                         false, List.of(), 1, 2, 3), List.of(301L), List.of(), List.of(), Map.of(), List.of(),
                 0, 0, List.of(), 5);
-        Map<Long, DomainKnowledgeBlock> updated = new LinkedHashMap<>();
-        updated.put(301L, newBlock);
-        updated.put(201L, oldBlock);
-        when(service.searchForTool(anyString(), any())).thenReturn(new DomainToolOutcome(updated,
-                List.of(newBlock, oldBlock), trace, List.of(), null, null, false));
+        when(service.searchForTool(anyString(), any())).thenReturn(new DomainToolOutcome(
+                List.of(newBlock), trace, List.of(), null, null, false));
         var runtime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, Map.of(201L, oldBlock),
                 17000, 2000, List.of(), true, Set.of(), Set.of(), Set.of());
         var searchTool = new SearchDomainKnowledgeTool(service, properties, mapper, null);
@@ -102,7 +98,7 @@ class DomainAgentToolsIntegrationTest {
         String firstSystem = prompts.get(0).getSystemMessage().getText();
         assertThat(firstSystem).contains("历史知识正文").doesNotContain("新检索知识正文");
         String secondSystem = prompts.get(1).getSystemMessage().getText();
-        assertThat(secondSystem).doesNotContain("历史知识正文", "新检索知识正文");
+        assertThat(secondSystem).contains("历史知识正文").doesNotContain("新检索知识正文");
         List<Message> secondMessages = new ArrayList<>(prompts.get(1).getInstructions());
         ToolResponseMessage toolResponse = secondMessages.stream().filter(ToolResponseMessage.class::isInstance)
                 .map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
@@ -111,7 +107,6 @@ class DomainAgentToolsIntegrationTest {
         Object persisted = agent.getAndCompileGraph().getState(config).state().data()
                 .get(DomainKnowledgeRuntime.STATE_KEY);
         Map<Long, DomainKnowledgeBlock> restored = DomainContextState.read(persisted, mapper);
-        assertThat(restored).containsOnlyKeys(201L, 301L);
-        assertThat(restored.get(301L).content()).isEqualTo("新检索知识正文");
+        assertThat(restored).containsOnlyKeys(201L);
     }
 }

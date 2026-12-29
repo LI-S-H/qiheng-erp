@@ -2,7 +2,6 @@ package com.qiheng.erp.ai.capability.knowledge.domain;
 
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -15,7 +14,7 @@ import java.util.Set;
  *
  * <p>不进入 State 持久化；State 只保存单层 Map&lt;Long, DomainKnowledgeBlock&gt;。
  * 该对象通过 RunnableConfig metadata 传递，控制本轮渲染预算、优先级、工具已展示块和降级状态。
- * 主智能体与分析子运行时通过 forAgent 共享可变块状态，保证子图工具新增知识可显式传回主状态。</p>
+ * 主智能体与分析子运行时通过 forAgent 共享前置增强快照，工具可见性和补读资格仅在各自运行时有效。</p>
  */
 public final class DomainKnowledgeRuntime {
 
@@ -36,12 +35,15 @@ public final class DomainKnowledgeRuntime {
     private final SharedState shared;
     private volatile int availableTokens = -1;
     private volatile DomainKnowledgeRenderer.Rendered rendered;
-    private volatile long renderedVersion = -1;
+    private final Map<Long, ToolReference> toolReferences = new LinkedHashMap<>();
+
+    /** 仅保存工具结果身份，补读时从数据库获取正文并重新验证版本。 */
+    record ToolReference(long documentId, int version, String hash) {
+    }
 
     private static final class SharedState {
-        private volatile Map<Long, DomainKnowledgeBlock> blocks;
+        private final Map<Long, DomainKnowledgeBlock> blocks;
         private final Map<Long, Long> upgradedChildToParent = new LinkedHashMap<>();
-        private volatile long version;
 
         private SharedState(Map<Long, DomainKnowledgeBlock> blocks) {
             this.blocks = copyBlocks(blocks);
@@ -51,11 +53,11 @@ public final class DomainKnowledgeRuntime {
     public DomainKnowledgeRuntime(String agentType, Map<Long, DomainKnowledgeBlock> blocks, int maxTokens,
                                   int overflowTokens, List<String> notices, boolean stateReplace,
                                   Set<Long> addedIds, Set<Long> upgradedIds, Set<Long> rehitIds) {
-        this(agentType, blocks, maxTokens, overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds,
+        this(agentType, maxTokens, overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds,
                 new SharedState(blocks));
     }
 
-    private DomainKnowledgeRuntime(String agentType, Map<Long, DomainKnowledgeBlock> ignoredBlocks, int maxTokens,
+    private DomainKnowledgeRuntime(String agentType, int maxTokens,
                                    int overflowTokens, List<String> notices, boolean stateReplace,
                                    Set<Long> addedIds, Set<Long> upgradedIds, Set<Long> rehitIds,
                                    SharedState shared) {
@@ -120,7 +122,7 @@ public final class DomainKnowledgeRuntime {
         return rehitIds;
     }
 
-    public Set<Long> toolShownIds() {
+    public synchronized Set<Long> toolShownIds() {
         return Set.copyOf(toolShownIds);
     }
 
@@ -133,14 +135,22 @@ public final class DomainKnowledgeRuntime {
         this.rendered = null;
     }
 
-    /** 工具路径把新的已核实 Map 合并回共享运行时并失效所有副本渲染缓存。 */
-    public synchronized void replaceBlocks(Map<Long, DomainKnowledgeBlock> updated) {
-        Map<Long, DomainKnowledgeBlock> copy = copyBlocks(updated);
-        synchronized (shared) {
-            shared.blocks = copy;
-            shared.version++;
+    /** 仅用本智能体可见的块去重，预算省略块仍可检索。 */
+    synchronized Set<Long> visibleIds() {
+        Set<Long> visible = new LinkedHashSet<>(rendered().includedIds());
+        visible.addAll(toolShownIds);
+        return Set.copyOf(visible);
+    }
+
+    synchronized void rememberToolResults(List<DomainKnowledgeBlock> blocks) {
+        for (var block : blocks) {
+            toolReferences.put(block.id(), new ToolReference(block.documentId(), block.documentVersion(),
+                    block.contentHash()));
         }
-        this.rendered = null;
+    }
+
+    synchronized ToolReference toolReference(Long id) {
+        return toolReferences.get(id);
     }
 
     /** 记录当前模型请求已通过工具正文展示的块，系统提示不重复注入。 */
@@ -169,41 +179,20 @@ public final class DomainKnowledgeRuntime {
         this.rendered = null;
     }
 
-    /** 按当前块优先级过滤已工具展示的块后渲染并缓存，共享版本变化时重建。 */
-    public DomainKnowledgeRenderer.Rendered rendered() {
-        long currentVersion = shared.version;
-        Map<Long, DomainKnowledgeBlock> snapshot = shared.blocks;
-        DomainKnowledgeRenderer.Rendered value = rendered;
-        if (value != null && renderedVersion == currentVersion) {
-            return value;
+    /** 各智能体独立渲染前置快照，工具正文只出现在调用方消息内。 */
+    public synchronized DomainKnowledgeRenderer.Rendered rendered() {
+        if (rendered == null) {
+            List<DomainKnowledgeBlock> visible = shared.blocks.values().stream()
+                    .filter(block -> !toolShownIds.contains(block.id())).toList();
+            rendered = DomainKnowledgeRenderer.render(visible, maxTokens, overflowTokens, availableTokens, notices);
         }
-        synchronized (this) {
-            currentVersion = shared.version;
-            snapshot = shared.blocks;
-            if (rendered != null && renderedVersion == currentVersion) {
-                return rendered;
-            }
-            List<DomainKnowledgeBlock> visible = new ArrayList<>();
-            for (DomainKnowledgeBlock block : snapshot.values()) {
-                if (!toolShownIds.contains(block.id())) {
-                    visible.add(block);
-                }
-            }
-            boolean noticeStillVisible = !visible.isEmpty() || notices.isEmpty()
-                    || snapshot.isEmpty() || snapshot.keySet().stream()
-                    .anyMatch(id -> !toolShownIds.contains(id));
-            rendered = DomainKnowledgeRenderer.render(visible, maxTokens, overflowTokens, availableTokens,
-                    noticeStillVisible ? notices : List.of());
-            renderedVersion = currentVersion;
-            return rendered;
-        }
+        return rendered;
     }
 
     public DomainKnowledgeRuntime forAgent(String targetAgentType) {
-        DomainKnowledgeRuntime copy = new DomainKnowledgeRuntime(targetAgentType, Map.of(), maxTokens,
+        DomainKnowledgeRuntime copy = new DomainKnowledgeRuntime(targetAgentType, maxTokens,
                 overflowTokens, notices, stateReplace, addedIds, upgradedIds, rehitIds, shared);
         copy.availableTokens = availableTokens;
-        copy.toolShownIds.addAll(toolShownIds);
         return copy;
     }
 

@@ -78,7 +78,7 @@ class DomainDocumentSyncIT {
     private SearchDocumentService documents;
     private SearchDocumentPatchService patches;
     private SearchTermQueryService terms;
-    private EmbeddingService embeddings;
+    private DeterministicEmbeddingService embeddings;
     private DomainIndexService indexService;
     private DomainDocumentService documentService;
     private AiDomainKnowledgeProperties properties;
@@ -149,6 +149,9 @@ class DomainDocumentSyncIT {
     void tearDown() throws Exception {
         try {
             if (indices != null) {
+                for (String physical : indices.aliasIndices(alias + "_previous")) {
+                    indices.deleteIndex(physical);
+                }
                 for (String physical : indices.aliasIndices(alias)) {
                     indices.deleteIndex(physical);
                 }
@@ -271,6 +274,8 @@ class DomainDocumentSyncIT {
         // 整篇停用清空 ES，MySQL 保留；重新启用从 MySQL 恢复
         var disabled = documentService.setEnabled(docKey, false);
         assertThat(disabled.success()).isTrue();
+        // 已停用且同步成功的文档不应持续进入重试候选，避免无限循环清理 ES。
+        assertThat(documentService.retryFailed(100)).noneMatch(report -> report.documentId().equals(row.getId()));
         assertThat(terms.searchByTerm(alias, "documentId", row.getId(), List.of("chunkId"), 100,
                 com.qiheng.erp.search.SearchScope.unrestricted(), Map.class).hits()).isEmpty();
         assertThat(chunkMapper.selectByDocumentId(row.getId())).isNotEmpty();
@@ -384,15 +389,188 @@ class DomainDocumentSyncIT {
         DomainSyncReport rebuilt = indexService.rebuildAll();
         assertThat(rebuilt.success()).isTrue();
         List<String> after = indices.aliasIndices(alias);
+        assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(before);
         assertThat(after).isNotEmpty().doesNotContainAnyElementsOf(before);
         assertThat(rebuilt.oldIndices()).containsAll(before);
         assertThat(indices.indexExists(before.getFirst())).isTrue();
+        assertThat(indexService.reconcileDocument(documentId).clean()).isTrue();
+        assertThat(indexService.rebuildAll().success()).isTrue();
+        assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(after);
+        assertThat(indices.aliasIndices(alias)).doesNotContainAnyElementsOf(after);
+        var metadata = indices.indexMetadata(alias + "_v");
+        assertThat(metadata.path(before.getFirst()).path("aliases").isEmpty()).isTrue();
+        // 测试使用 UUID 独占前缀，验证清理幂等并保护当前、回滚两个别名。
+        var cleanup = new DomainIndexCleanupJob(indexService, indices, 1);
+        cleanup.clean();
+        cleanup.clean();
+        assertThat(indices.indexExists(before.getFirst())).isFalse();
+        assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(after);
         assertThat(indexService.reconcileDocument(documentId).clean()).isTrue();
         // 重建后 ES 中有正文块，核对数量为可检索块数
         long expected = chunkMapper.selectByDocumentId(documentId).stream()
                 .filter(chunk -> chunk.getSearchable() == 1).count();
         assertThat(terms.searchByTerm(alias, "documentId", documentId, List.of("chunkId"), 100,
                 com.qiheng.erp.search.SearchScope.unrestricted(), Map.class).hits().size()).isEqualTo(expected);
+    }
+
+    @Test
+    void s13TwoRebuildsCleanupProtectsForeignUnmanagedRecentAndIsIdempotent() throws Exception {
+        var imported = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "80-cleanup.md", "清理测试", "warehouse", "# 清理测试\n\n## 清理章节\n\n清理测试正文。\n"));
+        assertThat(imported.success()).isTrue();
+        List<String> before = indices.aliasIndices(alias);
+        assertThat(before).hasSize(1);
+        var firstRebuild = indexService.rebuildAll();
+        assertThat(firstRebuild.success()).isTrue();
+        List<String> after1 = indices.aliasIndices(alias);
+        assertThat(after1).hasSize(1).doesNotContainAnyElementsOf(before);
+        assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(before);
+        var secondRebuild = indexService.rebuildAll();
+        assertThat(secondRebuild.success()).isTrue();
+        List<String> after2 = indices.aliasIndices(alias);
+        assertThat(after2).hasSize(1).doesNotContainAnyElementsOf(after1);
+        assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(after1);
+
+        String foreign = alias + "_v990001";
+        String unmanaged = alias + "_v990002";
+        String recent = alias + "_v990003";
+        String foreignAlias = "v2_foreign_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        try {
+            indices.createIndex(foreign, DomainIndexSchema.DEFINITION);
+            indices.switchAlias(foreignAlias, foreign, List.of());
+            var unmanagedNode = mapper.readTree(DomainIndexSchema.DEFINITION);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) unmanagedNode.get("mappings")).remove("_meta");
+            indices.createIndex(unmanaged, mapper.writeValueAsString(unmanagedNode));
+            indices.createIndex(recent, DomainIndexSchema.DEFINITION);
+
+            // 两小时保护期内（以及被其他别名引用、未标记索引）全部保留。
+            var protective = new DomainIndexCleanupJob(indexService, indices, 7200000);
+            protective.clean();
+            protective.clean();
+            assertThat(indices.indexExists(foreign)).isTrue();
+            assertThat(indices.indexExists(unmanaged)).isTrue();
+            assertThat(indices.indexExists(recent)).isTrue();
+            assertThat(indices.aliasIndices(foreignAlias)).containsExactly(foreign);
+            assertThat(indices.aliasIndices(alias)).containsExactlyElementsOf(after2);
+            assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(after1);
+
+            Thread.sleep(5);
+            var cleanup = new DomainIndexCleanupJob(indexService, indices, 1);
+            cleanup.clean();
+            cleanup.clean();
+            // 第二轮重建后脱离所有别名的旧 current 与已过 1ms 保护期的 recent 被清理；
+            // 被其他别名引用、未标记索引以及 current/previous 保持不变。
+            assertThat(indices.indexExists(before.getFirst())).isFalse();
+            assertThat(indices.indexExists(recent)).isFalse();
+            assertThat(indices.indexExists(foreign)).isTrue();
+            assertThat(indices.indexExists(unmanaged)).isTrue();
+            assertThat(indices.aliasIndices(foreignAlias)).containsExactly(foreign);
+            assertThat(indices.aliasIndices(alias)).containsExactlyElementsOf(after2);
+            assertThat(indices.aliasIndices(alias + "_previous")).containsExactlyElementsOf(after1);
+            assertThat(indexService.reconcileDocument(imported.documentId()).clean()).isTrue();
+        } finally {
+            for (String name : List.of(foreign, unmanaged, recent)) {
+                try {
+                    indices.deleteIndex(name);
+                } catch (RuntimeException ignored) {
+                    // 隔离测试索引清理失败不覆盖主断言。
+                }
+            }
+        }
+    }
+
+    @Test
+    void s15DuplicateParagraphsMultiLevelOrderEditDeleteReimportReusesVectors() throws Exception {
+        String duplicate = "重复段落正文，包含相同文字。";
+        String base = "# 重复文档\n\n## 主题甲\n\n### 子甲\n\n" + duplicate
+                + "\n\n### 子乙\n\n子乙唯一正文。\n\n## 主题乙\n\n### 子丙\n\n" + duplicate
+                + "\n\n### 子丁\n\n子丁正文。\n";
+        var first = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", base));
+        assertThat(first.success()).isTrue();
+        AiDomainDocument row = documentMapper.selectBySourceKey("91-duplicate.md");
+        assertDuplicateDocument(row.getId(), duplicate, 2);
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+        assertThat(indexService.reconcileDocument(row.getId()).clean()).isTrue();
+
+        var noChange = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", base));
+        assertThat(noChange.success()).isTrue();
+        assertThat(noChange.skipped()).isTrue();
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+
+        String reordered = "# 重复文档\n\n## 主题乙\n\n### 子丙\n\n" + duplicate
+                + "\n\n### 子丁\n\n子丁正文。\n\n## 主题甲\n\n### 子甲\n\n" + duplicate
+                + "\n\n### 子乙\n\n子乙唯一正文。\n";
+        var moved = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", reordered));
+        assertThat(moved.success()).isTrue();
+        assertThat(moved.version()).isEqualTo(2);
+        assertDuplicateDocument(row.getId(), duplicate, 2);
+        // 子块正文与重复段落未变，不重新向量化。
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+        assertThat(embeddings.embeddedCount("子乙唯一正文。")).isEqualTo(1);
+        assertThat(indexService.reconcileDocument(row.getId()).clean()).isTrue();
+
+        String edited = reordered.replace("子乙唯一正文。", "子乙修改后的正文。");
+        var editReport = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", edited));
+        assertThat(editReport.success()).isTrue();
+        assertThat(editReport.version()).isEqualTo(3);
+        assertThat(embeddings.embeddedCount("子乙修改后的正文。")).isEqualTo(1);
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+        assertDuplicateDocument(row.getId(), duplicate, 2);
+        assertThat(chunkMapper.selectByDocumentId(row.getId())).noneMatch(chunk ->
+                chunk.getContent().contains("子乙唯一正文。"));
+        assertThat(indexService.reconcileDocument(row.getId()).clean()).isTrue();
+
+        String deleted = "# 重复文档\n\n## 主题甲\n\n### 子甲\n\n" + duplicate
+                + "\n\n### 子乙\n\n子乙修改后的正文。\n";
+        var deleteReport = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", deleted));
+        assertThat(deleteReport.success()).isTrue();
+        assertThat(deleteReport.version()).isEqualTo(4);
+        assertDuplicateDocument(row.getId(), duplicate, 1);
+        assertThat(chunkMapper.selectByDocumentId(row.getId())).noneMatch(chunk ->
+                chunk.getContent().contains("子丙") || chunk.getContent().contains("子丁正文"));
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+        assertThat(indexService.reconcileDocument(row.getId()).clean()).isTrue();
+        var repeat = documentService.importDocument(new DomainDocumentService.DomainDocumentInput(
+                "91-duplicate.md", "重复段落测试", "warehouse", deleted));
+        assertThat(repeat.success()).isTrue();
+        assertThat(repeat.skipped()).isTrue();
+        assertThat(embeddings.embeddedCount(duplicate)).isEqualTo(2);
+        assertThat(indexService.reconcileDocument(row.getId()).clean()).isTrue();
+    }
+
+    private void assertDuplicateDocument(long documentId, String duplicate, int expectedDuplicateChunks) {
+        List<AiDomainChunk> chunks = chunkMapper.selectByDocumentId(documentId);
+        Map<Long, AiDomainChunk> byId = new java.util.HashMap<>();
+        for (AiDomainChunk chunk : chunks) {
+            byId.put(chunk.getId(), chunk);
+        }
+        long duplicateCount = chunks.stream()
+                .filter(chunk -> chunk.getSearchable() != null && chunk.getSearchable() == 1)
+                .filter(chunk -> chunk.getContent() != null && chunk.getContent().contains(duplicate))
+                .count();
+        assertThat(duplicateCount).isEqualTo(expectedDuplicateChunks);
+        for (AiDomainChunk chunk : chunks) {
+            if (chunk.getSearchable() != null && chunk.getSearchable() == 1) {
+                if (chunk.getParentId() != null) {
+                    AiDomainChunk parent = byId.get(chunk.getParentId());
+                    assertThat(parent).as("子块父块存在").isNotNull();
+                    assertThat(parent.getDocumentId()).isEqualTo(chunk.getDocumentId());
+                    assertThat(parent.getSearchable()).isZero();
+                }
+            } else {
+                assertThat(chunk.getParentId()).as("父块不得嵌套").isNull();
+            }
+        }
+        long searchableCount = chunks.stream()
+                .filter(chunk -> chunk.getSearchable() != null && chunk.getSearchable() == 1).count();
+        long esCount = terms.searchByTerm(alias, "documentId", documentId, List.of("chunkId"), 100,
+                com.qiheng.erp.search.SearchScope.unrestricted(), Map.class).hits().size();
+        assertThat(esCount).isEqualTo(searchableCount);
     }
 
     private static String hostOf(String url) {
@@ -437,10 +615,15 @@ class DomainDocumentSyncIT {
         private final String model;
         private final int dimensions;
         private final AtomicInteger calls = new AtomicInteger();
+        private final Map<String, Integer> embeddedTextCounts = new java.util.concurrent.ConcurrentHashMap<>();
 
         private DeterministicEmbeddingService(String model, int dimensions) {
             this.model = model;
             this.dimensions = dimensions;
+        }
+
+        int embeddedCount(String text) {
+            return embeddedTextCounts.getOrDefault(text, 0);
         }
 
         @Override
@@ -458,6 +641,7 @@ class DomainDocumentSyncIT {
             calls.incrementAndGet();
             List<float[]> result = new ArrayList<>();
             for (String text : texts) {
+                embeddedTextCounts.merge(text, 1, Integer::sum);
                 float[] vector = new float[dimensions];
                 int seed = text.hashCode();
                 for (int index = 0; index < dimensions; index++) {

@@ -343,4 +343,26 @@ class DomainKnowledgeServiceTest {
         assertThat(readError.blocks()).isEmpty();
         assertThat(readError.error()).contains("暂时无法核实");
     }
+
+    @Test
+    void toolReturnsOnlyChildAndAllowsLocalVersionCheckedReadWithoutPersisting() throws Exception {
+        var f = new Fixture();
+        f.doc(1, 1);
+        f.row(202, 1, null, false, 300, "短父块", "父", "父", 0);
+        f.row(402, 1, 202L, true, 10, "新子块", "新", "父 > 新", 2);
+        decision(f, true);
+        when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt())).thenReturn(
+                retrieval(List.of(candidate(f.rows.get(402L), 0.8)), List.of(401L), List.of()));
+        var main = new DomainKnowledgeRuntime("MAIN", Map.of(), 17000);
+        var result = f.service.searchForTool("查询", Set.of(401L));
+        assertThat(result.resultBlocks()).extracting(DomainKnowledgeBlock::id).containsExactly(402L);
+        main.recordUpgradeMapping(Map.of(402L, 202L));
+        main.rememberToolResults(result.resultBlocks());
+        assertThat(main.blocks()).isEmpty();
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main).blocks()).hasSize(1);
+        var child = main.forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS);
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), child).blocks()).isEmpty();
+        f.doc(1, 2);
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main).blocks()).isEmpty();
+    }
 }

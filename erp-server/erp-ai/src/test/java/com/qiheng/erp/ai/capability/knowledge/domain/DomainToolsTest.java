@@ -13,6 +13,7 @@ import org.springframework.ai.chat.model.ToolContext;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -74,7 +75,7 @@ class DomainToolsTest {
     }
 
     @Test
-    void searchToolDelegatesForceSearchWritesStateAndMarksToolShown() throws Exception {
+    void searchToolOnlyReturnsNewBlocksWithoutWritingState() throws Exception {
         DomainKnowledgeService service = mock(DomainKnowledgeService.class);
         AiAgentTraceMapper traceMapper = mock(AiAgentTraceMapper.class);
         DomainKnowledgeBlock oldBlock = block(201, "历史知识正文");
@@ -88,18 +89,18 @@ class DomainToolsTest {
                         false, List.of(), 1, 2, 3),
                 List.of(301L), List.of(), List.of(), Map.of(), List.of(), 0, 0, List.of(), 5);
         when(service.searchForTool(eq("库存积压原因"), any())).thenReturn(new DomainToolOutcome(
-                mapOf(List.of(newBlock, oldBlock)), List.of(newBlock, oldBlock), trace, List.of(), null, null,
+                List.of(newBlock), trace, List.of(), null, null,
                 false));
         var tool = new SearchDomainKnowledgeTool(service, properties(6000), MAPPER, traceMapper);
         Map<String, Object> stateUpdate = new LinkedHashMap<>();
         String payload = tool.search("库存积压原因", toolContext(runtime, stateUpdate));
-        assertThat(stateUpdate).containsKey(DomainKnowledgeRuntime.STATE_KEY);
-        assertThat(runtime.blocks()).containsOnlyKeys(301L, 201L);
-        assertThat(runtime.toolShownIds()).containsExactlyInAnyOrder(301L, 201L);
-        assertThat(runtime.rendered().text()).isEmpty();
+        assertThat(stateUpdate).doesNotContainKey(DomainKnowledgeRuntime.STATE_KEY);
+        assertThat(runtime.blocks()).containsOnlyKeys(201L);
+        assertThat(runtime.toolShownIds()).containsExactly(301L);
+        assertThat(runtime.rendered().text()).contains("历史知识正文");
         JsonNode json = MAPPER.readTree(payload);
         assertThat(json.get("status").asText()).isEqualTo("OK");
-        assertThat(json.get("blocks")).hasSize(2);
+        assertThat(json.get("blocks")).hasSize(1);
         assertThat(json.get("blocks").get(0).get("id").asInt()).isEqualTo(301);
         assertThat(json.get("blocks").get(0).get("documentVersion").asInt()).isEqualTo(2);
         assertThat(json.get("blocks").get(0).get("sectionPath").asText()).contains("标题301");
@@ -115,7 +116,7 @@ class DomainToolsTest {
         DomainKnowledgeService service = mock(DomainKnowledgeService.class);
         DomainKnowledgeBlock large = new DomainKnowledgeBlock(301, 10, 1, null, "大块", "文档 > 大块",
                 "很长的正文内容".repeat(80), KnowledgeTextUtils.sha256("很长的正文内容".repeat(80)), 560, 1, true);
-        var outcome = new DomainToolOutcome(mapOf(List.of(large)), List.of(large),
+        var outcome = new DomainToolOutcome(List.of(large),
                 new DomainTurnTrace("tool", null, null, List.of(301L), List.of(), List.of(), Map.of(), List.of(),
                         0, 0, List.of(), 1), List.of(), null, null, false);
         when(service.searchForTool(anyString(), any())).thenReturn(outcome);
@@ -159,5 +160,18 @@ class DomainToolsTest {
         assertThat(tooMany.get("status").asText()).isEqualTo("ERROR");
         assertThatThrownBy(() -> tool.read(List.of(301L), new ToolContext(new HashMap<>())))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void omittedIdentifiersDoNotConsumeBodyAllowance() {
+        List<DomainKnowledgeBlock> many = new ArrayList<>();
+        many.add(block(101L, "应该显示的正文"));
+        for (long i = 102; i <= 115; i++) {
+            many.add(block(i, "长文".repeat(500)));
+        }
+        var result = DomainToolFormatter.formatRead(new DomainReadResult(many, List.of(), null), 180);
+        assertThat(result.displayedIds()).containsExactly(101L);
+        assertThat(result.omittedIds()).hasSize(14);
+        assertThat(result.payload()).contains("应该显示的正文");
     }
 }

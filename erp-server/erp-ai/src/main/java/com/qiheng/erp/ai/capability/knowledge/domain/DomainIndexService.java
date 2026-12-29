@@ -73,6 +73,7 @@ public final class DomainIndexService {
     public DomainSyncReport initializeAlias() {
         long started = System.nanoTime();
         String alias = alias();
+        indexLock.writeLock().lock();
         try {
             if (indices.aliasExists(alias)) {
                 return new DomainSyncReport("initialize", null, null, null, true, false, 0, 0, 0,
@@ -94,6 +95,8 @@ public final class DomainIndexService {
         } catch (RuntimeException error) {
             log.warn("领域索引初始化失败 alias={} errorType={}", alias, error.getClass().getSimpleName());
             return DomainSyncReport.failed("initialize", null, null, null, safeMessage(error), elapsed(started));
+        } finally {
+            indexLock.writeLock().unlock();
         }
     }
 
@@ -149,7 +152,8 @@ public final class DomainIndexService {
                     "文档版本已变化，旧任务不得回写", elapsed(started));
         }
         String alias = alias();
-        indexLock.readLock().lock();
+        // 初始化需要写锁，必须先处理缺失别名，避免持有读锁时升级死锁。
+        boolean locked = false;
         try {
             if (!indices.aliasExists(alias)) {
                 DomainSyncReport init = initializeAlias();
@@ -157,6 +161,8 @@ public final class DomainIndexService {
                     return markFailed(document, "索引未就绪：" + init.error(), started);
                 }
             }
+            indexLock.readLock().lock();
+            locked = true;
             List<AiDomainChunk> chunks = chunkMapper.selectByDocumentId(documentId);
             boolean inactive = document.getStatus() == null || document.getStatus() == 0
                     || document.getDeleted() != null && document.getDeleted() == 1;
@@ -196,7 +202,9 @@ public final class DomainIndexService {
             log.warn("领域文档同步异常 documentId={} errorType={}", documentId, error.getClass().getSimpleName());
             return markFailed(document, error.getClass().getSimpleName() + ": " + safeMessage(error), started);
         } finally {
-            indexLock.readLock().unlock();
+            if (locked) {
+                indexLock.readLock().unlock();
+            }
         }
     }
 
@@ -456,7 +464,8 @@ public final class DomainIndexService {
         String alias = alias();
         String physical = alias + "_v" + System.currentTimeMillis();
         List<String> oldIndices = List.of();
-        boolean switched = false;
+        boolean created = false;
+        boolean switchAttempted = false;
         indexLock.writeLock().lock();
         try {
             if (indices.indexExists(alias) && !indices.aliasExists(alias)) {
@@ -464,7 +473,13 @@ public final class DomainIndexService {
                         "存在同名实体索引而非别名，拒绝重建", elapsed(started));
             }
             oldIndices = indices.aliasIndices(alias);
+            String current = singleTarget(oldIndices);
+            String previous = singleTarget(indices.aliasIndices(alias + "_previous"));
+            if (previous != null && (current == null || previous.equals(current))) {
+                throw new IllegalStateException("领域服务别名与回滚别名关系异常");
+            }
             indices.createIndex(physical, DomainIndexSchema.DEFINITION);
+            created = true;
             validateMapping(physical);
             List<SearchDocumentService.IndexedDocument> items = new ArrayList<>();
             List<String> contents = new ArrayList<>();
@@ -533,8 +548,9 @@ public final class DomainIndexService {
                 }
                 return DomainSyncReport.failed("rebuild", null, null, null, error, elapsed(started));
             }
-            indices.switchAlias(alias, physical, oldIndices);
-            switched = true;
+            // 客户端超时后 ES 仍可能已执行，发出请求后禁止在异常分支直接删索引。
+            switchAttempted = true;
+            publish(physical, current, previous);
             try {
                 indices.refresh(alias);
             } catch (RuntimeException refreshError) {
@@ -547,16 +563,57 @@ public final class DomainIndexService {
             return new DomainSyncReport("rebuild", null, null, null, true, false, items.size(), 0, 0,
                     List.of(), null, elapsed(started), oldIndices);
         } catch (RuntimeException error) {
-            if (!switched) {
+            if (created && !switchAttempted) {
                 try {
                     indices.deleteIndex(physical);
                 } catch (RuntimeException cleanupError) {
                     log.warn("重建异常后的临时索引清理失败 index={}", physical);
                 }
-            } else {
+            } else if (switchAttempted) {
                 log.warn("重建切别名后异常，保留新索引避免线上失效 alias={} index={}", alias, physical);
             }
             return DomainSyncReport.failed("rebuild", null, null, null, safeMessage(error), elapsed(started));
+        } finally {
+            indexLock.writeLock().unlock();
+        }
+    }
+
+    private String singleTarget(List<String> targets) {
+        if (targets.size() > 1) {
+            throw new IllegalStateException("领域别名指向多个物理索引");
+        }
+        return targets.isEmpty() ? null : targets.getFirst();
+    }
+
+    /** 仅当旧绑定仍在时重试一次，首次无旧绑定时没有可用于条件切换的锚点。 */
+    private void publish(String physical, String current, String previous) {
+        String backup = alias() + "_previous";
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                indices.rotateAliases(alias(), physical, current, backup, previous);
+                return;
+            } catch (RuntimeException failure) {
+                String actual = singleTarget(indices.aliasIndices(alias()));
+                String rollback = singleTarget(indices.aliasIndices(backup));
+                if (physical.equals(actual) && Objects.equals(current, rollback)) {
+                    return;
+                }
+                if (attempt > 0 || current == null || !current.equals(actual)
+                        || !Objects.equals(previous, rollback)) {
+                    throw failure;
+                }
+                log.warn("领域索引切换未确认，旧绑定未变，重试一次 index={}", physical);
+            }
+        }
+    }
+
+    /** 重建、初始化或发布期间直接跳过本轮清理，不占用调度线程等待。 */
+    void runCleanupIfIdle(Runnable cleanup) {
+        if (!indexLock.writeLock().tryLock()) {
+            return;
+        }
+        try {
+            cleanup.run();
         } finally {
             indexLock.writeLock().unlock();
         }

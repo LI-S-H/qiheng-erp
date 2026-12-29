@@ -96,6 +96,96 @@ erp:
         queue-capacity: ${ERP_AI_SQL_GRAPH_QUEUE_CAPACITY:8}
         timeout-seconds: ${ERP_AI_SQL_GRAPH_TIMEOUT_SECONDS:600}
 
+    # 指标知识层：MySQL 为权威来源，ES 只投影检索、权限过滤和版本判断字段。
+    metric:
+      enabled: ${ERP_AI_METRIC_ENABLED:true}
+      index-name: ${ERP_AI_METRIC_INDEX:ai_metric}
+      retrieval-top-k: ${ERP_AI_METRIC_TOP_K:10}
+      name-weight: ${ERP_AI_METRIC_NAME_WEIGHT:5}
+      alias-weight: ${ERP_AI_METRIC_ALIAS_WEIGHT:4}
+      keyword-weight: ${ERP_AI_METRIC_KEYWORD_WEIGHT:3}
+      description-weight: ${ERP_AI_METRIC_DESCRIPTION_WEIGHT:1}
+      rerank-threshold: ${ERP_AI_METRIC_RERANK_THRESHOLD:0.70}
+      table-only-authorization: ${ERP_AI_METRIC_TABLE_ONLY_AUTHORIZATION:true}
+      fusion:
+        enabled: ${ERP_AI_METRIC_FUSION_ENABLED:true}
+        k: ${ERP_AI_METRIC_FUSION_K:5}
+        raw-weight: ${ERP_AI_METRIC_FUSION_RAW_WEIGHT:0.5}
+        exact-weight: ${ERP_AI_METRIC_FUSION_EXACT_WEIGHT:0.3}
+        expanded-weight: ${ERP_AI_METRIC_FUSION_EXPANDED_WEIGHT:0.2}
+        retrieval-weight: ${ERP_AI_METRIC_FUSION_RETRIEVAL_WEIGHT:0.4}
+        threshold: ${ERP_AI_METRIC_FUSION_THRESHOLD:0.60}
+      rerank-attempts: ${ERP_AI_METRIC_RERANK_ATTEMPTS:2}
+      rerank-batch-size: ${ERP_AI_METRIC_RERANK_BATCH_SIZE:20}
+      context-max-tokens: ${ERP_AI_METRIC_CONTEXT_MAX_TOKENS:12000}
+      context-overflow-tokens: ${ERP_AI_METRIC_CONTEXT_OVERFLOW_TOKENS:256}
+      prepare-timeout-ms: ${ERP_AI_METRIC_PREPARE_TIMEOUT_MS:5000}
+      name-hint-limit: ${ERP_AI_METRIC_NAME_HINT_LIMIT:30}
+      history-turns: ${ERP_AI_METRIC_HISTORY_TURNS:3}
+      startup-sync: ${ERP_AI_METRIC_STARTUP_SYNC:true}
+      extractor:
+        url: ${ERP_AI_METRIC_OLLAMA_URL:http://127.0.0.1:11434}
+        model: ${ERP_AI_METRIC_OLLAMA_MODEL:qwen3.5:2b}
+        timeout-ms: ${ERP_AI_METRIC_OLLAMA_TIMEOUT_MS:15000}
+        max-terms: ${ERP_AI_METRIC_OLLAMA_MAX_TERMS:4}
+        max-term-length: ${ERP_AI_METRIC_OLLAMA_MAX_TERM_LENGTH:32}
+
+    # 第二阶段领域知识 RAG：通用检索与注入，关闭开关回到原指标路径。
+    domain-knowledge:
+      enabled: ${ERP_AI_DOMAIN_KNOWLEDGE_ENABLED:true}
+      index-name: ${ERP_AI_DOMAIN_INDEX:ai_domain_knowledge}
+      embedding:
+        model: ${ERP_AI_DOMAIN_EMBEDDING_MODEL:qwen3-embedding:0.6b}
+        dimensions: ${ERP_AI_DOMAIN_EMBEDDING_DIMENSIONS:1024}
+        batch-size: ${ERP_AI_DOMAIN_EMBEDDING_BATCH_SIZE:8}
+        url: ${ERP_AI_DOMAIN_OLLAMA_URL:http://127.0.0.1:11434}
+        timeout-ms: ${ERP_AI_DOMAIN_EMBEDDING_TIMEOUT_MS:30000}
+      chunking:
+        policy: ${ERP_AI_DOMAIN_CHUNK_POLICY:domain-v1}
+        parent-max-tokens: ${ERP_AI_DOMAIN_PARENT_MAX_TOKENS:2000}
+        child-max-tokens: ${ERP_AI_DOMAIN_CHILD_MAX_TOKENS:512}
+        overlap-max-tokens: ${ERP_AI_DOMAIN_OVERLAP_MAX_TOKENS:64}
+        semantic-window-size: ${ERP_AI_DOMAIN_SEMANTIC_WINDOW_SIZE:2}
+      query:
+        history-turns: ${ERP_AI_DOMAIN_QUERY_HISTORY_TURNS:2}
+        history-tokens: ${ERP_AI_DOMAIN_QUERY_HISTORY_TOKENS:1500}
+        topic-tokens: ${ERP_AI_DOMAIN_QUERY_TOPIC_TOKENS:512}
+      retrieval:
+        top-k-per-route: ${ERP_AI_DOMAIN_RETRIEVAL_TOP_K:15}
+        num-candidates: ${ERP_AI_DOMAIN_RETRIEVAL_NUM_CANDIDATES:100}
+        timeout-ms: ${ERP_AI_DOMAIN_RETRIEVAL_TIMEOUT_MS:5000}
+      fusion:
+        k: ${ERP_AI_DOMAIN_FUSION_K:5}
+        raw-bm25: ${ERP_AI_DOMAIN_FUSION_RAW_BM25:0.2}
+        raw-vector: ${ERP_AI_DOMAIN_FUSION_RAW_VECTOR:0.3}
+        rewrite-bm25: ${ERP_AI_DOMAIN_FUSION_REWRITE_BM25:0.2}
+        rewrite-vector: ${ERP_AI_DOMAIN_FUSION_REWRITE_VECTOR:0.3}
+        retrieval-weight: ${ERP_AI_DOMAIN_FUSION_RETRIEVAL_WEIGHT:0.4}
+        threshold: ${ERP_AI_DOMAIN_FUSION_THRESHOLD:0.60}
+      llm:
+        model: ${ERP_AI_DOMAIN_LLM_MODEL:${ERP_AI_METRIC_OLLAMA_MODEL:qwen3.5:2b-erp-10k}}
+        context: ${ERP_AI_DOMAIN_LLM_CONTEXT:10240}
+        think: ${ERP_AI_DOMAIN_LLM_THINK:false}
+        temperature: ${ERP_AI_DOMAIN_LLM_TEMPERATURE:0}
+        url: ${ERP_AI_DOMAIN_OLLAMA_URL:http://127.0.0.1:11434}
+        timeout-ms: ${ERP_AI_DOMAIN_LLM_TIMEOUT_MS:30000}
+        num-predict: ${ERP_AI_DOMAIN_LLM_NUM_PREDICT:1024}
+      rerank:
+        candidate-limit: ${ERP_AI_DOMAIN_RERANK_CANDIDATE_LIMIT:15}
+        input-budget: ${ERP_AI_DOMAIN_RERANK_INPUT_BUDGET:8500}
+        output-reserve: ${ERP_AI_DOMAIN_RERANK_OUTPUT_RESERVE:1024}
+        margin: ${ERP_AI_DOMAIN_RERANK_MARGIN:716}
+        retry: ${ERP_AI_DOMAIN_RERANK_RETRY:1}
+      parent:
+        coverage-threshold: ${ERP_AI_DOMAIN_PARENT_COVERAGE_THRESHOLD:0.70}
+        short-parent-tokens: ${ERP_AI_DOMAIN_PARENT_SHORT_TOKENS:400}
+      context:
+        max-tokens: ${ERP_AI_DOMAIN_CONTEXT_MAX_TOKENS:17000}
+        overflow-tokens: ${ERP_AI_DOMAIN_CONTEXT_OVERFLOW_TOKENS:2000}
+        tool-max-tokens: ${ERP_AI_DOMAIN_TOOL_MAX_TOKENS:6000}
+      sync:
+        pending-timeout-seconds: ${ERP_AI_DOMAIN_PENDING_TIMEOUT_SECONDS:300}
+
     # 数据集是取数中间产物：按天过期，0 表示不自动过期。
     dataset:
       directory: ${ERP_AI_DATASET_DIRECTORY:./data/ai-datasets}
@@ -110,6 +200,47 @@ erp:
       sandbox-cleanup-interval-ms: ${ERP_AI_SANDBOX_CLEANUP_INTERVAL_MS:300000}
       # 分析专用双容器池；预测池独立管理，两者不复用容器。
       analysis-pool-size: ${ERP_AI_ANALYSIS_POOL_SIZE:2}
+
+  # 公共检索模块：连接、索引字段白名单、超时与专用重排地址；凭据只读环境变量或本地密钥文件。
+  search:
+    url: ${ERP_SEARCH_ES_URL:http://127.0.0.1:9200}
+    username: ${ERP_SEARCH_ES_USERNAME:elastic}
+    password: ${ERP_SEARCH_ES_PASSWORD:}
+    connect-timeout-ms: ${ERP_SEARCH_ES_CONNECT_TIMEOUT_MS:3000}
+    socket-timeout-ms: ${ERP_SEARCH_ES_SOCKET_TIMEOUT_MS:5000}
+    default-top-k: ${ERP_SEARCH_DEFAULT_TOP_K:10}
+    max-top-k: ${ERP_SEARCH_MAX_TOP_K:50}
+    max-msearch-routes: ${ERP_SEARCH_MAX_MSEARCH_ROUTES:20}
+    allowed-indices:
+      - ai_metric
+      - ai_domain_knowledge
+    index-fields:
+      ai_metric:
+        - id
+        - name
+        - name.keyword
+        - aliases
+        - aliases.keyword
+        - keywords
+        - description
+        - moduleCode
+        - status
+        - version
+      ai_domain_knowledge:
+        - chunkId
+        - documentId
+        - parentId
+        - content
+        - contentHash
+        - domain
+        - status
+        - embeddingModel
+        - embedding
+    rerank:
+      url: ${ERP_SEARCH_RERANK_URL:http://127.0.0.1:18087/v1/rerank}
+      model: ${ERP_SEARCH_RERANK_MODEL:}
+      connect-timeout-ms: ${ERP_SEARCH_RERANK_CONNECT_TIMEOUT_MS:2000}
+      read-timeout-ms: ${ERP_SEARCH_RERANK_READ_TIMEOUT_MS:10000}
 
 # 商品需求预测等待链路：任务截止 420s <= 等待截止 420s < HTTP 等待 450s < nginx 600s < 前端 660s。
 # 调整时必须保持该顺序，否则会出现任务仍在计算但 HTTP 已断开。

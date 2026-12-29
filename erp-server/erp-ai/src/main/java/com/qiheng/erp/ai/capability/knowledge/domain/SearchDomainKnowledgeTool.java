@@ -16,8 +16,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 领域知识主动搜索工具：只接受自然语言 query，强制走领域判断/改写、四路召回、评分和父块升级，
- * 历史命中也返回有效正文；不接收 userId、权限、会话 ID 或索引名。
+ * 领域知识主动搜索工具：只接受自然语言 query，强制走领域判断/改写、四路召回和评分，
+ * 已展示知识仅用于去重，不回写会话；不接收 userId、权限、会话 ID 或索引名。
  */
 public final class SearchDomainKnowledgeTool {
 
@@ -39,7 +39,7 @@ public final class SearchDomainKnowledgeTool {
 
     @Tool(name = TOOL_NAME, description = "当已有领域知识不足以回答业务概念、机制、原因、影响、风险、管理原则、"
             + "优化建议或跨业务关系问题时，用一句自然语言检索更多 ERP 领域业务知识。只返回检索到的业务知识正文，"
-            + "不执行取数；历史命中的知识也会返回。不得用于取数、创建或修改单据。")
+            + "不执行取数；仅返回尚未展示的知识。不得用于取数、创建或修改单据。")
     public String search(
             @ToolParam(description = "非空的自然语言业务问题或检索语句，保留业务对象、方向、条件和分析目的；"
                     + "不要传 userId、会话 ID、索引名或 SQL") String query,
@@ -47,11 +47,11 @@ public final class SearchDomainKnowledgeTool {
         AgentToolContext identity = ToolContextHelper.getMetadata(toolContext, AgentToolContext.CONTEXT_KEY,
                 AgentToolContext.class).orElseThrow(() -> new IllegalStateException("缺少可信服务端会话上下文"));
         if (query == null || query.isBlank()) {
-            return errorJson("query 不能为空，请传入一句自然语言业务问题");
+            return errorJson(toolContext, "query 不能为空，请传入一句自然语言业务问题");
         }
         String normalized = query.strip();
         if (normalized.length() > MAX_QUERY_CHARS) {
-            return errorJson("query 过长，请缩小到 " + MAX_QUERY_CHARS + " 字符以内");
+            return errorJson(toolContext, "query 过长，请缩小到 " + MAX_QUERY_CHARS + " 字符以内");
         }
         DomainKnowledgeRuntime runtime = toolRuntime(toolContext);
         Map<Long, DomainKnowledgeBlock> current = toolSessionMap(toolContext, runtime);
@@ -60,14 +60,12 @@ public final class SearchDomainKnowledgeTool {
                     properties.context().maxTokens(), properties.context().overflowTokens(), List.of(), false,
                     Set.of(), Set.of(), Set.of());
         }
-        DomainToolOutcome outcome = service.searchForTool(normalized, current);
-        if (outcome.updatedMap() != null) {
-            runtime.replaceBlocks(outcome.updatedMap());
-            runtime.recordUpgradeMapping(outcome.upgradedChildToParent());
-            writeStateUpdate(toolContext, outcome.updatedMap());
-        }
-        int budget = toolBudget(runtime);
-        var formatted = DomainToolFormatter.formatSearch(normalized, outcome, budget);
+        DomainToolOutcome outcome = service.searchForTool(normalized, runtime.visibleIds());
+        var formatted = DomainToolFormatter.formatSearch(normalized, outcome,
+                properties.context().toolMaxTokens(), runtime.availableTokens());
+        runtime.rememberToolResults(outcome.resultBlocks().stream()
+                .filter(block -> formatted.displayedIds().contains(block.id())
+                        || formatted.omittedIds().contains(block.id())).toList());
         runtime.markToolShown(formatted.displayedIds());
         recordRetrievalTrace(toolContext, identity, runtime, outcome.trace());
         return formatted.payload();
@@ -106,24 +104,14 @@ public final class SearchDomainKnowledgeTool {
         return DomainContextState.read(raw, mapper);
     }
 
-    private int toolBudget(DomainKnowledgeRuntime runtime) {
-        int configured = properties.context().toolMaxTokens();
-        int available = runtime == null ? -1 : runtime.availableTokens();
-        return available >= 0 ? Math.min(configured, available) : configured;
-    }
 
-    private void writeStateUpdate(ToolContext toolContext, Map<Long, DomainKnowledgeBlock> updated) {
-        ToolContextHelper.getStateForUpdate(toolContext).ifPresent(update ->
-                update.put(DomainKnowledgeRuntime.STATE_KEY, new LinkedHashMap<>(updated)));
-    }
-
-    private String errorJson(String message) {
+    private String errorJson(ToolContext toolContext, String message) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("status", "ERROR");
         error.put("trigger", "tool");
         error.put("error", message);
         try {
-            return mapper.writeValueAsString(error);
+            return DomainToolFormatter.limitError(mapper.writeValueAsString(error), toolRuntime(toolContext));
         } catch (Exception ignored) {
             return "{\"status\":\"ERROR\",\"error\":\"工具参数错误\"}";
         }

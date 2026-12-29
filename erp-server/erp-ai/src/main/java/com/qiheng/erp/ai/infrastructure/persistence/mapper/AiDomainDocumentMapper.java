@@ -83,15 +83,13 @@ public interface AiDomainDocumentMapper extends BaseMapper<AiDomainDocument> {
     int updateSyncStatus(@Param("id") long id, @Param("expectedVersion") int expectedVersion,
                          @Param("syncStatus") String syncStatus, @Param("syncError") String syncError);
 
-    /** 扫描 FAILED、超时 PENDING，以及停用/删除后尚未清理同步状态的文档。 */
+    /** 扫描 FAILED 或超时 PENDING 文档；停用/删除文档在状态写入 PENDING/FAILED 后同样会被选中。 */
     @Select("""
             SELECT id, source_key, title, domain, content, content_hash, version, sync_status, sync_error,
                    embedding_model, chunk_policy, status, deleted, created_at, updated_at
             FROM ai_domain_document
             WHERE sync_status = 'FAILED'
                OR (sync_status = 'PENDING' AND updated_at < #{staleBefore})
-               OR ((status = 0 OR deleted = 1) AND (sync_status <> 'SUCCESS' OR EXISTS (
-                   SELECT 1 FROM ai_domain_chunk c WHERE c.document_id = ai_domain_document.id LIMIT 1)))
             ORDER BY updated_at, id
             LIMIT #{limit}
             """)

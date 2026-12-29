@@ -92,7 +92,6 @@ class DomainRerankServiceTest {
             assertThat(calls.get()).isEqualTo(2);
 
             List<String> invalid = List.of(
-                    "{\"scores\":[{\"id\":1,\"score\":0.5}]}",
                     "{\"scores\":[{\"id\":1,\"score\":0.5},{\"id\":1,\"score\":0.6}]}",
                     "{\"scores\":[{\"id\":1,\"score\":\"0.5\"},{\"id\":2,\"score\":0.6}]}",
                     "{\"scores\":[{\"id\":1,\"score\":1.5},{\"id\":2,\"score\":0.6}]}",
@@ -170,5 +169,32 @@ class DomainRerankServiceTest {
 
     private interface Handler {
         void handle(HttpExchange exchange) throws IOException;
+    }
+
+    @Test
+    void onlyMissingScoresAreRetriedAndGoodScoresSurvive() throws Exception {
+        List<JsonNode> requests = new ArrayList<>();
+        HttpServer server = server(exchange -> {
+            JsonNode request = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
+            requests.add(MAPPER.readTree(request.get("prompt").asText()).get("candidates"));
+            respond(exchange, requests.size() % 2 == 1
+                    ? "{\"scores\":[{\"id\":1,\"score\":0.86},{\"id\":3,\"score\":0.7}]}"
+                    : requests.size() == 2 ? "{\"scores\":[{\"id\":2,\"score\":0.5}]}" : "{\"scores\":[]}");
+        });
+        try {
+            var service = new DomainRerankService(properties(server.getAddress().getPort(), 8500, 15), MAPPER);
+            var items = List.of(new DomainRerankCandidate(1, "甲"), new DomainRerankCandidate(2, "乙"),
+                    new DomainRerankCandidate(3, "丙"));
+            var ok = service.score("查询", null, items);
+            assertThat(ok.scores()).hasSize(3).containsEntry(2L, 0.5);
+            assertThat(requests.get(1)).hasSize(1);
+            assertThat(requests.get(1).get(0).get("id").asLong()).isEqualTo(2);
+            var partial = service.score("查询", null, items);
+            assertThat(partial.partialFailure()).isTrue();
+            assertThat(partial.failedIds()).containsExactly(2L);
+            assertThat(partial.scores()).containsOnlyKeys(1L, 3L);
+        } finally {
+            server.stop(0);
+        }
     }
 }

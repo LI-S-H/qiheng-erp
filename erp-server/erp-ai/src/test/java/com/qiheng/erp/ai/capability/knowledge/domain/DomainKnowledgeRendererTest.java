@@ -145,6 +145,31 @@ class DomainKnowledgeRendererTest {
     }
 
     @Test
+    void s07BoundariesWithMultipleFollowingBlocksKeepWholeBlocksAndHintBudget() {
+        // 前两块合计恰好 17000：下一整块允许在 19000 内跨软线，再后续块停止追加并进入提示。
+        DomainKnowledgeBlock first = block(1, "第一块边界正文", 1);
+        DomainKnowledgeBlock second = blockAddingToTotal(2, List.of(first), 17000);
+        DomainKnowledgeBlock third = block(3, "第三块小正文", 3);
+        var softCross = DomainKnowledgeRenderer.render(List.of(first, second, third), SOFT, OVERFLOW, List.of());
+        assertThat(softCross.tokens()).isLessThanOrEqualTo(HARD);
+        assertThat(softCross.includedIds()).containsExactly(1L, 2L);
+        assertThat(softCross.omittedIds()).containsExactly(3L);
+        assertThat(softCross.text()).contains("领域知识补充提示");
+
+        // 前两块合计恰好 19000：计入后续块提示后超硬上限，整块向后拒绝，不截断正文。
+        DomainKnowledgeBlock hardFirst = block(11, "硬边界第一块", 1);
+        DomainKnowledgeBlock hardSecond = blockAddingToTotal(12, List.of(hardFirst), HARD);
+        DomainKnowledgeBlock hardThird = block(13, "硬边界后续块", 3);
+        var hardReject = DomainKnowledgeRenderer.render(List.of(hardFirst, hardSecond, hardThird), SOFT, OVERFLOW,
+                List.of());
+        assertThat(hardReject.tokens()).isLessThanOrEqualTo(HARD);
+        assertThat(hardReject.includedIds()).containsExactly(11L);
+        assertThat(hardReject.omittedIds()).containsExactly(12L, 13L);
+        assertThat(hardReject.text()).contains("领域知识补充提示", "12", "13")
+                .doesNotContain(hardSecond.content());
+    }
+
+    @Test
     void noticesOnlyAndEmptyCasesDoNotEmitEmptyHeader() {
         assertThat(DomainKnowledgeRenderer.render(List.of(), SOFT, OVERFLOW, List.of()).text()).isEmpty();
         var notice = DomainKnowledgeRenderer.render(List.of(), SOFT, OVERFLOW, List.of("本轮未新增领域知识。"));

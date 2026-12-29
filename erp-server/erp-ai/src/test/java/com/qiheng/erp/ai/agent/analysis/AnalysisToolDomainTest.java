@@ -10,7 +10,6 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,23 +23,19 @@ import static org.mockito.Mockito.when;
 class AnalysisToolDomainTest {
 
     @Test
-    void analysisSubgraphDomainChangesPropagateToMainStateUpdate() {
+    void analysisReadsSnapshotWithoutWritingMainState() {
         AnalysisAgentService service = mock(AnalysisAgentService.class);
         DomainKnowledgeBlock oldBlock = new DomainKnowledgeBlock(1, 10, 1, null, "旧知识", "文档 > 旧知识",
                 "旧正文", "h1", 3, 1, true);
-        DomainKnowledgeBlock newBlock = new DomainKnowledgeBlock(2, 10, 1, null, "子图新增", "文档 > 子图新增",
-                "子图新增正文", "h2", 5, 2, true);
         var mainRuntime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, Map.of(1L, oldBlock),
                 17000, 2000, List.of(), true, Set.of(), Set.of(), Set.of());
+        mainRuntime.markToolShown(List.of(1L));
         when(service.analyzeForMainAgent(any())).thenAnswer(invocation -> {
             AnalysisCommand command = invocation.getArgument(0);
             assertThat(command.domainKnowledge()).isNotNull();
             assertThat(command.domainKnowledge().agentType()).isEqualTo(DomainKnowledgeRuntime.AGENT_ANALYSIS);
-            // 模拟分析子图工具经共享运行时更新知识块
-            Map<Long, DomainKnowledgeBlock> updated = new LinkedHashMap<>();
-            updated.put(2L, newBlock);
-            updated.put(1L, oldBlock);
-            command.domainKnowledge().replaceBlocks(updated);
+            assertThat(command.domainKnowledge().blocks()).containsOnlyKeys(1L);
+            assertThat(command.domainKnowledge().toolShownIds()).isEmpty();
             return new AnalysisResult("COMPLETED", "t", "ok", List.of(), List.of(), List.of(), null);
         });
         Map<String, Object> stateUpdate = new HashMap<>();
@@ -50,12 +45,8 @@ class AnalysisToolDomainTest {
         context.put(ToolContextConstants.AGENT_STATE_FOR_UPDATE_CONTEXT_KEY, stateUpdate);
         AnalysisResult result = new AnalysisTool(service).analyzeData("分析库存", null, new ToolContext(context));
         assertThat(result.completion()).isEqualTo("COMPLETED");
-        assertThat(mainRuntime.blocks().keySet()).containsExactly(2L, 1L);
-        assertThat(stateUpdate).containsKey(DomainKnowledgeRuntime.STATE_KEY);
-        @SuppressWarnings("unchecked")
-        Map<Long, DomainKnowledgeBlock> persisted = (Map<Long, DomainKnowledgeBlock>)
-                stateUpdate.get(DomainKnowledgeRuntime.STATE_KEY);
-        assertThat(persisted).containsOnlyKeys(1L, 2L);
+        assertThat(mainRuntime.blocks()).containsOnlyKeys(1L);
+        assertThat(stateUpdate).doesNotContainKey(DomainKnowledgeRuntime.STATE_KEY);
         ArgumentCaptor<AnalysisCommand> captor = ArgumentCaptor.forClass(AnalysisCommand.class);
         verify(service).analyzeForMainAgent(captor.capture());
         assertThat(captor.getValue().domainKnowledge()).isNotNull();

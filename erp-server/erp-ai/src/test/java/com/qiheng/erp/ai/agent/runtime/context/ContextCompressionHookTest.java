@@ -2,7 +2,11 @@ package com.qiheng.erp.ai.agent.runtime.context;
 
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.hook.messages.AgentCommand;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRenderer;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiContextProperties;
+import com.qiheng.erp.ai.shared.text.TokenEstimator;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -17,6 +21,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -142,6 +148,38 @@ class ContextCompressionHookTest {
         assertThat(result).isNotNull();
         assertThat(result.getFirst()).isSameAs(messages.getFirst());
         assertThat(result.get(1).getText()).startsWith(ContextCompressionHook.SUMMARY_PREFIX);
+    }
+
+    @Test
+    void knowledgeSectionTokensCountTowardCompressionButStayOutOfSummary() throws Exception {
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(response(SUMMARY, "stop"));
+        var messages = history();
+        int messageTokens = TokenEstimator.estimate(messages);
+        MetricDefinition definition = new MetricDefinition(1005L, "库存金额", "库存资金占用金额",
+                "库存数量 × 参考采购价", List.of(), List.of("参考价为空不按0计"), "元", "warehouse", 1, 1);
+        var runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN,
+                Map.of(1005L, definition), Set.of(), 12000);
+        int knowledgeTokens = runtime.rendered().tokens();
+        assertThat(knowledgeTokens).isPositive();
+        // 纯历史消息低于阈值；计入知识区后超过阈值，必须触发压缩。
+        var hook = hook(model, properties(messageTokens + 1, 12, 2, false));
+        assertThat(compressed(hook.beforeModel(messages, config()))).isNull();
+        verifyNoInteractions(model);
+
+        RunnableConfig withKnowledge = RunnableConfig.builder(config())
+                .addMetadata(MetricKnowledgeRuntime.METADATA_KEY, runtime).build();
+        List<Message> result = compressed(hook.beforeModel(messages, withKnowledge));
+
+        assertThat(result).hasSize(3);
+        assertThat(result.getFirst().getText()).startsWith(ContextCompressionHook.SUMMARY_PREFIX);
+        ArgumentCaptor<Prompt> captor = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(1)).call(captor.capture());
+        String summaryInput = captor.getValue().getInstructions().stream()
+                .map(Message::getText).reduce("", (left, right) -> left + "\n" + right);
+        assertThat(summaryInput).doesNotContain(MetricKnowledgeRenderer.MARKER, "参考采购价");
+        assertThat(captor.getValue().getSystemMessage().getText())
+                .doesNotContain(MetricKnowledgeRenderer.MARKER);
     }
 
     @Test

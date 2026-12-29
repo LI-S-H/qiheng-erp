@@ -13,6 +13,7 @@ public final class DomainIndexSchema {
               },
               "mappings": {
                 "dynamic": "strict",
+                "_meta": { "managed_by": "erp-domain-rag" },
                 "properties": {
                   "chunkId": { "type": "long" },
                   "documentId": { "type": "long" },

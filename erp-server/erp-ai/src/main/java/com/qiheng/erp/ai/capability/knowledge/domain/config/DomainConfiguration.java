@@ -5,6 +5,7 @@ import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainDocumentService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainIndexService;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainIndexCleanupJob;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainQueryRewriter;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRerankService;
@@ -28,6 +29,7 @@ import com.qiheng.erp.search.domain.SpringAiEmbeddingService;
 import com.qiheng.erp.search.domain.VectorSearchService;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
@@ -103,6 +105,12 @@ public class DomainConfiguration {
         return new DomainIndexService(properties, documentMapper, chunkMapper, searchIndexService,
                 searchDocumentService, domainSearchDocumentPatchService, domainSearchTermQueryService,
                 domainEmbeddingService, mapper);
+    }
+
+    @Bean
+    public DomainIndexCleanupJob domainIndexCleanupJob(DomainIndexService service, SearchIndexService indices,
+            @Value("${erp.ai.domain-knowledge.cleanup.protection-ms:7200000}") long protectionMs) {
+        return new DomainIndexCleanupJob(service, indices, protectionMs);
     }
 
     @Bean

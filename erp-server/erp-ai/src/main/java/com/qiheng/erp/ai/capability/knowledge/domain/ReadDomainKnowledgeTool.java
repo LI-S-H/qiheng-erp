@@ -46,10 +46,10 @@ public final class ReadDomainKnowledgeTool {
         AgentToolContext identity = ToolContextHelper.getMetadata(toolContext, AgentToolContext.CONTEXT_KEY,
                 AgentToolContext.class).orElseThrow(() -> new IllegalStateException("缺少可信服务端会话上下文"));
         if (blockIds == null || blockIds.isEmpty()) {
-            return errorJson("blockIds 不能为空，请传入当前会话提示的知识 ID");
+            return errorJson(toolContext, "blockIds 不能为空，请传入当前会话提示的知识 ID");
         }
         if (blockIds.size() > MAX_IDS) {
-            return errorJson("blockIds 一次最多 " + MAX_IDS + " 个");
+            return errorJson(toolContext, "blockIds 一次最多 " + MAX_IDS + " 个");
         }
         DomainKnowledgeRuntime runtime = toolRuntime(toolContext);
         Map<Long, DomainKnowledgeBlock> current = toolSessionMap(toolContext, runtime);
@@ -60,8 +60,8 @@ public final class ReadDomainKnowledgeTool {
         }
         long started = System.nanoTime();
         DomainReadResult result = service.readBlocks(blockIds, current, runtime);
-        int budget = toolBudget(runtime);
-        var formatted = DomainToolFormatter.formatRead(result, budget);
+        var formatted = DomainToolFormatter.formatRead(result,
+                properties.context().toolMaxTokens(), runtime.availableTokens());
         runtime.markToolShown(formatted.displayedIds());
         recordReadTrace(toolContext, identity, runtime, blockIds, result, formatted, elapsed(started));
         return formatted.payload();
@@ -111,23 +111,18 @@ public final class ReadDomainKnowledgeTool {
         return DomainContextState.read(raw, mapper);
     }
 
-    private int toolBudget(DomainKnowledgeRuntime runtime) {
-        int configured = properties.context().toolMaxTokens();
-        int available = runtime == null ? -1 : runtime.availableTokens();
-        return available >= 0 ? Math.min(configured, available) : configured;
-    }
 
     private long elapsed(long started) {
         return (System.nanoTime() - started) / 1_000_000;
     }
 
-    private String errorJson(String message) {
+    private String errorJson(ToolContext toolContext, String message) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("status", "ERROR");
         error.put("trigger", "read_tool");
         error.put("error", message);
         try {
-            return mapper.writeValueAsString(error);
+            return DomainToolFormatter.limitError(mapper.writeValueAsString(error), toolRuntime(toolContext));
         } catch (Exception ignored) {
             return "{\"status\":\"ERROR\",\"error\":\"工具参数错误\"}";
         }

@@ -158,62 +158,37 @@ public final class DomainKnowledgeService {
     }
 
     /**
-     * 工具主动搜索入口：强制检索，复用改写/四路/评分/升级；历史命中也返回有效正文。
-     *
-     * @param query   自然语言查询
-     * @param current 当前会话 Map
-     * @return 更新后的 Map、返回块与轨迹；服务不可用时 updatedMap 为 null
+     * 强制检索并过滤已展示 ID。只校验新命中的子块，不触发跨轮父块升级。
+     * @param query 自然语言问题
+     * @param visibleIds 本智能体实际可见的知识块
+     * @return 本次工具消息的正文与轨迹
      */
-    public DomainToolOutcome searchForTool(String query, Map<Long, DomainKnowledgeBlock> current) {
+    public DomainToolOutcome searchForTool(String query, Set<Long> visibleIds) {
         long started = System.nanoTime();
-        Map<Long, DomainKnowledgeBlock> base = current == null ? Map.of() : new LinkedHashMap<>(current);
         List<String> warnings = new ArrayList<>();
-        Map<Long, DomainKnowledgeBlock> verified;
-        try {
-            verified = revalidate(base).current();
-        } catch (DomainStoreUnavailableException error) {
-            DomainTurnTrace trace = new DomainTurnTrace("tool", null, null, List.of(), List.of(), List.of(),
-                    Map.of(), List.of(), 0, 0, List.of(NOTICE_LOAD_FAILED), elapsed(started));
-            return DomainToolOutcome.unavailable(trace, "领域知识暂时无法核实，请稍后重试");
-        }
-        List<String> knownTopics = verified.values().stream().map(DomainKnowledgeBlock::title)
-                .filter(title -> title != null && !title.isBlank()).distinct().toList();
-        DomainQueryDecision decision = rewriter.rewrite(query, List.of(), knownTopics, true);
-        DomainRetrievalResult retrieval = retrievalService.retrieve(decision, query, "tool", verified.keySet(), 0,
-                knownTopics.size());
+        DomainQueryDecision decision = rewriter.rewrite(query, List.of(), List.of(), true);
+        DomainRetrievalResult retrieval = retrievalService.retrieve(decision, query, "tool", visibleIds, 0, 0);
         if (retrieval.unavailable()) {
             warnings.addAll(retrieval.warnings());
             DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(), List.of(), List.of(),
-                    List.of(), Map.of(), List.of(), 0, knownTopics.size(), warnings, elapsed(started));
+                    List.of(), Map.of(), List.of(), 0, 0, warnings, elapsed(started));
             return DomainToolOutcome.unavailable(trace, NOTICE_RETRIEVAL_UNAVAILABLE);
         }
-        MergeOutcome merge;
+        List<Long> invalid = new ArrayList<>();
+        List<DomainKnowledgeBlock> resultBlocks;
         try {
-            merge = mergePassed(verified, retrieval, warnings);
+            var ids = retrieval.passedCandidates().stream().map(DomainRetrievedCandidate::id).toList();
+            var rows = ids.isEmpty() ? Map.<Long, AiDomainChunk>of() : loadValidChunkRows(ids);
+            resultBlocks = verifiedCandidates(retrieval.passedCandidates(), rows, loadDocuments(rows.values()), invalid)
+                    .values().stream().sorted(Comparator.comparingDouble(LoadedCandidate::score).reversed())
+                    .map(LoadedCandidate::block).toList();
         } catch (DomainStoreUnavailableException error) {
             DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(), List.of(), List.of(),
-                    retrieval.rehitIds(), Map.of(), List.of(), 0, knownTopics.size(),
+                    retrieval.rehitIds(), Map.of(), List.of(), 0, 0,
                     List.of(NOTICE_LOAD_FAILED), elapsed(started));
             return DomainToolOutcome.unavailable(trace, "领域知识正文暂时无法核实，请稍后重试");
         }
         warnings.addAll(retrieval.warnings());
-        warnings.addAll(merge.warnings());
-        List<Long> resultIds = new ArrayList<>();
-        for (Long id : merge.orderedBlocks().keySet()) {
-            DomainKnowledgeBlock block = merge.orderedBlocks().get(id);
-            if (merge.addedIds().contains(id) || merge.upgradedIds().contains(id)
-                    || merge.rehitBlockIds().contains(id) || block != null && !block.searchable()
-                    && merge.upgradedIds().contains(id)) {
-                resultIds.add(id);
-            }
-        }
-        List<DomainKnowledgeBlock> resultBlocks = new ArrayList<>();
-        for (Long id : resultIds) {
-            DomainKnowledgeBlock block = merge.orderedBlocks().get(id);
-            if (block != null) {
-                resultBlocks.add(block);
-            }
-        }
         String error = null;
         String message = null;
         if (retrieval.rerankAllFailed()) {
@@ -225,11 +200,9 @@ public final class DomainKnowledgeService {
             message = "未找到相关领域知识";
         }
         DomainTurnTrace trace = new DomainTurnTrace("tool", decision, retrieval.trace(),
-                List.copyOf(merge.addedIds()), List.copyOf(merge.upgradedIds()), retrieval.rehitIds(),
-                merge.coverageByParent(), merge.invalidCandidateIds(), 0, knownTopics.size(),
-                List.copyOf(warnings), elapsed(started));
-        return new DomainToolOutcome(merge.orderedBlocks(), List.copyOf(resultBlocks), trace,
-                List.copyOf(warnings), message, error, false, merge.upgradedChildToParent());
+                resultBlocks.stream().map(DomainKnowledgeBlock::id).toList(), List.of(), retrieval.rehitIds(),
+                Map.of(), invalid, 0, 0, List.copyOf(warnings), elapsed(started));
+        return new DomainToolOutcome(resultBlocks, trace, warnings, message, error, false);
     }
 
     /**
@@ -280,6 +253,11 @@ public final class DomainKnowledgeService {
         for (Long requested : unique) {
             // 先按当前会话已有块判断，后续再对已升级子块做父块映射。
             Long effective = requested;
+            // 工具明确列出的子块即使曾被升级也按原 ID 补读，避免再次超出父块预算。
+            if (runtime != null && runtime.toolReference(requested) != null) {
+                resolved.put(requested, requested);
+                continue;
+            }
             if (!session.containsKey(effective) && runtime != null) {
                 Long upgraded = runtime.mapUpgradedParent(requested);
                 if (upgraded != null) {
@@ -340,6 +318,13 @@ public final class DomainKnowledgeService {
             }
             DomainKnowledgeBlock stored = session.get(effective);
             AiDomainChunk row = rows.get(effective);
+            if (stored == null && runtime != null && row != null) {
+                var reference = runtime.toolReference(effective);
+                if (reference != null && Objects.equals(row.getDocumentId(), reference.documentId())
+                        && Objects.equals(row.getContentHash(), reference.hash())) {
+                    stored = blockFromRow(row, reference.version());
+                }
+            }
             if (!validStoredBlock(stored, row, docs) || !Objects.equals(stored.contentHash(), row.getContentHash())
                     || !Objects.equals(stored.parentId(), row.getParentId())
                     || !Objects.equals(stored.searchable(), row.getSearchable() != null && row.getSearchable() == 1)
@@ -356,19 +341,9 @@ public final class DomainKnowledgeService {
         return new DomainReadResult(List.copyOf(blocks), List.copyOf(invalidAll), null);
     }
 
-    private MergeOutcome mergePassed(Map<Long, DomainKnowledgeBlock> current, DomainRetrievalResult retrieval,
-                                    List<String> warnings) {
-        List<DomainRetrievedCandidate> passed = retrieval.passedCandidates();
-        Set<Long> loadIds = new LinkedHashSet<>();
-        for (DomainRetrievedCandidate candidate : passed) {
-            loadIds.add(candidate.id());
-            if (candidate.parentId() != null) {
-                loadIds.add(candidate.parentId());
-            }
-        }
-        Map<Long, AiDomainChunk> rows = loadIds.isEmpty() ? Map.of() : loadValidChunkRows(loadIds);
-        Map<Long, AiDomainDocument> docs = loadDocuments(rows.values());
-        List<Long> invalid = new ArrayList<>();
+    /** 检查 ES 候选和 MySQL 正文的一致性，工具与前置增强共用。 */
+    private Map<Long, LoadedCandidate> verifiedCandidates(List<DomainRetrievedCandidate> passed,
+            Map<Long, AiDomainChunk> rows, Map<Long, AiDomainDocument> docs, List<Long> invalid) {
         Map<Long, LoadedCandidate> validNew = new LinkedHashMap<>();
         for (DomainRetrievedCandidate candidate : passed) {
             AiDomainChunk row = rows.get(candidate.id());
@@ -387,6 +362,23 @@ public final class DomainKnowledgeService {
             validNew.put(candidate.id(), new LoadedCandidate(blockFromRow(row, document.getVersion()),
                     candidate.finalScore()));
         }
+        return validNew;
+    }
+
+    private MergeOutcome mergePassed(Map<Long, DomainKnowledgeBlock> current, DomainRetrievalResult retrieval,
+                                    List<String> warnings) {
+        List<DomainRetrievedCandidate> passed = retrieval.passedCandidates();
+        Set<Long> loadIds = new LinkedHashSet<>();
+        for (DomainRetrievedCandidate candidate : passed) {
+            loadIds.add(candidate.id());
+            if (candidate.parentId() != null) {
+                loadIds.add(candidate.parentId());
+            }
+        }
+        Map<Long, AiDomainChunk> rows = loadIds.isEmpty() ? Map.of() : loadValidChunkRows(loadIds);
+        Map<Long, AiDomainDocument> docs = loadDocuments(rows.values());
+        List<Long> invalid = new ArrayList<>();
+        Map<Long, LoadedCandidate> validNew = verifiedCandidates(passed, rows, docs, invalid);
         Map<Long, DomainKnowledgeBlock> working = new LinkedHashMap<>(current);
         Set<Long> addedIds = new LinkedHashSet<>();
         Set<Long> upgradedIds = new LinkedHashSet<>();

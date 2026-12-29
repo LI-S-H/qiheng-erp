@@ -13,12 +13,13 @@ class DomainPromptSnapshotTest {
     @Test
     void queryAndRerankPromptsMatchLockedSnapshotsAndStayIndependent() throws Exception {
         assertThat(sha256(DomainQueryPrompt.SYSTEM_PROMPT))
-                .isEqualTo("94f26f2023e60f9434681843c935a5040393a70631a181a091a290bea83c5458");
+                .isEqualTo("ca3a9965001e821776c0716d4f0a30d4f41f53147b140593f0423c91ac3d891c");
         assertThat(sha256(DomainRerankPrompt.SYSTEM_PROMPT))
                 .isEqualTo("881ee31a61f15266bdfdc8587b84b7d2b45e88350ba283b2e08aa50ad646e822");
         assertThat(DomainQueryPrompt.SYSTEM_PROMPT)
                 .contains("不要回答用户，不要调用工具")
                 .contains("只输出一个合法 JSON 对象")
+                .contains("审批通过", "业务名称", "不能说已退回")
                 .doesNotContain("scores", "相关性评分器");
         assertThat(DomainRerankPrompt.SYSTEM_PROMPT)
                 .contains("不要回答问题，不要选出赢家，不要筛除候选，不要改写原文")

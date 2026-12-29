@@ -2,3 +2,6 @@
 /docs/database/demo-data/ai-demo/** -text
 # 数据集和分析结果是按原始字节验证的快照，空格与换行均属于文件内容。
 /docs/database/demo-data/ai-demo/files/** -diff
+# 提示词快照和领域原文参与内容哈希，Windows 检出也要保持 LF。
+/erp-server/erp-ai/src/main/resources/prompts/domain/*.md text eol=lf
+/docs/knowledge/domain/*.md text eol=lf

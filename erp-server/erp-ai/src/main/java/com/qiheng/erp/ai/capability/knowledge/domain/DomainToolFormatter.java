@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * 领域知识工具结果格式化：返回结构化 JSON 文本，包含来源 ID、标题、路径、版本、正文和未展示提示；
- * 单次工具结果受 tool-max-tokens 与主模型剩余容量约束，超限块只列出 ID/标题供 read_domain_knowledge 补读。
+ * 补读 ID 不占工具正文配额，完整响应仍受已知的模型硬上限约束。
  */
 public final class DomainToolFormatter {
 
@@ -25,6 +25,10 @@ public final class DomainToolFormatter {
     }
 
     public static Formatted formatSearch(String query, DomainToolOutcome outcome, int maxTokens) {
+        return formatSearch(query, outcome, maxTokens, -1);
+    }
+
+    static Formatted formatSearch(String query, DomainToolOutcome outcome, int maxTokens, int availableTokens) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         boolean ok = outcome.error() == null && !outcome.resultBlocks().isEmpty();
         metadata.put("status", outcome.error() != null ? "ERROR" : ok ? "OK" : "NO_RESULT");
@@ -44,10 +48,14 @@ public final class DomainToolFormatter {
         if (outcome.error() != null) {
             metadata.put("error", outcome.error());
         }
-        return formatBlocks(outcome.resultBlocks(), metadata, maxTokens);
+        return formatBlocks(outcome.resultBlocks(), metadata, maxTokens, availableTokens);
     }
 
     public static Formatted formatRead(DomainReadResult result, int maxTokens) {
+        return formatRead(result, maxTokens, -1);
+    }
+
+    static Formatted formatRead(DomainReadResult result, int maxTokens, int availableTokens) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (result.error() != null && result.blocks().isEmpty()) {
             metadata.put("status", "ERROR");
@@ -64,19 +72,20 @@ public final class DomainToolFormatter {
             metadata.put("invalidIds", result.invalidIds());
             metadata.put("invalidMessage", "以下 ID 不在当前会话、已失效或版本变化，请重新搜索");
         }
-        return formatBlocks(result.blocks(), metadata, maxTokens);
+        return formatBlocks(result.blocks(), metadata, maxTokens, availableTokens);
     }
 
     private static Formatted formatBlocks(List<DomainKnowledgeBlock> blocks, Map<String, Object> metadata,
-                                          int maxTokens) {
-        int budget = Math.max(0, maxTokens);
+                                          int maxTokens, int availableTokens) {
+        int budget = availableTokens < 0 ? Integer.MAX_VALUE : availableTokens;
+        int bodyBudget = Math.max(0, maxTokens);
         List<DomainKnowledgeBlock> source = blocks == null ? List.of() : blocks;
         List<DomainKnowledgeBlock> included = new ArrayList<>();
         Map<String, Object> base = new LinkedHashMap<>(metadata);
         // 先放带可补读 ID 的截断提示；ID 很多时仅保留预算内能列出的 ID。
         Map<String, Object> compactMap = new LinkedHashMap<>();
         compactMap.put("status", "TRUNCATED");
-        compactMap.put("omittedIds", idsOf(source));
+        compactMap.put("omittedIds", new ArrayList<>(idsOf(source)));
         compactMap.put("omittedCount", source.size());
         compactMap.put("message", "工具结果超出上下文预算，请缩小查询或使用 read_domain_knowledge 补读以下 ID。");
         String compact = compactWithinBudget(compactMap, budget);
@@ -101,19 +110,32 @@ public final class DomainToolFormatter {
                 return new Formatted(compact, List.of(), compactIds, TokenEstimator.estimate(compact));
             }
         }
+        // 初选时剔除仅用于指明补读和跟踪的 ID，不让候选数量挤掉可展示的正文。
+        Map<String, Object> bodyBase = new LinkedHashMap<>(base);
+        bodyBase.keySet().removeAll(List.of("newIds", "rehitIds", "upgradedIds"));
         for (DomainKnowledgeBlock block : source) {
             List<DomainKnowledgeBlock> trialIncluded = new ArrayList<>(included);
             trialIncluded.add(block);
             List<DomainKnowledgeBlock> trialOmitted = new ArrayList<>(source);
             trialOmitted.removeAll(trialIncluded);
             Map<String, Object> trial = buildPayload(base, trialIncluded, trialOmitted, OMIT_HINT);
-            if (TokenEstimator.estimate(serialize(trial)) <= budget) {
+            int bodyCost = TokenEstimator.estimate(serialize(buildPayload(bodyBase, trialIncluded, List.of(), null)));
+            if (bodyCost <= bodyBudget && TokenEstimator.estimate(serialize(trial)) <= budget) {
                 included = trialIncluded;
             }
         }
         List<DomainKnowledgeBlock> omitted = new ArrayList<>(source);
         omitted.removeAll(included);
         Map<String, Object> finalPayload = buildPayload(base, included, omitted, OMIT_HINT);
+        // 提示、标题和跟踪字段过大时仅保留可补读 ID，不能让长标题绕过正文限额。
+        if (TokenEstimator.estimate(serialize(finalPayload)) > bodyBudget) {
+            finalPayload = buildPayload(bodyBase, included, List.of(), null);
+            if (!omitted.isEmpty()) {
+                finalPayload.put("omittedIds", idsOf(omitted));
+                finalPayload.put("omittedCount", omitted.size());
+                finalPayload.put("omittedHint", OMIT_HINT);
+            }
+        }
         String finalJson = serialize(finalPayload);
         while (TokenEstimator.estimate(finalJson) > budget && !omitted.isEmpty()) {
             @SuppressWarnings("unchecked")
@@ -122,6 +144,7 @@ public final class DomainToolFormatter {
                 break;
             }
             omittedEntries.removeLast();
+            omitted.removeLast();
             finalPayload.put("listedOmittedCount", omittedEntries.size());
             finalJson = serialize(finalPayload);
         }
@@ -132,6 +155,16 @@ public final class DomainToolFormatter {
         List<Long> displayed = included.stream().map(DomainKnowledgeBlock::id).toList();
         List<Long> omittedIds = omitted.stream().map(DomainKnowledgeBlock::id).toList();
         return new Formatted(finalJson, displayed, omittedIds, TokenEstimator.estimate(finalJson));
+    }
+
+    /** 工具参数错误也受真实窗口约束，未提供窗口时保持原错误信息。 */
+    static String limitError(String payload, DomainKnowledgeRuntime runtime) {
+        int limit = runtime == null ? -1 : runtime.availableTokens();
+        if (limit < 0 || TokenEstimator.estimate(payload) <= limit) {
+            return payload;
+        }
+        String brief = "{\"status\":\"ERROR\"}";
+        return TokenEstimator.estimate(brief) <= limit ? brief : "";
     }
 
     private static String compactWithinBudget(Map<String, Object> compactMap, int budget) {

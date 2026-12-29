@@ -8,7 +8,9 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.redis.RedisSaver;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -23,6 +25,14 @@ import com.qiheng.erp.ai.business.conversation.ConversationMessageStore;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiMessage;
 import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
 import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricDeadline;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainInjectionTrace;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnResult;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
 import com.qiheng.erp.ai.shared.agent.ConfirmationApplier;
 import com.qiheng.erp.ai.shared.agent.ConfirmationExpiredException;
@@ -57,6 +67,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.UUID;
@@ -83,6 +96,8 @@ public final class MainAgentService implements AgentRunResumePort {
     private final IReturnOrderService returnOrders;
     private final ExperienceTaskService experienceTasks;
     private final BizOperationReceiptStore operationReceipts;
+    private final MetricKnowledgeService metricKnowledge;
+    private final DomainKnowledgeService domainKnowledge;
     private final Map<String, RuntimeSnapshot> runs = new ConcurrentHashMap<>();
     private static final AtomicLong LOCK_OWNER = new AtomicLong(UUID.randomUUID().getMostSignificantBits());
 
@@ -212,6 +227,26 @@ public final class MainAgentService implements AgentRunResumePort {
                             ConversationExecutionLock locks, ConversationMessageStore messageStore,
                             ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
                             ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts) {
+        this(agent, saver, conversations, users, locks, messageStore, mapper, traceMapper, returnOrders,
+                experienceTasks, operationReceipts, null);
+    }
+
+    /** 注入可选指标知识服务；为空时保持原有主智能体调用路径。 */
+    public MainAgentService(ReactAgent agent, RedisSaver saver, AiConversationMapper conversations, LoginUserService users,
+                            ConversationExecutionLock locks, ConversationMessageStore messageStore,
+                            ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
+                            ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts,
+                            MetricKnowledgeService metricKnowledge) {
+        this(agent, saver, conversations, users, locks, messageStore, mapper, traceMapper, returnOrders,
+                experienceTasks, operationReceipts, metricKnowledge, null);
+    }
+
+    /** 注入领域知识服务；与指标层相互独立，任一失败不阻塞另一层。 */
+    public MainAgentService(ReactAgent agent, RedisSaver saver, AiConversationMapper conversations, LoginUserService users,
+                            ConversationExecutionLock locks, ConversationMessageStore messageStore,
+                            ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
+                            ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts,
+                            MetricKnowledgeService metricKnowledge, DomainKnowledgeService domainKnowledge) {
         this.agent = agent;
         this.saver = saver;
         this.conversations = conversations;
@@ -223,6 +258,8 @@ public final class MainAgentService implements AgentRunResumePort {
         this.returnOrders = returnOrders;
         this.experienceTasks = experienceTasks;
         this.operationReceipts = operationReceipts;
+        this.metricKnowledge = metricKnowledge;
+        this.domainKnowledge = domainKnowledge;
     }
 
     /**
@@ -336,10 +373,21 @@ public final class MainAgentService implements AgentRunResumePort {
                     recorder.start(input);
                     String runKey = userId + ":" + conversationId;
                     String runId = recorder.runId();
+                    MetricTurnResult metricTurn = prepareMetricTurn(userId, conversationId, input,
+                            checkpoint.orElse(null));
+                    if (metricTurn != null && metricTurn.trace() != null) {
+                        traces.record("METRIC_RETRIEVAL", metricTurn.trace());
+                    }
+                    DomainTurnResult domainTurn = prepareDomainTurn(userId, conversationId, input,
+                            checkpoint.orElse(null));
+                    if (domainTurn != null && domainTurn.trace() != null) {
+                        traces.record("DOMAIN_RETRIEVAL", domainTurn.trace());
+                    }
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
-                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false);
+                    subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false, metricTurn,
+                            domainTurn);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -395,7 +443,10 @@ public final class MainAgentService implements AgentRunResumePort {
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     // 工具结果已经写入检查点，直接沿用原配置恢复，避免 withResume 注入的占位反馈被人工钩子拒绝。
-                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false);
+                    MetricTurnResult metricTurn = revalidateMetricTurn(userId, checkpoint);
+                    DomainTurnResult domainTurn = revalidateDomainTurn(userId, checkpoint);
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false, metricTurn,
+                            domainTurn);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -495,10 +546,14 @@ public final class MainAgentService implements AgentRunResumePort {
                             new AiAgentTraceRecorder.Scope(userId, conversationId, runId, "MAIN"));
                     var recorder = new AgentRunRecorder(messageStore, mapper, traces, userId, conversationId, runId);
                     String runKey = userId + ":" + conversationId;
+                    Checkpoint latest = saver.get(config).orElse(checkpoint);
+                    MetricTurnResult metricTurn = revalidateMetricTurn(userId, latest);
+                    DomainTurnResult domainTurn = revalidateDomainTurn(userId, latest);
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
-                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true);
+                    subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true, metricTurn,
+                            domainTurn);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -540,6 +595,124 @@ public final class MainAgentService implements AgentRunResumePort {
         }
     }
 
+    /** 新需求进入 Planner 前执行一次指标识别与回表；异常时降级为无新指标，不阻塞业务。 */
+    private MetricTurnResult prepareMetricTurn(long userId, long conversationId, String input, Checkpoint checkpoint) {
+        if (metricKnowledge == null) {
+            return null;
+        }
+        try {
+            // 5 秒预算从 MainAgentService 拿到服务后立即建立，覆盖权限读取、检查点解析与整轮指标准备。
+            MetricDeadline deadline = metricKnowledge.startDeadline();
+            var permissions = metricPermissions(users, userId, deadline);
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(MetricKnowledgeRuntime.STATE_KEY);
+            return metricKnowledge.prepareTurn(userId, conversationId, permissions, input,
+                    messagesOf(state), existing, deadline);
+        } catch (RuntimeException error) {
+            log.warn("指标知识准备异常，降级为不注入指标 conversationId={} errorType={}",
+                    conversationId, error.getClass().getSimpleName());
+            return unavailableMetricTurn();
+        }
+    }
+
+    /** 恢复运行或人工确认后只复核已有指标状态、权限和版本，不重复检索。 */
+    private MetricTurnResult revalidateMetricTurn(long userId, Checkpoint checkpoint) {
+        if (metricKnowledge == null) {
+            return null;
+        }
+        try {
+            MetricDeadline deadline = metricKnowledge.startDeadline();
+            var permissions = metricPermissions(users, userId, deadline);
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(MetricKnowledgeRuntime.STATE_KEY);
+            return metricKnowledge.revalidateOnly(permissions, existing, deadline);
+        } catch (RuntimeException error) {
+            log.warn("指标知识恢复复核异常，暂停使用已有指标 errorType={}", error.getClass().getSimpleName());
+            return unavailableMetricTurn();
+        }
+    }
+
+    private MetricTurnResult unavailableMetricTurn() {
+        // 复核/准备异常时本轮不使用未核验指标，但禁止替换已有检查点。
+        return new MetricTurnResult(Map.of(),
+                MetricKnowledgeRuntime.unavailable(MetricKnowledgeRuntime.AGENT_MAIN,
+                        List.of("暂时无法核实会话中的指标定义，本轮未使用历史指标。")), null);
+    }
+
+    /** 新用户轮准备领域知识；异常时降级为不可用且不覆盖旧 checkpoint。 */
+    private DomainTurnResult prepareDomainTurn(long userId, long conversationId, String input, Checkpoint checkpoint) {
+        if (domainKnowledge == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(DomainKnowledgeRuntime.STATE_KEY);
+            return domainKnowledge.prepareTurn(input, messagesOf(state), existing, "user_turn", false);
+        } catch (RuntimeException error) {
+            log.warn("领域知识准备异常，降级为不注入未核实领域知识 conversationId={} errorType={}",
+                    conversationId, error.getClass().getSimpleName());
+            return unavailableDomainTurn();
+        }
+    }
+
+    /** 恢复/审批继续时只复核领域知识状态和版本，不重新判断或检索。 */
+    private DomainTurnResult revalidateDomainTurn(long userId, Checkpoint checkpoint) {
+        if (domainKnowledge == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(DomainKnowledgeRuntime.STATE_KEY);
+            return domainKnowledge.revalidateOnly(existing);
+        } catch (RuntimeException error) {
+            log.warn("领域知识恢复复核异常，暂停使用已有领域知识 errorType={}",
+                    error.getClass().getSimpleName());
+            return unavailableDomainTurn();
+        }
+    }
+
+    private DomainTurnResult unavailableDomainTurn() {
+        return new DomainTurnResult(Map.of(), DomainKnowledgeRuntime.unavailable(
+                DomainKnowledgeRuntime.AGENT_MAIN, List.of("暂时无法核实会话中的领域知识，本轮未使用历史知识。")),
+                null);
+    }
+
+    /** 在同一截止时间内读取指标权限，超时后不得把迟到结果交给本轮。 */
+    static List<String> metricPermissions(LoginUserService users, long userId, MetricDeadline deadline) {
+        var executor = Executors.newVirtualThreadPerTaskExecutor();
+        var task = executor.submit(() -> PermissionCodes.of(users.findByUserId(userId)));
+        try {
+            return task.get(deadline.remainingNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException | ExecutionException error) {
+            task.cancel(true);
+            throw new IllegalStateException("读取指标权限失败或超时", error);
+        } catch (InterruptedException error) {
+            task.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("读取指标权限被中断", error);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private List<Message> messagesOf(Map<String, Object> state) {
+        Object raw = state.get("messages");
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<Message> messages = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Message message) {
+                messages.add(message);
+            }
+        }
+        return messages;
+    }
+
     /** 只在首次订阅前重建一次，不能对已启动的流 retry，否则可能重放业务工具。 */
     private Flux<NodeOutput> openResumeStream(Map<String, Object> input, RunnableConfig config,
                                               boolean retryStart, FluxSink<NodeOutput> sink) throws Exception {
@@ -571,9 +744,10 @@ public final class MainAgentService implements AgentRunResumePort {
      */
     private void subscribeRun(RunnableConfig config, AgentRunRecorder recorder, String runKey, String runId,
                               Object input, RLock lock, long owner, FluxSink<NodeOutput> sink,
-                              boolean retryStart) throws Exception {
+                              boolean retryStart, MetricTurnResult metricTurn, DomainTurnResult domainTurn)
+            throws Exception {
         var events = new RuntimeEventForwarder(sink::next, runId);
-        var runConfig = RunnableConfig.builder(config)
+        var runConfigBuilder = RunnableConfig.builder(config)
                 .addMetadata("runId", runId)
                 .addMetadata(ToolJsonInterceptor.ERROR_COUNT, new AtomicInteger())
                 .addMetadata("messageRecorder", recorder)
@@ -604,8 +778,14 @@ public final class MainAgentService implements AgentRunResumePort {
                         assistant = null;
                     }
                     recorder.toolCall(request.getToolCallId(), request.getToolName(), request.getArguments(), assistant);
-                })
-                .build();
+                });
+        if (metricTurn != null && metricTurn.runtime() != null) {
+            runConfigBuilder.addMetadata(MetricKnowledgeRuntime.METADATA_KEY, metricTurn.runtime());
+        }
+        if (domainTurn != null && domainTurn.runtime() != null) {
+            runConfigBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY, domainTurn.runtime());
+        }
+        var runConfig = runConfigBuilder.build();
         // 新消息交由模型结合已配对的工具历史处理。
         Flux<NodeOutput> stream;
         try {
@@ -647,6 +827,15 @@ public final class MainAgentService implements AgentRunResumePort {
                 }, () -> {
                     try {
                         events.flush();
+                        if (domainTurn != null && domainTurn.runtime() != null) {
+                            try {
+                                recorder.recordTrace("DOMAIN_INJECTION",
+                                        DomainInjectionTrace.from(runId, domainTurn.runtime()));
+                            } catch (RuntimeException traceError) {
+                                log.warn("领域知识渲染轨迹记录失败 runId={} errorType={}", runId,
+                                        traceError.getClass().getSimpleName());
+                            }
+                        }
                         // 图停在人工确认节点时不会发出结束节点，先判断再校验是否完整。
                         var pendingConfirmation = saver.get(runConfig)
                                 .filter(checkpoint -> checkpoint.getNextNodeId() != null

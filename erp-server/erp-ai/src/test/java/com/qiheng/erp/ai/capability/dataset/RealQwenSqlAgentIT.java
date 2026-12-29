@@ -28,7 +28,7 @@ import com.qiheng.erp.ai.capability.sql.SchemaRenderer;
 import com.qiheng.erp.ai.capability.sql.ReadOnlySqlExecutor;
 import com.qiheng.erp.ai.capability.sql.SqlGuardGapReporter;
 import com.qiheng.erp.ai.capability.sql.DruidSqlGuard;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.ai.capability.sql.SqlQueryTool;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.security.domain.dto.LoginUser;
@@ -98,8 +98,8 @@ class RealQwenSqlAgentIT {
         // 正式建表脚本已包含数据集说明字段，隔离新库无需旧的本地补丁。
         // 重复执行时先清掉上次留下的表与流水，保证实验可重复。
         jdbc.execute("DROP TABLE IF EXISTS ai_stock_probe");
-        jdbc.execute("CREATE TABLE ai_stock_probe (id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, quantity DECIMAL(16,2) NOT NULL, unit_snapshot VARCHAR(32) NOT NULL)");
-        jdbc.update("INSERT INTO ai_stock_probe VALUES (1,1,30.25,'千克'),(2,1,8.50,'件'),(3,2,9.75,'千克')");
+        jdbc.execute("CREATE TABLE ai_stock_probe (id BIGINT PRIMARY KEY, warehouse_id BIGINT NOT NULL, quantity BIGINT NOT NULL, unit_snapshot VARCHAR(32) NOT NULL)");
+        jdbc.update("INSERT INTO ai_stock_probe VALUES (1,1,3025,'千克'),(2,1,850,'件'),(3,2,975,'千克')");
         Config redisConfig = new Config();
         redisConfig.useSingleServer().setAddress("redis://127.0.0.1:16327");
         var redis = Redisson.create(redisConfig);
@@ -123,8 +123,8 @@ class RealQwenSqlAgentIT {
             warehouseId.setBusinessName("仓库编号");
             var quantity = new AiDataTableColumn();
             quantity.setColumnName("quantity");
-            quantity.setColumnType("DECIMAL(16,2)");
-            quantity.setBusinessName("库存数量");
+            quantity.setColumnType("BIGINT");
+            quantity.setBusinessName("库存数量（实际数量 ×100）");
             var unit = new AiDataTableColumn();
             unit.setColumnName("unit_snapshot");
             unit.setColumnType("VARCHAR(32)");
@@ -136,7 +136,7 @@ class RealQwenSqlAgentIT {
             when(schemas.provideFreshSnapshot(any())).thenReturn(snapshot);
             LoginUser user = new LoginUser(); user.setUserId(1001L); user.setPermissionCodes(List.of("ai:assistant:use", "warehouse:query"));
             LoginUserService users = mock(LoginUserService.class); when(users.findByUserId(1001L)).thenReturn(user);
-            KnowledgeProvider knowledge = permissions -> "quantity 为库存数量；unit_snapshot 为该库存数量对应的单位快照；warehouse_id 为仓库编号。不同单位不可直接合计。";
+            CommonKnowledgeProvider knowledge = CommonKnowledgeProvider.load();
             var ds = new AiSqlProperties.Datasource(url, "test_reader", "test_reader_password", "com.mysql.cj.jdbc.Driver", "real-model-it", 1, 1, 2, 3000, "SELECT 1", 1000);
             var properties = new AiSqlProperties(ds, true, 200, 5000, 10, 10);
             var guard = new DruidSqlGuard(); var mapper = new ObjectMapper();
@@ -161,7 +161,7 @@ class RealQwenSqlAgentIT {
                     messageStore, mapper, traceMapper);
             var config = RunnableConfig.builder().threadId("main:1001:2001").build();
             var outputs = com.qiheng.erp.ai.agent.main.AgentTestAccess.stream(mainService, 1001L, 2001L,
-                    "请查询一号仓库的每个商品库存，返回商品编号、库存数量及对应单位。")
+                    "请查询一号仓库的每个商品库存，返回商品编号、换算为实际单位的库存数量及对应单位。")
                     .collectList().block(Duration.ofMinutes(3));
             assertThat(outputs).isNotEmpty();
             for (var output : outputs) if (output instanceof StreamingOutput streaming && streaming.chunk() != null) System.out.print(streaming.chunk());
@@ -187,15 +187,9 @@ class RealQwenSqlAgentIT {
             var rows = datasets.read(datasetId, 1001, 2001);
             assertThat(rows).hasSize(2);
             assertThat(datasets.get(datasetId, 1001, 2001).dataDescription()).isNotNull();
-            assertThat(rows.stream().flatMap(List::stream).map(String::valueOf).map(value -> {
-                try { return new BigDecimal(value); } catch (NumberFormatException error) { return BigDecimal.ZERO; }
-            }).filter(value -> value.compareTo(new BigDecimal("30.25")) == 0 || value.compareTo(new BigDecimal("8.50")) == 0).count()).isEqualTo(2);
-            // 同一行同时核对数值与单位，避免只验证单位出现在错误商品的记录中。
-            assertThat(rows).anySatisfy(row -> {
-                assertThat(row.stream().map(String::valueOf)).contains("30.25", "千克");
-            }).anySatisfy(row -> {
-                assertThat(row.stream().map(String::valueOf)).contains("8.50", "件");
-            });
+            // 用实际数量和同一行的单位校验换算，数据库除法可能保留不同位数的小数。
+            assertThat(rows).anySatisfy(row -> assertStock(row, "30.25", "千克"))
+                    .anySatisfy(row -> assertStock(row, "8.50", "件"));
             var calls = messages.stream().filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
                     .flatMap(message -> message.getToolCalls().stream()).filter(call -> call.name().equals("query_sql_data")).toList();
             assertThat(calls).isNotEmpty();
@@ -256,6 +250,13 @@ class RealQwenSqlAgentIT {
             traceSession.close();
             redis.shutdown();
         }
+    }
+
+    private static void assertStock(List<?> row, String expected, String unit) {
+        assertThat(row.stream().map(String::valueOf)).contains(unit);
+        assertThat(row.stream().map(String::valueOf)
+                .filter(value -> value.matches("[0-9]+([.][0-9]+)?"))
+                .map(BigDecimal::new)).anyMatch(value -> value.compareTo(new BigDecimal(expected)) == 0);
     }
 
     /** 建立指向隔离库的 MyBatis 会话，用于写入智能体流水。 */

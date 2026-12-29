@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.sql;
 
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.sql.SqlQueryTool;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 
@@ -51,6 +53,45 @@ class SqlQueryToolTest {
         String result = callback.call("{\"requirement\":{\"goal\":\"库存\",\"dataRequirement\":\"FULL\"}}", context);
         assertThat(result).contains("PARTIAL", "truncated");
         verify(service).startForUser(eq(15L), eq(1001L), anyString(), anyMap());
+    }
+
+    @Test
+    void forwardsTrustedMetricRuntimeToSqlGraphWithSqlTemplate() throws Exception {
+        SqlGraphService service = mock(SqlGraphService.class);
+        MetricDefinition definition = new MetricDefinition(1005L, "库存金额", "定义", "公式",
+                java.util.List.of(), java.util.List.of(), "元", "warehouse", 1, 1);
+        var runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN,
+                java.util.Map.of(1005L, definition), null, 12000);
+        when(service.startForUserAtDate(eq(15L), eq(1001L), anyString(), anyMap(),
+                eq("2026-12-28"), any(MetricKnowledgeRuntime.class)))
+                .thenReturn(Map.of("sqlRunId", "run1", "status", "NEED_INFO"));
+        when(service.startForUserAtDate(eq(15L), eq(1001L), anyString(), anyMap(), eq("2026-12-28")))
+                .thenReturn(Map.of("sqlRunId", "run2", "status", "NEED_INFO"));
+        var callback = MethodToolCallbackProvider.builder().toolObjects(new SqlQueryTool(service))
+                .build().getToolCallbacks()[0];
+        java.util.Map<String, Object> context = new java.util.HashMap<>();
+        context.put(AgentToolContext.CONTEXT_KEY, new AgentToolContext(15, 1001, "2026-12-28"));
+        context.put(MetricKnowledgeRuntime.METADATA_KEY, runtime);
+        String result = callback.call(
+                "{\"requirement\":{\"goal\":\"库存\",\"dataRequirement\":\"FULL\"}}",
+                new ToolContext(context));
+        assertThat(result).contains("NEED_INFO", "run1");
+        org.mockito.ArgumentCaptor<MetricKnowledgeRuntime> captor =
+                org.mockito.ArgumentCaptor.forClass(MetricKnowledgeRuntime.class);
+        verify(service).startForUserAtDate(eq(15L), eq(1001L), anyString(), anyMap(),
+                eq("2026-12-28"), captor.capture());
+        assertThat(captor.getValue().agentType()).isEqualTo(MetricKnowledgeRuntime.AGENT_SQL);
+        assertThat(captor.getValue().definitions()).containsKey(1005L);
+
+        // 非可信 runtime 对象不进入 SQL 子图，回落到原有日期入口
+        java.util.Map<String, Object> forged = new java.util.HashMap<>();
+        forged.put(AgentToolContext.CONTEXT_KEY, new AgentToolContext(15, 1001, "2026-12-28"));
+        forged.put(MetricKnowledgeRuntime.METADATA_KEY, "forged");
+        String fallback = callback.call(
+                "{\"requirement\":{\"goal\":\"库存\",\"dataRequirement\":\"FULL\"}}",
+                new ToolContext(forged));
+        assertThat(fallback).contains("NEED_INFO", "run2");
+        verify(service).startForUserAtDate(eq(15L), eq(1001L), anyString(), anyMap(), eq("2026-12-28"));
     }
 
     @Test

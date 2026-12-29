@@ -4,6 +4,7 @@ import cn.hutool.core.util.IdUtil;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
 import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.dataset.DatasetReadLimitException;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
 import com.qiheng.erp.security.context.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,6 +87,13 @@ public final class SqlGraphService {
     /** 使用可信运行上下文的日期；独立调用时由准备节点确定日期。 */
     public Map<String, Object> startForUserAtDate(long userId, long conversationId, String sqlRunId,
                                      Map<String, Object> requirement, String businessDate) throws Exception {
+        return startForUserAtDate(userId, conversationId, sqlRunId, requirement, businessDate, null);
+    }
+
+    /** 附带服务端可信指标知识上下文；不进入模型取数需求参数。 */
+    public Map<String, Object> startForUserAtDate(long userId, long conversationId, String sqlRunId,
+                                     Map<String, Object> requirement, String businessDate,
+                                     MetricKnowledgeRuntime metricKnowledge) throws Exception {
         ownedUser(userId, conversationId);
         Map<String, Object> input = new HashMap<>();
         input.put("userId", userId);
@@ -94,6 +102,10 @@ public final class SqlGraphService {
         input.put("requirement", validatedRequirement(requirement));
         if (businessDate != null) {
             input.put("currentDate", businessDate);
+        }
+        if (metricKnowledge != null) {
+            input.put(SqlNodeSupport.METRIC_KNOWLEDGE_RUNTIME,
+                    metricKnowledge.forAgent(MetricKnowledgeRuntime.AGENT_SQL));
         }
         input.put("attempt", 0);
         input.put("supplements", List.of());

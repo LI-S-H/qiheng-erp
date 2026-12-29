@@ -88,6 +88,7 @@ public final class SqlInspectNode implements NodeAction {
         input.put("timeZone", work.get("timeZone"));
         input.put("schema", snapshot.schemaText());
         input.put("knowledge", work.get("knowledge"));
+        SqlNodeSupport.attachMetricKnowledge(input, work, snapshot);
         input.put("sql", work.get("sql"));
         input.put("needFullData", work.get("needFullData"));
         input.put("limitations", stored.completed() ? work.get("limitations") : stored.completenessMessage());
@@ -142,6 +143,7 @@ public final class SqlInspectNode implements NodeAction {
         var content = new LinkedHashMap<>(input);
         content.remove("schema");
         content.remove("knowledge");
+        SqlNodeSupport.removeMetricKnowledgeFromTrace(content);
         content.put("schemaFingerprint", snapshot.fingerprint());
         return content;
     }

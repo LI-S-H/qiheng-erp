@@ -55,6 +55,7 @@ public final class SqlGenerateNode implements NodeAction {
         input.put("supplements", work.getOrDefault("supplements", List.of()));
         input.put("schema", snapshot.schemaText());
         input.put("knowledge", work.get("knowledge"));
+        SqlNodeSupport.attachMetricKnowledge(input, work, snapshot);
         input.put("pageSize", properties.pageSize());
         input.put("maxTotalRows", properties.maxTotalRows());
         input.put("currentDate", work.get("currentDate"));
@@ -101,6 +102,7 @@ public final class SqlGenerateNode implements NodeAction {
         var content = new LinkedHashMap<>(input);
         content.remove("schema");
         content.remove("knowledge");
+        SqlNodeSupport.removeMetricKnowledgeFromTrace(content);
         content.put("schemaFingerprint", snapshot.fingerprint());
         return content;
     }

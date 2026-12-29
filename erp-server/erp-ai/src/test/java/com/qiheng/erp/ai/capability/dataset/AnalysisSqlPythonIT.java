@@ -14,7 +14,7 @@ import com.qiheng.erp.ai.infrastructure.config.properties.AiSqlProperties;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiConversation;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAgentTraceMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAnalysisResultMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
@@ -114,7 +114,7 @@ class AnalysisSqlPythonIT {
             user.setPermissionCodes(List.of("ai:assistant:use", "warehouse:query"));
             LoginUserService users = mock(LoginUserService.class);
             when(users.findByUserId(1001L)).thenReturn(user);
-            KnowledgeProvider knowledge = permissions -> "quantity 为库存数量，unit_snapshot 为单位快照；仅同单位可以合计。";
+            CommonKnowledgeProvider knowledge = () -> "quantity 为库存数量，unit_snapshot 为单位快照；仅同单位可以合计。";
             var ds = new AiSqlProperties.Datasource(url, "test_reader", "test_reader_password", "com.mysql.cj.jdbc.Driver", "analysis-sql-it", 1, 1, 2, 3000, "SELECT 1", 1000);
             var properties = new AiSqlProperties(ds, true, 200, 2000, 10, 10);
             var guard = new DruidSqlGuard();

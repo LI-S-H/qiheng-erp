@@ -1,11 +1,10 @@
 package com.qiheng.erp.ai.capability.sql;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
-import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
-import com.qiheng.erp.ai.capability.sql.SchemaProvider;
-import com.qiheng.erp.ai.capability.sql.PermissionCodes;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
+import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
 import com.qiheng.erp.security.domain.dto.LoginUser;
 import com.qiheng.erp.security.service.LoginUserService;
 
@@ -16,15 +15,17 @@ import java.util.Map;
 /** SQL 节点共用的权限刷新、状态读取和重试规则。 */
 public final class SqlNodeSupport {
     public static final String WORK = "sqlWork";
+    public static final String METRIC_KNOWLEDGE_RUNTIME = "metricKnowledgeRuntime";
+    public static final String METRIC_KNOWLEDGE_INPUT = "metricKnowledge";
     private final SchemaProvider schemas;
-    private final KnowledgeProvider knowledge;
+    private final CommonKnowledgeProvider knowledge;
     private final LoginUserService users;
     private final int maxAttempts;
     private final SqlRetryReporter retryReporter;
     private final SqlTraceSupport traceSupport;
 
     /** 准备授权依赖与生成、纠错共用的次数上限。 */
-    public SqlNodeSupport(SchemaProvider schemas, KnowledgeProvider knowledge, LoginUserService users, int maxAttempts,
+    public SqlNodeSupport(SchemaProvider schemas, CommonKnowledgeProvider knowledge, LoginUserService users, int maxAttempts,
             SqlRetryReporter retryReporter, SqlTraceSupport traceSupport) {
         if (maxAttempts < 1) {
             throw new IllegalArgumentException("SQL 最大尝试次数必须大于零");
@@ -62,7 +63,7 @@ public final class SqlNodeSupport {
             return false;
         }
         work.put("schema", snapshot.toMap());
-        work.put("knowledge", knowledge.provide(permissions));
+        work.put("knowledge", knowledge.getKnowledge());
         return true;
     }
 
@@ -143,6 +144,33 @@ public final class SqlNodeSupport {
     @SuppressWarnings("unchecked")
     public static Map<String, Object> requirement(Map<String, Object> work) {
         return (Map<String, Object>) work.get("requirement");
+    }
+
+    /** 取本次取数的指标知识区原文；按 SQL 子图当前授权表过滤未授权依赖。 */
+    public static String metricKnowledge(Map<String, Object> work, AuthorizedSchemaSnapshot snapshot) {
+        Object raw = work.get(METRIC_KNOWLEDGE_RUNTIME);
+        if (!(raw instanceof MetricKnowledgeRuntime runtime)) {
+            return "";
+        }
+        return runtime.withAuthorizedSchema(snapshot == null ? AuthorizedSchemaSnapshot.empty() : snapshot)
+                .rendered().text();
+    }
+
+    /** 把按当前授权过滤后的指标知识写入模型输入；没有内容时省略该键。 */
+    public static void attachMetricKnowledge(Map<String, Object> input, Map<String, Object> work,
+                                             AuthorizedSchemaSnapshot snapshot) {
+        String metricKnowledge = metricKnowledge(work, snapshot);
+        if (!metricKnowledge.isBlank()) {
+            input.put(METRIC_KNOWLEDGE_INPUT, metricKnowledge);
+        } else {
+            input.remove(METRIC_KNOWLEDGE_INPUT);
+        }
+    }
+
+    /** 指标知识体积大且可能含业务细节，不写入长期 trace 输入。 */
+    public static void removeMetricKnowledgeFromTrace(Map<String, Object> content) {
+        content.remove(METRIC_KNOWLEDGE_INPUT);
+        content.remove(METRIC_KNOWLEDGE_RUNTIME);
     }
 
     /** 业务完整性不等同于执行器的游标全量标记。 */

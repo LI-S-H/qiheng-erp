@@ -13,7 +13,7 @@ import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.sql.SchemaProvider;
 import com.qiheng.erp.ai.capability.sql.ReadOnlySqlExecutor;
 import com.qiheng.erp.ai.capability.sql.SqlGuard;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.security.service.LoginUserService;
 import org.springframework.ai.chat.model.ChatModel;
 
@@ -29,14 +29,14 @@ final class TestSqlOperations {
     private final NodeAction execute;
     private final NodeAction inspect;
 
-    TestSqlOperations(SchemaProvider schemas, KnowledgeProvider knowledge, ChatModel model, ObjectMapper mapper,
+    TestSqlOperations(SchemaProvider schemas, CommonKnowledgeProvider knowledge, ChatModel model, ObjectMapper mapper,
                       SqlGuard guard, ReadOnlySqlExecutor executor, AiSqlProperties properties,
                       LoginUserService users, DatasetManager datasets, int maxAttempts) {
         this(schemas, knowledge, model, mapper, guard, executor, properties, users, datasets, maxAttempts,
                 mock(AiAgentTraceMapper.class));
     }
 
-    TestSqlOperations(SchemaProvider schemas, KnowledgeProvider knowledge, ChatModel model, ObjectMapper mapper,
+    TestSqlOperations(SchemaProvider schemas, CommonKnowledgeProvider knowledge, ChatModel model, ObjectMapper mapper,
                       SqlGuard guard, ReadOnlySqlExecutor executor, AiSqlProperties properties,
                       LoginUserService users, DatasetManager datasets, int maxAttempts, AiAgentTraceMapper traces) {
         var support = new SqlNodeSupport(schemas, knowledge, users, maxAttempts,

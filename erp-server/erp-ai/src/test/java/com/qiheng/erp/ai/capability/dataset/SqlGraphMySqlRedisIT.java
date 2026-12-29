@@ -21,7 +21,7 @@ import com.qiheng.erp.ai.capability.sql.SchemaProvider;
 import com.qiheng.erp.ai.capability.sql.ReadOnlySqlExecutor;
 import com.qiheng.erp.ai.capability.sql.SqlGuardGapReporter;
 import com.qiheng.erp.ai.capability.sql.DruidSqlGuard;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.security.domain.dto.LoginUser;
 import com.qiheng.erp.security.service.LoginUserService;
 import org.junit.jupiter.api.Assumptions;
@@ -112,7 +112,7 @@ class SqlGraphMySqlRedisIT {
             user.setPermissionCodes(List.of("ai:assistant:use", "warehouse:query"));
             LoginUserService users = mock(LoginUserService.class);
             when(users.findByUserId(1001L)).thenReturn(user);
-            KnowledgeProvider knowledge = permissions -> "quantity 为当前库存";
+            CommonKnowledgeProvider knowledge = () -> "quantity 为当前库存";
             var ds = new AiSqlProperties.Datasource(readOnlyUrl, readOnlyUser, readOnlyPassword, "com.mysql.cj.jdbc.Driver",
                     "sql-graph-e2e", 1, 1, 2, 3000, "SELECT 1", 1000);
             var properties = new AiSqlProperties(ds, true, 200, 5000, 10, 10);

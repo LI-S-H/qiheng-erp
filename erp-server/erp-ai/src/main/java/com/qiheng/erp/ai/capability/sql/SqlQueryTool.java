@@ -1,10 +1,8 @@
 package com.qiheng.erp.ai.capability.sql;
 
-import com.qiheng.erp.ai.shared.context.AgentToolContext;
-import com.qiheng.erp.ai.capability.sql.SqlDataRequirement;
-
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
-import com.qiheng.erp.ai.capability.sql.SqlGraphService;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -33,9 +31,19 @@ public final class SqlQueryTool {
             throw new IllegalArgumentException("请提供取数需求");
         }
         String runId = SqlGraphService.newRunId();
-        Map<String, Object> result = new LinkedHashMap<>(context.businessDate() == null
-                ? service.startForUser(context.userId(), context.conversationId(), runId, requirement.toMap())
-                : service.startForUserAtDate(context.userId(), context.conversationId(), runId, requirement.toMap(), context.businessDate()));
-        return result;
+        Object rawMetric = toolContext.getContext().get(MetricKnowledgeRuntime.METADATA_KEY);
+        MetricKnowledgeRuntime metricKnowledge = rawMetric instanceof MetricKnowledgeRuntime runtime
+                ? runtime.forAgent(MetricKnowledgeRuntime.AGENT_SQL) : null;
+        Map<String, Object> result;
+        if (metricKnowledge != null) {
+            result = service.startForUserAtDate(context.userId(), context.conversationId(), runId,
+                    requirement.toMap(), context.businessDate(), metricKnowledge);
+        } else if (context.businessDate() != null) {
+            result = service.startForUserAtDate(context.userId(), context.conversationId(), runId,
+                    requirement.toMap(), context.businessDate());
+        } else {
+            result = service.startForUser(context.userId(), context.conversationId(), runId, requirement.toMap());
+        }
+        return new LinkedHashMap<>(result);
     }
 }

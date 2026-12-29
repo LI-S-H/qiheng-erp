@@ -20,7 +20,7 @@ import com.qiheng.erp.ai.infrastructure.config.properties.AiSqlProperties;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiConversation;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAgentTraceMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAnalysisResultMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
@@ -135,7 +135,7 @@ class MainAnalysisScenariosIT {
             user.setPermissionCodes(List.of("ai:assistant:use", "warehouse:query"));
             LoginUserService users = mock(LoginUserService.class);
             when(users.findByUserId(1001L)).thenReturn(user);
-            KnowledgeProvider knowledge = permissions -> "库存与安全库存按仓库和商品对应比较，单位必须一致；缺少安全库存时不能按零处理；不同商品、不同单位不能直接合计。";
+            CommonKnowledgeProvider knowledge = () -> "库存与安全库存按仓库和商品对应比较，单位必须一致；缺少安全库存时不能按零处理；不同商品、不同单位不能直接合计。";
             var ds = new AiSqlProperties.Datasource(url, "test_reader", "test_reader_password", "com.mysql.cj.jdbc.Driver", "analysis-sql-it", 1, 1, 2, 3000, "SELECT 1", 1000);
             var properties = new AiSqlProperties(ds, true, 200, 2000, 10, 10);
             var guard = new DruidSqlGuard();

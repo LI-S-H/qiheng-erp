@@ -7,7 +7,8 @@
 
 - `requirement`：目标、粒度、期望字段、用途和完整性要求。
 - `supplements`：补充条件。
-- `schema` 和 `knowledge`：授权数据结构与业务口径。
+- `schema` 和 `knowledge`：授权数据结构与公共数据规则。
+- `metricKnowledge`：本次取数涉及的指标标准公式、单位和依赖获取说明（没有则省略）；核对结果时检查口径和依赖是否遵循。
 - `currentDate` 和 `timeZone`：本次取数固定的业务日期与时区。
 - 实际 SQL、`needFullData`、`limitations`、结果 `columns`、`rowCount` 和最多五行 `sampleRows`：用于核对查询及其结果。
 - 样本只用于观察字段和值的形态。
@@ -29,7 +30,7 @@
 
 ## 核对关联、粒度和业务口径
 
-- 结合 schema 和 knowledge 判断 SQL 是否选择了正确的数据来源与关联条件。
+- 依据 schema 检查来源与关联条件，结合 knowledge 核对单位、聚合粒度和事件时间，按 metricKnowledge 检查具体指标。
 - 检查关联后每行含义是否仍与需求一致，汇总是否可能因一对多关系重复累计。
 - 核对单据状态、退货处理，以及数量和金额的存储倍率是否与计算目标相符。
 - 对数量字段，检查是否有对应单位和适用的单位快照，不能用当前资料替代历史快照。

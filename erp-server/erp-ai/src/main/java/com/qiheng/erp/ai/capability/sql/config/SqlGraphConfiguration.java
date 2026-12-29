@@ -21,7 +21,7 @@ import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.sql.SchemaProvider;
 import com.qiheng.erp.ai.capability.sql.ReadOnlySqlExecutor;
 import com.qiheng.erp.ai.capability.sql.SqlGuard;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.security.service.LoginUserService;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -32,6 +32,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import java.io.IOException;
 import java.time.Duration;
 
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
@@ -40,9 +41,16 @@ import com.qiheng.erp.ai.infrastructure.config.condition.AiSqlEnabledCondition;
 @Configuration(proxyBeanMethods = false)
 @Conditional({AiModelEnabledCondition.class, AiSqlEnabledCondition.class})
 public class SqlGraphConfiguration {
+
+    /** SQL 生成和复核共用同一份公共口径，资源缺失时在装配期报告错误。 */
+    @Bean
+    CommonKnowledgeProvider commonKnowledgeProvider() throws IOException {
+        return CommonKnowledgeProvider.load();
+    }
+
     @Bean
     public SqlGraph sqlGraph(SchemaProvider schema,
-                             KnowledgeProvider knowledge,
+                             CommonKnowledgeProvider knowledge,
                              @Qualifier("flashChatModel") OpenAiChatModel model,
                              ObjectMapper mapper,
                              SqlGuard guard,

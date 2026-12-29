@@ -17,7 +17,7 @@ import com.qiheng.erp.ai.capability.sql.DruidSqlGuard;
 import com.qiheng.erp.ai.capability.sql.SqlGuard;
 import com.qiheng.erp.ai.capability.sql.GuardResult;
 import com.qiheng.erp.ai.capability.sql.GuardedSql;
-import com.qiheng.erp.ai.shared.knowledge.KnowledgeProvider;
+import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.security.domain.dto.LoginUser;
 import com.qiheng.erp.security.service.LoginUserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +53,7 @@ class SqlGraphOperationsTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final SchemaProvider schemas = mock(SchemaProvider.class);
-    private final KnowledgeProvider knowledge = mock(KnowledgeProvider.class);
+    private final CommonKnowledgeProvider knowledge = mock(CommonKnowledgeProvider.class);
     private final ChatModel model = mock(ChatModel.class);
     private final ReadOnlySqlExecutor executor = mock(ReadOnlySqlExecutor.class);
     private final LoginUserService users = mock(LoginUserService.class);
@@ -68,7 +68,7 @@ class SqlGraphOperationsTest {
         user.setPermissionCodes(List.of("ai:assistant:use", "warehouse:query"));
         when(users.findByUserId(7L)).thenReturn(user);
         when(schemas.provideFreshSnapshot(anyList())).thenReturn(snapshot(true));
-        when(knowledge.provide(anyList())).thenReturn("库存数量保存真实值乘以100。");
+        when(knowledge.getKnowledge()).thenReturn("库存数量保存真实值乘以100。");
         when(datasets.readStaged("ds_stage", 7L, 9L, 5)).thenReturn(List.of());
         when(datasets.get("ds_stage", 7L, 9L)).thenReturn(record("ds_stage", 0, "STAGED"));
         operations = operations(new DruidSqlGuard());

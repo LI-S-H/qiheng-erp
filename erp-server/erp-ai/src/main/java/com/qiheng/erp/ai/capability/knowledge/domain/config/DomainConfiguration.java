@@ -84,6 +84,7 @@ public class DomainConfiguration {
     @Bean
     public DomainRetrievalService domainRetrievalService(AiDomainKnowledgeProperties properties,
                                                          SearchService searchService,
+                                                         @Qualifier("domainVectorSearchService")
                                                          VectorSearchService domainVectorSearchService,
                                                          @Qualifier("domainEmbeddingService")
                                                          EmbeddingService domainEmbeddingService,

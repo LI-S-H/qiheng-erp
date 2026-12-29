@@ -64,4 +64,36 @@ public class ProcessConfiguration {
                                                          ProcessIndexService processIndexService) {
         return new ProcessDocumentService(properties, mapper, processIndexService);
     }
+
+    @Bean
+    public com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter processQueryRewriter(
+            AiProcessKnowledgeProperties properties, ObjectMapper mapper) {
+        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter(properties, mapper);
+    }
+
+    @Bean
+    public com.qiheng.erp.search.domain.VectorSearchService processVectorSearchService(
+            ElasticsearchClient client, SearchProperties searchProperties) {
+        return new com.qiheng.erp.search.domain.VectorSearchService(client, searchProperties);
+    }
+
+    @Bean
+    public com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService processRetrievalService(
+            AiProcessKnowledgeProperties properties, SearchService searchService,
+            @Qualifier("processVectorSearchService")
+            com.qiheng.erp.search.domain.VectorSearchService vectorSearchService,
+            @Qualifier("processEmbeddingService") EmbeddingService embeddingService) {
+        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService(properties, searchService,
+                vectorSearchService, embeddingService);
+    }
+
+    @Bean
+    public com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService processKnowledgeService(
+            AiProcessKnowledgeProperties properties, AiProcessKnowledgeMapper mapper,
+            com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter rewriter,
+            com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService retrievalService,
+            ObjectMapper objectMapper) {
+        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService(properties, mapper,
+                rewriter, retrievalService, objectMapper);
+    }
 }

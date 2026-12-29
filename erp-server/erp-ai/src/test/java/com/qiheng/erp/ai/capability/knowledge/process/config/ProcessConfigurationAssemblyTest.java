@@ -27,6 +27,8 @@ class ProcessConfigurationAssemblyTest {
                 .withPropertyValues("erp.ai.enabled=true", "erp.ai.api-key=test-key",
                         "erp.ai.process-knowledge.enabled=" + enabled)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(com.qiheng.erp.search.SearchService.class,
+                        () -> mock(com.qiheng.erp.search.SearchService.class))
                 .withBean(SearchIndexService.class, () -> mock(SearchIndexService.class))
                 .withBean(SearchDocumentService.class, () -> mock(SearchDocumentService.class))
                 .withBean(ElasticsearchClient.class, () -> mock(ElasticsearchClient.class))

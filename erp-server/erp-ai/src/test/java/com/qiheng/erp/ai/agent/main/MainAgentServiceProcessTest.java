@@ -52,7 +52,8 @@ class MainAgentServiceProcessTest {
         return new ProcessKnowledge(id, "PROCESS", "PURCHASE_ORDER", "", name, List.of(), "说明", content, 1, 1);
     }
 
-    private static ProcessTurnResult processTurn(Map<Long, ProcessKnowledge> context, Set<Long> added) {
+    private static ProcessTurnResult processTurn(Map<Long, ProcessKnowledge> existing,
+                                                 Map<Long, ProcessKnowledge> context, Set<Long> added) {
         var decision = ProcessQueryDecision.retrieve("采购订单流程", List.of("采购订单"), List.of(), false, null,
                 "qwen3.5:2b-erp-10k", 1, 0);
         var retrieval = new ProcessRetrievalTrace("user_turn", "采购订单流程", "采购订单流程", true, false, null,
@@ -60,7 +61,7 @@ class MainAgentServiceProcessTest {
                 List.copyOf(added), List.of(), 2, 3, false);
         var trace = new ProcessTurnTrace("user_turn", decision, retrieval, List.copyOf(added), List.of(), List.of(),
                 List.of(), 5);
-        return new ProcessTurnResult(context, context, added, Set.of(), List.of(), true, 10000, 2000, trace);
+        return new ProcessTurnResult(existing, context, added, Set.of(), List.of(), true, 10000, 2000, trace);
     }
 
     private void prepareCommon(ReactAgent agent, ArgumentCaptor<RunnableConfig> configCaptor) throws Exception {
@@ -102,7 +103,7 @@ class MainAgentServiceProcessTest {
         var merged = Map.of(3001L, knowledge(3001, "采购订单流程", "旧正文"),
                 3002L, knowledge(3002, "取消采购订单", "新流程正文"));
         when(processService.prepareTurn(eq("采购订单怎么取消"), anyList(), eq(existing), eq("user_turn"),
-                eq(false))).thenReturn(processTurn(merged, Set.of(3002L)));
+                eq(false))).thenReturn(processTurn(existing, merged, Set.of(3002L)));
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null, null, null,
                 processService);

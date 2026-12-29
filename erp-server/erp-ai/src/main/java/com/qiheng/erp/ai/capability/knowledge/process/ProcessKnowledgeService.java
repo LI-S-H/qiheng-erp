@@ -113,6 +113,129 @@ public final class ProcessKnowledgeService {
                 true, trace);
     }
 
+    /**
+     * 搜索工具只读检索入口：支持自然语言/流程操作名称与按知识 ID 补读。
+     *
+     * <p>按当前智能体实际可见版本过滤：同版本进入重命中，新版本或未展示版本返回完整正文；
+     * 不修改 processContext，只返回本次需要展示给模型的结果。</p>
+     *
+     * @param query           自然语言问题、流程名称、操作名称或 ID
+     * @param knowledgeIds    可选的按 ID 补读列表
+     * @param processNames    可选的显式流程名称
+     * @param operationNames  可选的显式操作名称
+     * @param visibleVersions 当前智能体实际可见的流程知识 ID 与版本
+     */
+    public ProcessToolOutcome searchForTool(String query, List<Long> knowledgeIds, List<String> processNames,
+                                            List<String> operationNames, Map<Long, Integer> visibleVersions) {
+        Map<Long, Integer> visible = visibleVersions == null ? Map.of() : visibleVersions;
+        try {
+            List<Long> ids = cleanIds(knowledgeIds);
+            if (!ids.isEmpty()) {
+                return queryByIds(ids, visible);
+            }
+            String normalized = query == null ? "" : query.strip();
+            if (normalized.isEmpty()) {
+                return new ProcessToolOutcome(List.of(), List.of(), List.of(), "缺少检索问题或知识 ID", List.of());
+            }
+            List<String> processList = ProcessQueryDecision.cleanNames(processNames, 10, 64);
+            List<String> operationList = ProcessQueryDecision.cleanNames(operationNames, 10, 64);
+            ProcessQueryDecision decision;
+            if (!processList.isEmpty() || !operationList.isEmpty()) {
+                decision = ProcessQueryDecision.retrieve(normalized, processList, operationList, false, null,
+                        "tool", 0, 0);
+            } else {
+                decision = rewriter.rewrite(normalized, List.of(), true);
+            }
+            if (!decision.needRetrieval()) {
+                return new ProcessToolOutcome(List.of(), List.of(), List.of(), null, List.of());
+            }
+            ProcessRetrievalResult retrieval = retrievalService.retrieve(decision, normalized, "tool", visible);
+            List<String> warnings = new ArrayList<>(retrieval.warnings());
+            if (retrieval.unavailable()) {
+                return new ProcessToolOutcome(List.of(), retrieval.rehitIds(), List.of(), "流程知识检索服务暂不可用",
+                        warnings);
+            }
+            List<ProcessKnowledge> documents = new ArrayList<>();
+            List<Long> rehit = new ArrayList<>(retrieval.rehitIds());
+            List<Long> invalid = new ArrayList<>();
+            List<ProcessRetrievedCandidate> passed = retrieval.passed();
+            if (!passed.isEmpty()) {
+                List<Long> passedIds = passed.stream().map(ProcessRetrievedCandidate::id).toList();
+                List<AiProcessKnowledge> rows = mapper.selectAnyByIds(passedIds);
+                Map<Long, AiProcessKnowledge> byId = new LinkedHashMap<>();
+                for (AiProcessKnowledge row : rows) {
+                    if (row != null && row.getId() != null) {
+                        byId.put(row.getId(), row);
+                    }
+                }
+                for (ProcessRetrievedCandidate candidate : passed) {
+                    AiProcessKnowledge row = byId.get(candidate.id());
+                    if (row == null || row.getStatus() == null || row.getStatus() != 1
+                            || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())
+                            || !Objects.equals(row.getVersion(), candidate.version())) {
+                        warnings.add("流程候选未通过 MySQL 状态或版本核实：" + candidate.id());
+                        invalid.add(candidate.id());
+                        continue;
+                    }
+                    Integer shown = visible.get(row.getId());
+                    if (shown != null && shown == row.getVersion()) {
+                        rehit.add(row.getId());
+                        continue;
+                    }
+                    documents.add(ProcessContextState.fromEntity(row));
+                }
+            }
+            return new ProcessToolOutcome(documents, rehit, invalid, null, warnings);
+        } catch (RuntimeException error) {
+            log.warn("流程知识工具检索异常 errorType={}", error.getClass().getSimpleName());
+            return new ProcessToolOutcome(List.of(), List.of(), List.of(), "流程知识检索异常", List.of());
+        }
+    }
+
+    private ProcessToolOutcome queryByIds(List<Long> ids, Map<Long, Integer> visible) {
+        List<AiProcessKnowledge> rows = mapper.selectAnyByIds(ids);
+        Map<Long, AiProcessKnowledge> byId = new LinkedHashMap<>();
+        for (AiProcessKnowledge row : rows) {
+            if (row != null && row.getId() != null) {
+                byId.put(row.getId(), row);
+            }
+        }
+        List<ProcessKnowledge> documents = new ArrayList<>();
+        List<Long> rehit = new ArrayList<>();
+        List<Long> invalid = new ArrayList<>();
+        for (Long id : ids) {
+            AiProcessKnowledge row = byId.get(id);
+            if (row == null || row.getStatus() == null || row.getStatus() != 1
+                    || row.getVersion() == null || row.getVersion() < 1) {
+                invalid.add(id);
+                continue;
+            }
+            Integer shown = visible.get(id);
+            if (shown != null && shown == row.getVersion()) {
+                rehit.add(id);
+                continue;
+            }
+            documents.add(ProcessContextState.fromEntity(row));
+        }
+        return new ProcessToolOutcome(documents, rehit, invalid, null, List.of());
+    }
+
+    private List<Long> cleanIds(List<Long> knowledgeIds) {
+        if (knowledgeIds == null || knowledgeIds.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> result = new LinkedHashSet<>();
+        for (Long id : knowledgeIds) {
+            if (id != null && id > 0) {
+                result.add(id);
+            }
+            if (result.size() >= 20) {
+                break;
+            }
+        }
+        return List.copyOf(result);
+    }
+
     /** 恢复运行或人工确认继续时只复核会话已有流程知识，不重新判断或检索。 */
     public ProcessTurnResult revalidateOnly(Object existingRaw) {
         long started = System.nanoTime();

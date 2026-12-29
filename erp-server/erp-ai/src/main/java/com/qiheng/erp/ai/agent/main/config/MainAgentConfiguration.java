@@ -123,6 +123,8 @@ public class MainAgentConfiguration {
     private ReadDomainKnowledgeTool domainReadTool;
     @Autowired(required = false)
     private com.qiheng.erp.ai.agent.knowledge.tool.SearchMetricKnowledgeTool metricSearchTool;
+    @Autowired(required = false)
+    private com.qiheng.erp.ai.agent.knowledge.tool.SearchProcessKnowledgeTool processSearchTool;
 
     /**
      * 不挂载技能注册表的兼容入口，供测试和内部构造使用。
@@ -209,6 +211,9 @@ public class MainAgentConfiguration {
         }
         if (metricSearchTool != null) {
             tools.add(metricSearchTool);
+        }
+        if (processSearchTool != null) {
+            tools.add(processSearchTool);
         }
         var hooks = new ArrayList<Hook>();
         hooks.add(new MetricStateHook());

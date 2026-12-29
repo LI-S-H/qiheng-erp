@@ -11,7 +11,7 @@
 | P4 | 六、八 | `ai_process_knowledge` 单表；独立 ES 索引别名 `ai_process_knowledge`/物理 `ai_process_knowledge_v1`；仅 description 向量化（1024维、batch 8）；增删改/停启用/重试/旧版本竞争/对账/重建与别名切换 | 单测、隔离真实 MySQL+ES 集成测试（p4-report.md、p4-process-sync-it.log） | 已完成 |
 | P5 | 九、十 | 复用 2B 模型与第九节提示词；严格 JSON；历史最多2轮/1500 Token 降级；五路召回（双BM25、双向量、名称精确）；权重与 k=60 加权 RRF；无独立模型评分；方向混淆控制 | 改写/检索/业务单测 14 项、p5-full-test.log；真实模型用例与对照实验归 P10 | 已完成（真实模型/对照实验归 P10） |
 | P6 | 十一、15 | `processContext` State；仅主智能体注入；Renderer 模板；ProcessStateHook/Interceptor；压缩预算计入；ProcessKnowledgeRuntime；Trace PROCESS_RETRIEVAL/PROCESS_INJECTION | 单测 15 项、ProcessKnowledgeRedisIT 真实 Redis 恢复（p6-report.md、p6-redis-it.log）、p6-full-test.log | 已完成 |
-| P7 | 十二、8、13 | `search_process_knowledge` 仅主智能体；只读、按可见版本过滤、统一四状态、6000 Token 正文预算、支持按 ID 补读；不维护第二个 Map | 单测、集成测试 | 待实施 |
+| P7 | 十二、8、13 | `search_process_knowledge` 仅主智能体；只读、按可见版本过滤、统一四状态、6000 Token 正文预算、支持按 ID 补读；不维护第二个 Map | 单测 7 项（p7-report.md）、p7-full-test.log；流程未在分析/SQL/报告注册或注入 | 已完成 |
 | P8 | 十三、16.4 | 工具绑定 process+operation；权限/人工确认之后写入之前确定性门禁；缺失不执行、补规则进 `processContext` 或预算满时受控临时记录；ToolResponse 包装 `NEED_PREREQUISITE_KNOWLEDGE`；版本变化、MySQL/ES 异常、权限不足、人工拒绝、幂等、确认恢复、采购直写、退货方向、批量调用、有限补漏；普通搜索结果不放行 | 单测、隔离 MySQL/ES/Redis 集成、真实调用链验证 | 待实施 |
 | P9 | 七、十四、交接提示词 4/9 | 按真实 Controller/Service/枚举/校验/测试编写流程与操作文档；校验 Mermaid 可解析；核对业务工具范围；在获准范围初始化数据且不覆盖其他开发数据 | 文档清单、Mermaid 解析测试、隔离/开发库核对、种子脚本 | 待实施 |
 | P10 | 十五、十六、交接提示词 8 | 综合测试、回归、真实环境端到端；对照实验 A-F 与指标统计；独立审核与复审；证据目录与最终报告（实现位置、命令与数据、提交、遗留风险、未验证项、回滚方式） | `docs/testing/evidence/2026-12-30-process-knowledge-v1/` | 待实施 |

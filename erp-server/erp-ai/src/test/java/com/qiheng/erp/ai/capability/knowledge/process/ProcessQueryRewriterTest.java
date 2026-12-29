@@ -78,6 +78,8 @@ class ProcessQueryRewriterTest {
             assertThat(decision.operationNames()).containsExactly("修改采购订单");
             assertThat(decision.degraded()).isFalse();
             assertThat(ProcessQueryPrompt.SYSTEM_PROMPT).contains("不得将销售退货擅自改为采购退货", "只输出合法 JSON");
+            assertThat(ProcessQueryPrompt.snapshotSha256())
+                    .isEqualTo("9f4311557182a4b155fb40fac1f3ecb27d88ab1115d926bb13466cad8fd56a56");
             assertThat(requests).hasSize(1);
             JsonNode request = requests.getFirst();
             assertThat(request.get("system").asText()).isEqualTo(ProcessQueryPrompt.SYSTEM_PROMPT);

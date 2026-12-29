@@ -117,9 +117,13 @@ class ProcessKnowledgeGuardTest {
         assertThat(runtime.contextMap()).containsOnlyKeys(1L);
         assertThat(runtime.guardTemp("cancel_purchase_order", ProcessKnowledgeGuard.businessKey(args))).isNotNull();
 
-        // 同一任务同一参数同一版本：使用临时记录放行一次并清理
+        // 同一任务同一参数同一版本：预检/确认阶段使用临时记录放行，直到执行成功后显式消费才清理
         var retry = guard.check("cancel_purchase_order", args, runtime, "run-1");
         assertThat(retry.allowed()).isTrue();
+        assertThat(runtime.guardTemp("cancel_purchase_order", ProcessKnowledgeGuard.businessKey(args))).isNotNull();
+        // 人工确认再次校验仍可放行，避免预算满时确认阶段丢失凭证导致循环
+        assertThat(guard.check("cancel_purchase_order", args, runtime, "run-1").allowed()).isTrue();
+        guard.consumeTemp(runtime, "cancel_purchase_order", args);
         assertThat(runtime.guardTemp("cancel_purchase_order", ProcessKnowledgeGuard.businessKey(args))).isNull();
 
         // 任务变化后临时记录无效

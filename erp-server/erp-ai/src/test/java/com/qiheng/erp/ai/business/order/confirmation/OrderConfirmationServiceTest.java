@@ -164,11 +164,11 @@ class OrderConfirmationServiceTest {
         ToolResponseMessage response = (ToolResponseMessage) ((List<?>) state.getValue().get("messages"))
                 .getFirst();
         assertThat(response.getResponses().getFirst().responseData())
-                .contains("NEED_PREREQUISITE_KNOWLEDGE").contains("新版审批规则")
-                .doesNotContain("用户同意提交");
+                .contains("用户同意提交", "本次业务操作已由人工确认并完成", "新版审批规则")
+                .doesNotContain("尚未执行");
         assertThat(state.getValue()).containsKey(
                 com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY);
-        verify(fixture.store(), org.mockito.Mockito.never()).append(any(AiMessage.class));
+        verify(fixture.store()).append(any(AiMessage.class));
     }
 
     @Test

@@ -61,9 +61,10 @@ class ProcessKnowledgeToolSearchTest {
 
         var outcome = service.searchForTool("采购订单怎么取消", null, null, null, Map.of(1L, 2));
         assertThat(outcome.error()).isNull();
-        assertThat(outcome.documents()).extracting(ProcessKnowledge::id).containsExactly(2L);
+        assertThat(outcome.documents()).extracting(ProcessKnowledge::id).containsExactly(2L, 3L);
+        assertThat(outcome.documents().get(1).version()).isEqualTo(2);
         assertThat(outcome.rehitIds()).containsExactly(4L, 1L);
-        assertThat(outcome.invalidIds()).containsExactly(3L);
+        assertThat(outcome.invalidIds()).isEmpty();
     }
 
     @Test

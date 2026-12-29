@@ -197,6 +197,9 @@ class ProcessGuardIT {
             assertThat(restoredRuntime.guardTempStateMap()).isNotEmpty();
             var allowed = smallGuard.check("prepare_purchase_order_draft", createArgs, restoredRuntime, "run-real");
             assertThat(allowed.allowed()).isTrue();
+            // 预检/确认阶段保留临时凭证，真正执行成功后消费清理
+            assertThat(restoredRuntime.guardTempStateMap()).isNotEmpty();
+            smallGuard.consumeTemp(restoredRuntime, "prepare_purchase_order_draft", createArgs);
             assertThat(restoredRuntime.guardTempStateMap()).isEmpty();
         } finally {
             redis.shutdown();

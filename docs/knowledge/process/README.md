@@ -22,7 +22,7 @@
 
 ## 校验与导入
 
-- 文档结构与 Mermaid 状态机校验：`ProcessKnowledgeDocumentsTest`（核对状态集合与真实枚举一致、声明状态与转换端点一致、必填章节完整、门禁写工具流程/操作齐全）。
+- 文档结构与 Mermaid 状态机校验：`ProcessKnowledgeDocumentsTest`（读取真实枚举源码核对状态集合、校验 Mermaid 状态机声明状态与转换端点一致、必填章节完整、门禁写工具流程/操作齐全；当前为仓库内自定义语法校验，未引入外部 Mermaid CLI 解析器）。
 - 隔离环境种子导入验证：`ProcessKnowledgeSeedIT` 在随机隔离 MySQL 库 + 随机 ES 索引 + 真实 Ollama embedding 中导入全部文档并校验对账与幂等；需环境变量 `ERP_PROCESS_REAL_IT=true`、`ERP_PROCESS_IT_URL/USERNAME/PASSWORD`、`ERP_SEARCH_ES_PASSWORD`，命令：
 
 ```powershell
@@ -30,7 +30,7 @@ cd erp-server
 mvn -q -pl erp-ai -am "-Dtest=ProcessKnowledgeSeedIT" "-Dsurefire.failIfNoSpecifiedTests=false" test
 ```
 
-- 开发库/ES 正式初始化需在获得明确授权后，通过 `ProcessDocumentService.importDocument` 按本目录文档导入；当前未修改开发主库或主索引，未覆盖任何已有数据。
+- 开发库/ES 正式初始化需在获得明确授权后，通过受控种子入口或 `ProcessDocumentService.importDocument` 按本目录文档导入：设置 `erp.ai.process-knowledge.seed.enabled=true`（可选 `erp.ai.process-knowledge.seed.directory=docs/knowledge/process`）启动应用时由 `ProcessKnowledgeSeedRunner` 幂等导入并写 MySQL/ES 投影；默认关闭，不自动扫描或修改数据。导入前应备份 `ai_process_knowledge` 表与 `ai_process_knowledge` ES 别名对应索引，失败/回滚可停用开关并使用原索引/备份恢复。当前未修改开发主库或主索引，未覆盖任何已有数据。
 
 ## 智能体能力边界
 

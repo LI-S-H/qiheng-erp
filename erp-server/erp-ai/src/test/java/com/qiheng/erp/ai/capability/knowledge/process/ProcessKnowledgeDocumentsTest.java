@@ -2,6 +2,7 @@ package com.qiheng.erp.ai.capability.knowledge.process;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -21,18 +22,42 @@ class ProcessKnowledgeDocumentsTest {
     private static final Pattern TRANSITION = Pattern.compile(
             "^(\\[\\*\\]|[A-Za-z][A-Za-z0-9_]*)\\s*-->\\s*(\\[\\*\\]|[A-Za-z][A-Za-z0-9_]*)(\\s*:\\s*.+)?$");
 
-    private static final Map<String, Set<String>> EXPECTED_PROCESS_STATES = Map.of(
-            "PURCHASE_ORDER", Set.of("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_INBOUND", "INBOUND_DONE",
-                    "CANCELLED"),
-            "SALES_ORDER", Set.of("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_OUTBOUND", "OUTBOUND_DONE",
-                    "CANCELLED"),
-            "PURCHASE_RETURN", Set.of("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED",
-                    "CANCELLED"),
-            "SALES_RETURN", Set.of("DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_EXECUTED", "COMPLETED",
-                    "CANCELLED"),
-            "INBOUND", Set.of("DRAFT", "PENDING_CONFIRM", "CONFIRMED", "CANCELLED"),
-            "OUTBOUND", Set.of("DRAFT", "PENDING_CONFIRM", "CONFIRMED", "CANCELLED"),
-            "STOCK_ADJUST", Set.of("DRAFT", "PENDING_CONFIRM", "CONFIRMED", "CANCELLED"));
+    private static Map<String, Set<String>> expectedProcessStates() throws Exception {
+        Set<String> stockBill = enumNamesFromSource(Path.of("..", "erp-warehouse", "src", "main", "java",
+                "com", "qiheng", "erp", "warehouse", "domain", "stockbill", "enums", "StockBillStatus.java"));
+        Map<String, Set<String>> expected = new LinkedHashMap<>();
+        expected.put("PURCHASE_ORDER", enumNamesFromSource(Path.of("..", "erp-purchase", "src", "main", "java",
+                "com", "qiheng", "erp", "purchase", "domain", "purchaseorder", "enums", "PurchaseOrderStatus.java")));
+        expected.put("SALES_ORDER", enumNamesFromSource(Path.of("..", "erp-sales", "src", "main", "java",
+                "com", "qiheng", "erp", "sales", "domain", "salesorder", "enums", "SalesOrderStatus.java")));
+        Set<String> returnStates = enumNamesFromSource(Path.of("..", "erp-return", "src", "main", "java",
+                "com", "qiheng", "erp", "returnorder", "domain", "enums", "ReturnStatus.java"));
+        expected.put("PURCHASE_RETURN", returnStates);
+        expected.put("SALES_RETURN", returnStates);
+        expected.put("INBOUND", stockBill);
+        expected.put("OUTBOUND", stockBill);
+        expected.put("STOCK_ADJUST", stockBill);
+        return expected;
+    }
+
+    /** 直接读取真实枚举源码常量，避免测试硬编码与枚举漂移。 */
+    private static Set<String> enumNamesFromSource(Path file) throws IOException {
+        String source = java.nio.file.Files.readString(file).replaceAll("(?s)/\\*.*?\\*/", " ")
+                .replaceAll("//[^\\r\\n]*", " ");
+        int start = source.indexOf('{');
+        int semicolon = source.indexOf(';', start);
+        int close = source.lastIndexOf('}');
+        int end = semicolon > start ? semicolon : close;
+        String body = end > start ? source.substring(start + 1, end) : "";
+        Set<String> names = new LinkedHashSet<>();
+        for (String part : body.split(",")) {
+            String cleaned = part.replaceAll("@[A-Za-z0-9_]+(\\([^)]*\\))?", "").trim();
+            if (cleaned.matches("[A-Z][A-Z0-9_]*")) {
+                names.add(cleaned);
+            }
+        }
+        return names;
+    }
 
     @Test
     void documentsCoverProcessesOperationsToolsAndContainRequiredSections() throws Exception {
@@ -72,14 +97,15 @@ class ProcessKnowledgeDocumentsTest {
     @Test
     void processStateMachinesMatchRealEnumsAndParseAsStateDiagrams() throws Exception {
         List<ProcessKnowledgeDocLoader.Document> docs = ProcessKnowledgeDocLoader.load(DOCS);
+        Map<String, Set<String>> expectedStates = expectedProcessStates();
         for (var doc : docs) {
             if (!"PROCESS".equals(doc.knowledgeType())) {
                 continue;
             }
             Set<String> states = declaredStates(doc);
-            if (EXPECTED_PROCESS_STATES.containsKey(doc.processCode())) {
+            if (expectedStates.containsKey(doc.processCode())) {
                 assertThat(states).as(doc.file().toString())
-                        .containsExactlyInAnyOrderElementsOf(EXPECTED_PROCESS_STATES.get(doc.processCode()));
+                        .containsExactlyInAnyOrderElementsOf(expectedStates.get(doc.processCode()));
             }
         }
         // 采购/销售订单不存在独立驳回状态，退货以取消表达整单不通过

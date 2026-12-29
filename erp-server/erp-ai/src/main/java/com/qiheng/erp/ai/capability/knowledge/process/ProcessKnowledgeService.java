@@ -105,7 +105,13 @@ public final class ProcessKnowledgeService {
         for (ProcessKnowledge knowledge : load.added()) {
             merged.put(knowledge.id(), knowledge);
         }
-        merged.putAll(current);
+        for (Map.Entry<Long, ProcessKnowledge> entry : current.entrySet()) {
+            ProcessKnowledge present = merged.get(entry.getKey());
+            if (present == null || entry.getValue().version() > present.version()) {
+                // 并发复核窗口内以版本更高者为准，避免旧版本覆盖本轮刚取到的新版本。
+                merged.put(entry.getKey(), entry.getValue());
+            }
+        }
         List<Long> addedIds = load.added().stream().map(ProcessKnowledge::id).toList();
         ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval.trace(), addedIds,
                 retrieval.rehitIds(), load.invalidIds(), warnings, elapsed(started));
@@ -134,11 +140,19 @@ public final class ProcessKnowledgeService {
                 return queryByIds(ids, visible);
             }
             String normalized = query == null ? "" : query.strip();
-            if (normalized.isEmpty()) {
-                return new ProcessToolOutcome(List.of(), List.of(), List.of(), "缺少检索问题或知识 ID", List.of());
-            }
             List<String> processList = ProcessQueryDecision.cleanNames(processNames, 10, 64);
             List<String> operationList = ProcessQueryDecision.cleanNames(operationNames, 10, 64);
+            if (normalized.isEmpty() && (!processList.isEmpty() || !operationList.isEmpty())) {
+                // 允许只提供流程/操作名称触发精确检索，用名称拼接作为检索原文。
+                List<String> parts = new ArrayList<>();
+                parts.addAll(processList);
+                parts.addAll(operationList);
+                normalized = String.join(" ", parts);
+            }
+            if (normalized.isEmpty()) {
+                return new ProcessToolOutcome(List.of(), List.of(), List.of(), "缺少检索问题、流程/操作名称或知识 ID",
+                        List.of());
+            }
             ProcessQueryDecision decision;
             if (!processList.isEmpty() || !operationList.isEmpty()) {
                 decision = ProcessQueryDecision.retrieve(normalized, processList, operationList, false, null,
@@ -171,11 +185,14 @@ public final class ProcessKnowledgeService {
                 for (ProcessRetrievedCandidate candidate : passed) {
                     AiProcessKnowledge row = byId.get(candidate.id());
                     if (row == null || row.getStatus() == null || row.getStatus() != 1
-                            || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())
-                            || !Objects.equals(row.getVersion(), candidate.version())) {
-                        warnings.add("流程候选未通过 MySQL 状态或版本核实：" + candidate.id());
+                            || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())) {
+                        warnings.add("流程候选未通过 MySQL 状态核实：" + candidate.id());
                         invalid.add(candidate.id());
                         continue;
+                    }
+                    if (!Objects.equals(row.getVersion(), candidate.version())) {
+                        // ES 候选版本滞后时以 MySQL 当前权威版本为准，不误判为失效。
+                        warnings.add("流程候选版本已更新，使用 MySQL 权威版本：" + candidate.id());
                     }
                     Integer shown = visible.get(row.getId());
                     if (shown != null && shown == row.getVersion()) {
@@ -303,11 +320,14 @@ public final class ProcessKnowledgeService {
         for (ProcessRetrievedCandidate candidate : passed) {
             AiProcessKnowledge row = byId.get(candidate.id());
             if (row == null || row.getStatus() == null || row.getStatus() != 1
-                    || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())
-                    || !Objects.equals(row.getVersion(), candidate.version())) {
-                warnings.add("流程候选未通过 MySQL 状态或版本核实：" + candidate.id());
+                    || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())) {
+                warnings.add("流程候选未通过 MySQL 状态核实：" + candidate.id());
                 invalid.add(candidate.id());
                 continue;
+            }
+            if (!Objects.equals(row.getVersion(), candidate.version())) {
+                // 版本漂移不是失效：使用 MySQL 当前启用版本，避免误清省略记录或漏掉更新。
+                warnings.add("流程候选版本已更新，使用 MySQL 权威版本：" + candidate.id());
             }
             ProcessKnowledge knowledge = ProcessContextState.fromEntity(row);
             ProcessKnowledge existing = current.get(knowledge.id());

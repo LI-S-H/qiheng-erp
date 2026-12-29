@@ -7,6 +7,8 @@ import com.alibaba.cloud.ai.graph.checkpoint.savers.redis.RedisSaver;
 import com.alibaba.cloud.ai.graph.serializer.plain_text.jackson.SpringAIJacksonStateSerializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState;
+import com.qiheng.erp.ai.agent.knowledge.hook.KnowledgeOmissionStateHook;
 import com.qiheng.erp.ai.agent.knowledge.hook.ProcessStateHook;
 import com.qiheng.erp.ai.agent.knowledge.interceptor.ProcessKnowledgeInterceptor;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessContextState;
@@ -51,7 +53,7 @@ class ProcessKnowledgeRedisIT {
 
     private ReactAgent agent(ChatModel model, RedisSaver saver) {
         return ReactAgent.builder().name("process-redis-it").model(model).systemPrompt("你是启衡 ERP 主智能体。")
-                .hooks(new ProcessStateHook())
+                .hooks(new ProcessStateHook(), new KnowledgeOmissionStateHook())
                 .interceptors(new ProcessKnowledgeInterceptor(ProcessKnowledgeRuntime.AGENT_MAIN))
                 .saver(saver).releaseThread(false).build();
     }
@@ -82,8 +84,10 @@ class ProcessKnowledgeRedisIT {
                     3001L, knowledge(3001, "采购订单流程", "旧版采购订单流程", 1, 1),
                     3002L, knowledge(3002, "取消采购订单", "取消采购订单旧规则", 1, 1)), 10000, 2000,
                     List.of(), true, java.util.Set.of(3001L, 3002L), java.util.Set.of(), List.of());
+            var omission = KnowledgeOmissionState.empty().withPrompted(KnowledgeOmissionState.PROCESS, 3005, 3);
             agent(model, saver).stream("帮我取消采购订单", RunnableConfig.builder(config)
-                    .addMetadata(ProcessKnowledgeRuntime.METADATA_KEY, firstRuntime).build())
+                    .addMetadata(ProcessKnowledgeRuntime.METADATA_KEY, firstRuntime)
+                    .addMetadata(KnowledgeOmissionState.METADATA_KEY, omission).build())
                     .collectList().block(Duration.ofSeconds(20));
 
             var stored = saver.get(config).orElseThrow();
@@ -92,6 +96,9 @@ class ProcessKnowledgeRedisIT {
             assertThat(restoredFromRedis).containsOnlyKeys(3001L, 3002L);
             assertThat(restoredFromRedis.get(3001L).content()).isEqualTo("旧版采购订单流程");
             assertThat(prompts.getFirst()).contains("【ERP 操作流程知识】", "旧版采购订单流程", "取消采购订单旧规则");
+            var restoredOmission = KnowledgeOmissionState.read(
+                    stored.getState().get(KnowledgeOmissionState.STATE_KEY));
+            assertThat(restoredOmission.version(KnowledgeOmissionState.PROCESS, 3005)).hasValue(3);
 
             // 模拟进程重启：新 Redisson/Saver/Agent 读取同一 Redis 检查点
             var restartedSaver = RedisSaver.builder().redisson(redis)
@@ -112,6 +119,9 @@ class ProcessKnowledgeRedisIT {
                     mock(ProcessRetrievalService.class), MAPPER);
             var revalidated = service.revalidateOnly(persistedState);
             assertThat(revalidated.processContext()).containsOnlyKeys(3001L);
+            var restartedOmission = KnowledgeOmissionState.read(restartedSaver.get(config).orElseThrow()
+                    .getState().get(KnowledgeOmissionState.STATE_KEY));
+            assertThat(restartedOmission.version(KnowledgeOmissionState.PROCESS, 3005)).hasValue(3);
             assertThat(revalidated.processContext().get(3001L).version()).isEqualTo(2);
             assertThat(revalidated.processContext().get(3001L).content()).isEqualTo("更新后的采购订单流程");
 

@@ -28,7 +28,7 @@ description: "取消采购订单允许状态、入库事实限制、作废未确
 
 ## 操作前检查
 
-- 确认采购订单存在，用户具有 purchase:create 权限。
+- 确认采购订单存在，用户具有 purchase:create 权限（后端取消采购订单接口使用 purchase:create；智能体 cancel_purchase_order 工具权限校验要求 purchase:manage，实际执行仍以后端权限校验为准）。
 - 确认订单版本号与当前数据一致。
 - 检查订单是否已存在已确认的采购入库单（实际入库事实）。
 - 已审核订单检查并处理关联的未确认入库工作单。

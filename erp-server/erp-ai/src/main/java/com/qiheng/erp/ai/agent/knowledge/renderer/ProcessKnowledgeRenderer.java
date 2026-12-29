@@ -117,9 +117,8 @@ public final class ProcessKnowledgeRenderer {
                 omitted.addAll(remainingAfter);
                 break;
             }
+            // 单条过大无法放入时继续尝试后续更短的候选（方案 4.3）。
             omitted.add(item);
-            omitted.addAll(remainingAfter);
-            break;
         }
         String finalText = compose(HEADER, included, omitted, effectiveNotices, hints, false);
         int finalTokens = TokenEstimator.estimate(finalText);

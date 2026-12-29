@@ -112,4 +112,64 @@ class ProcessKnowledgeGuardGraphTest {
                 : prompts.get(1).getSystemMessage().getText();
         assertThat(secondSystem).contains("【ERP 操作流程知识】", "创建采购订单操作规则正文");
     }
+
+    @Test
+    void permissionDeniedCallIsNotReplacedByKnowledgeGuardResponse() throws Exception {
+        AiProcessKnowledgeMapper mapper = mock(AiProcessKnowledgeMapper.class);
+        when(mapper.selectEnabledRules("PURCHASE_ORDER", "CREATE")).thenReturn(List.of(
+                rule(3001, "PROCESS", "采购订单流程", 1, "采购订单完整流程规则"),
+                rule(3002, "OPERATION", "创建采购订单", 1, "创建采购订单操作规则正文")));
+        var properties = new AiProcessKnowledgeProperties(true, "ai_process_knowledge", null, null, null, null,
+                null, new AiProcessKnowledgeProperties.Context(10000, 2000, 6000), null);
+        var guard = new ProcessKnowledgeGuard(mapper, new ProcessOperationRegistry(null), properties);
+        com.qiheng.erp.security.service.LoginUserService users =
+                mock(com.qiheng.erp.security.service.LoginUserService.class);
+        var user = new com.qiheng.erp.security.domain.dto.LoginUser();
+        user.setPermissionCodes(List.of("ai:assistant:use"));
+        when(users.findByUserId(7L)).thenReturn(user);
+        var returnOrders = mock(com.qiheng.erp.returnorder.service.IReturnOrderService.class);
+        List<String> systems = new CopyOnWriteArrayList<>();
+        var turns = new AtomicInteger();
+        ChatModel model = mock(ChatModel.class);
+        when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            Prompt prompt = invocation.getArgument(0);
+            systems.add(prompt.getSystemMessage() == null ? "" : prompt.getSystemMessage().getText());
+            if (turns.getAndIncrement() == 0) {
+                var call = new AssistantMessage.ToolCall("call-p", "function", "cancel_purchase_order",
+                        "{\"request\":{\"orderId\":\"1001\"}}");
+                return reactor.core.publisher.Flux.just(new ChatResponse(List.of(new Generation(
+                        AssistantMessage.builder().content("准备取消").toolCalls(List.of(call)).build()))));
+            }
+            return reactor.core.publisher.Flux.just(new ChatResponse(List.of(new Generation(
+                    new AssistantMessage("无权限")))));
+        });
+        var runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN, Map.of(), 10000, 2000,
+                List.of(), true, java.util.Set.of(), java.util.Set.of(), List.of());
+        var agent = ReactAgent.builder().name("guard-permission-graph").model(model).systemPrompt("你是主智能体。")
+                .methodTools(new CancelTool())
+                .hooks(new ProcessStateHook(), new com.qiheng.erp.ai.agent.main.OrderToolPermissionHook(users,
+                                returnOrders),
+                        new ProcessKnowledgeGuardHook(guard, new com.fasterxml.jackson.databind.ObjectMapper(), null),
+                        HumanInTheLoopHook.builder().approvalOn("cancel_purchase_order", ToolConfig.builder().build())
+                                .build())
+                .saver(new MemorySaver()).releaseThread(false).build();
+        var config = RunnableConfig.builder().threadId("guard-permission:" + UUID.randomUUID())
+                .addMetadata(ProcessKnowledgeRuntime.METADATA_KEY, runtime)
+                .addMetadata(AgentToolContext.TRUSTED_CONTEXT, new AgentToolContext(7L, 9L, "2026-12-30"))
+                .addMetadata("runId", "run-permission").build();
+        agent.stream("取消采购订单", config).collectList().block(Duration.ofSeconds(30));
+
+        // 权限拒绝时门禁不应查询规则，也不能用 NEED_PREREQUISITE_KNOWLEDGE 覆盖权限提示
+        org.mockito.Mockito.verify(mapper, org.mockito.Mockito.never())
+                .selectEnabledRules(any(), any());
+        assertThat(runtime.contextMap()).isEmpty();
+        assertThat(systems).hasSize(2);
+    }
+
+    static class CancelTool {
+        @Tool(name = "cancel_purchase_order", description = "测试取消工具")
+        public String cancel() {
+            throw new AssertionError("不应执行");
+        }
+    }
 }

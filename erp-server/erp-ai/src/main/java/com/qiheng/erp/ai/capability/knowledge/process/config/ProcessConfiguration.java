@@ -3,6 +3,9 @@ package com.qiheng.erp.ai.capability.knowledge.process.config;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessDocumentService;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService;
 import com.qiheng.erp.ai.capability.knowledge.process.index.ProcessIndexService;
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiProcessKnowledgeProperties;
@@ -15,6 +18,7 @@ import com.qiheng.erp.search.domain.EmbeddingService;
 import com.qiheng.erp.search.domain.OllamaEmbeddingModel;
 import com.qiheng.erp.search.domain.SearchTermQueryService;
 import com.qiheng.erp.search.domain.SpringAiEmbeddingService;
+import com.qiheng.erp.search.domain.VectorSearchService;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -66,34 +70,30 @@ public class ProcessConfiguration {
     }
 
     @Bean
-    public com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter processQueryRewriter(
-            AiProcessKnowledgeProperties properties, ObjectMapper mapper) {
-        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter(properties, mapper);
+    public ProcessQueryRewriter processQueryRewriter(AiProcessKnowledgeProperties properties,
+                                                     ObjectMapper mapper) {
+        return new ProcessQueryRewriter(properties, mapper);
     }
 
     @Bean
-    public com.qiheng.erp.search.domain.VectorSearchService processVectorSearchService(
-            ElasticsearchClient client, SearchProperties searchProperties) {
-        return new com.qiheng.erp.search.domain.VectorSearchService(client, searchProperties);
+    public VectorSearchService processVectorSearchService(ElasticsearchClient client,
+                                                          SearchProperties searchProperties) {
+        return new VectorSearchService(client, searchProperties);
     }
 
     @Bean
-    public com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService processRetrievalService(
+    public ProcessRetrievalService processRetrievalService(
             AiProcessKnowledgeProperties properties, SearchService searchService,
-            @Qualifier("processVectorSearchService")
-            com.qiheng.erp.search.domain.VectorSearchService vectorSearchService,
+            @Qualifier("processVectorSearchService") VectorSearchService vectorSearchService,
             @Qualifier("processEmbeddingService") EmbeddingService embeddingService) {
-        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService(properties, searchService,
-                vectorSearchService, embeddingService);
+        return new ProcessRetrievalService(properties, searchService, vectorSearchService, embeddingService);
     }
 
     @Bean
-    public com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService processKnowledgeService(
+    public ProcessKnowledgeService processKnowledgeService(
             AiProcessKnowledgeProperties properties, AiProcessKnowledgeMapper mapper,
-            com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryRewriter rewriter,
-            com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalService retrievalService,
+            ProcessQueryRewriter rewriter, ProcessRetrievalService retrievalService,
             ObjectMapper objectMapper) {
-        return new com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService(properties, mapper,
-                rewriter, retrievalService, objectMapper);
+        return new ProcessKnowledgeService(properties, mapper, rewriter, retrievalService, objectMapper);
     }
 }

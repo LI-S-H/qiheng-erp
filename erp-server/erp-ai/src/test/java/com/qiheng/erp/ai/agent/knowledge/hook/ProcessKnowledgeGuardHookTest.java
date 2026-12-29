@@ -96,6 +96,56 @@ class ProcessKnowledgeGuardHookTest {
     }
 
     @Test
+    void degradedRuntimeDoesNotOverwriteHistoricalProcessContextState() throws Exception {
+        AiProcessKnowledgeMapper mapper = mock(AiProcessKnowledgeMapper.class);
+        when(mapper.selectEnabledRules("PURCHASE_ORDER", "CANCEL")).thenReturn(List.of(
+                rule(3001, "PROCESS", "采购订单流程", 1, "流程正文"),
+                rule(3005, "OPERATION", "取消采购订单", 2, "仅草稿可取消")));
+        var guard = new ProcessKnowledgeGuard(mapper, new ProcessOperationRegistry(null), PROPERTIES);
+        var hook = new ProcessKnowledgeGuardHook(guard, MAPPER, null);
+        var degraded = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN, Map.of(), 10000, 2000,
+                List.of("暂时无法核实会话中的操作流程知识"), false, java.util.Set.of(), java.util.Set.of(),
+                List.of());
+        Map<Long, Object> oldContext = Map.of(3001L, new com.qiheng.erp.ai.capability.knowledge.process.model
+                .ProcessKnowledge(3001L, "PROCESS", "PURCHASE_ORDER", "", "采购订单流程", List.of(), "说明",
+                "旧正文", 1, 1));
+        var state = new OverAllState(Map.of("messages", List.of(assistant(List.of(
+                call("c1", "cancel_purchase_order", "{\"orderId\":\"1001\"}"))))));
+        Map<String, Object> update = hook.afterModel(state, config(degraded)).join();
+        assertThat(update).containsKey("messages")
+                .doesNotContainKeys(ProcessKnowledgeRuntime.STATE_KEY, ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY);
+        assertThat(oldContext).containsKey(3001L);
+    }
+
+    @Test
+    void budgetFullTempRecordSurvivesHookPrecheckAndConsumesAfterExecution() throws Exception {
+        AiProcessKnowledgeMapper mapper = mock(AiProcessKnowledgeMapper.class);
+        when(mapper.selectEnabledRules("PURCHASE_ORDER", "CANCEL")).thenReturn(List.of(
+                rule(3001, "PROCESS", "采购订单流程", 1, "流程"),
+                rule(3005, "OPERATION", "取消采购订单", 1, "规则".repeat(400))));
+        var smallProperties = new AiProcessKnowledgeProperties(true, "ai_process_knowledge", null, null, null,
+                null, null, new AiProcessKnowledgeProperties.Context(100, 0, 6000), null);
+        var guard = new ProcessKnowledgeGuard(mapper, new ProcessOperationRegistry(null), smallProperties);
+        var hook = new ProcessKnowledgeGuardHook(guard, MAPPER, null);
+        var runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN, Map.of(), 100, 0,
+                List.of(), true, java.util.Set.of(), java.util.Set.of(), List.of());
+        var assistant = assistant(List.of(call("c1", "cancel_purchase_order", "{\"orderId\":\"1001\"}")));
+        Map<String, Object> first = hook.afterModel(stateWith(assistant), config(runtime)).join();
+        ToolResponseMessage response = (ToolResponseMessage) ((List<?>) first.get("messages")).getFirst();
+        assertThat(MAPPER.readTree(response.getResponses().getFirst().responseData()).get("status").asText())
+                .isEqualTo("NEED_PREREQUISITE_KNOWLEDGE");
+        // 模型重试：门禁放行，临时凭证保留供人工确认最终执行校验
+        Map<String, Object> second = hook.afterModel(stateWith(assistant), config(runtime)).join();
+        assertThat(second).doesNotContainKey("messages");
+        assertThat(runtime.guardTempStateMap()).isNotEmpty();
+        // 人工确认阶段再次校验仍放行；执行成功后消费清理
+        Map<String, Object> args = Map.of("orderId", "1001");
+        assertThat(guard.check("cancel_purchase_order", args, runtime, "run-1").allowed()).isTrue();
+        guard.consumeTemp(runtime, "cancel_purchase_order", args);
+        assertThat(runtime.guardTempStateMap()).isEmpty();
+    }
+
+    @Test
     void batchCallsAreAllNotExecutedWhenAnyCallNeedsPrerequisiteKnowledge() throws Exception {
         AiProcessKnowledgeMapper mapper = mock(AiProcessKnowledgeMapper.class);
         when(mapper.selectEnabledRules("PURCHASE_ORDER", "CANCEL")).thenReturn(List.of(

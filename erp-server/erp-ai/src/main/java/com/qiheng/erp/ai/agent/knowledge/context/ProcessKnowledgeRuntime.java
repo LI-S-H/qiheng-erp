@@ -35,7 +35,7 @@ public final class ProcessKnowledgeRuntime {
     private final boolean stateReplace;
     private final Set<Long> addedIds;
     private final Set<Long> rehitIds;
-    private final List<KnowledgeOmissionHint> promptOmitted;
+    private List<KnowledgeOmissionHint> promptOmitted;
     private final Map<Long, ProcessKnowledge> knowledge;
     private final Map<String, Map<String, Object>> guardTemp = new LinkedHashMap<>();
     private final Map<Long, Integer> toolShownVersions = new LinkedHashMap<>();
@@ -54,7 +54,7 @@ public final class ProcessKnowledgeRuntime {
         this.stateReplace = stateReplace;
         this.addedIds = addedIds == null ? Set.of() : Set.copyOf(addedIds);
         this.rehitIds = rehitIds == null ? Set.of() : Set.copyOf(rehitIds);
-        this.promptOmitted = promptOmitted == null ? List.of() : List.copyOf(promptOmitted);
+        this.promptOmitted = promptOmitted == null ? new ArrayList<>() : new ArrayList<>(promptOmitted);
     }
 
     public ProcessKnowledgeRuntime(String agentType, Map<Long, ProcessKnowledge> knowledge, int maxTokens) {
@@ -112,9 +112,9 @@ public final class ProcessKnowledgeRuntime {
         return Collections.unmodifiableMap(new LinkedHashMap<>(knowledge));
     }
 
-    /** StateHook 写入 State 的同一份权威 Map，门禁受控补规则后可被持久化。 */
+    /** 写入 State 的权威 Map 快照；门禁受控补规则后由 Hook 显式写回新快照。 */
     public synchronized Map<Long, ProcessKnowledge> stateContextMap() {
-        return knowledge;
+        return Collections.unmodifiableMap(new LinkedHashMap<>(knowledge));
     }
 
     /** 门禁受控补充/更新规则：仅允许替换为当前 MySQL 核实版本。 */
@@ -123,7 +123,22 @@ public final class ProcessKnowledgeRuntime {
             return;
         }
         knowledge.put(item.id(), item);
+        promptOmitted.removeIf(hint -> hint.id() == item.id());
         this.rendered = null;
+    }
+
+    /** 仅保留真正展示在提示区的省略记录；未出现在最终渲染文本中的提示不标记为已提示。 */
+    public synchronized void retainPromptOmitted(java.util.function.Predicate<KnowledgeOmissionHint> keep) {
+        List<KnowledgeOmissionHint> kept = new ArrayList<>();
+        for (KnowledgeOmissionHint hint : promptOmitted) {
+            if (keep.test(hint)) {
+                kept.add(hint);
+            }
+        }
+        if (kept.size() != promptOmitted.size()) {
+            promptOmitted = kept;
+            this.rendered = null;
+        }
     }
 
     /** 按方案 13.6 记录预算已满时本次任务已提供规则及版本。 */
@@ -153,6 +168,15 @@ public final class ProcessKnowledgeRuntime {
     public synchronized void cleanGuardTempForTool(String toolName, String businessKey) {
         String keep = tempKey(toolName, businessKey);
         guardTemp.keySet().removeIf(key -> key.startsWith(toolName + "|") && !key.equals(keep));
+    }
+
+    /** 任务结束/新运行开始时清理不属于当前运行标识的临时门禁记录。 */
+    public synchronized void cleanGuardTempExceptRunId(String runId) {
+        String current = runId == null ? "" : runId;
+        guardTemp.entrySet().removeIf(entry -> {
+            Object value = entry.getValue().get("runId");
+            return value == null || !current.equals(String.valueOf(value));
+        });
     }
 
     public synchronized Map<String, Map<String, Object>> guardTempStateMap() {
@@ -211,8 +235,8 @@ public final class ProcessKnowledgeRuntime {
         return rehitIds;
     }
 
-    public List<KnowledgeOmissionHint> promptOmitted() {
-        return promptOmitted;
+    public synchronized List<KnowledgeOmissionHint> promptOmitted() {
+        return List.copyOf(promptOmitted);
     }
 
     public int availableTokens() {
@@ -242,8 +266,9 @@ public final class ProcessKnowledgeRuntime {
             }
         }
         for (Map.Entry<Long, Integer> entry : toolShownVersions.entrySet()) {
-            ProcessKnowledge item = knowledge.get(entry.getKey());
-            visible.putIfAbsent(entry.getKey(), item == null ? entry.getValue() : item.version());
+            Integer renderedVersion = visible.get(entry.getKey());
+            visible.put(entry.getKey(), renderedVersion == null ? entry.getValue()
+                    : Math.max(renderedVersion, entry.getValue()));
         }
         return Collections.unmodifiableMap(visible);
     }

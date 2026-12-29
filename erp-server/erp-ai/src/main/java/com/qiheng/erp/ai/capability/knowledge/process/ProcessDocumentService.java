@@ -37,7 +37,8 @@ public final class ProcessDocumentService {
     private final AiProcessKnowledgeMapper mapper;
     private final ProcessIndexService indexService;
     private final MarkdownStructureParser markdown = new MarkdownStructureParser();
-    private final ConcurrentHashMap<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+    /** 导入、启停用与删除共享同一把文档级锁，避免业务键锁与 ID 锁不一致及锁表清理竞态。 */
+    private final ReentrantLock documentLock = new ReentrantLock();
 
     public ProcessDocumentService(AiProcessKnowledgeProperties properties, AiProcessKnowledgeMapper mapper,
                                   ProcessIndexService indexService) {
@@ -256,15 +257,11 @@ public final class ProcessDocumentService {
     }
 
     private <T> T withLock(String key, java.util.function.Supplier<T> action) {
-        ReentrantLock lock = locks.computeIfAbsent(key, ignored -> new ReentrantLock());
-        lock.lock();
+        documentLock.lock();
         try {
             return action.get();
         } finally {
-            lock.unlock();
-            if (!lock.hasQueuedThreads()) {
-                locks.remove(key, lock);
-            }
+            documentLock.unlock();
         }
     }
 

@@ -69,8 +69,14 @@ public final class ProcessIndexService {
         indexLock.writeLock().lock();
         try {
             if (indices.aliasExists(alias)) {
+                List<String> targets = indices.aliasIndices(alias);
+                if (targets.size() != 1) {
+                    return ProcessSyncReport.failed("initialize", null, null, null, null,
+                            "流程知识别名指向多个物理索引：" + alias, elapsed(started));
+                }
+                validateMapping(targets.getFirst());
                 return new ProcessSyncReport("initialize", null, null, null, null, true, true, 0, 0, List.of(),
-                        null, elapsed(started), indices.aliasIndices(alias));
+                        null, elapsed(started), targets);
             }
             if (indices.indexExists(alias)) {
                 return ProcessSyncReport.failed("initialize", null, null, null, null,
@@ -124,6 +130,9 @@ public final class ProcessIndexService {
         }
         if (!ProcessIndexSchema.MANAGED_BY.equals(mappings.at("/_meta/managed_by").asText())) {
             throw new IllegalStateException("索引缺少流程知识 managed_by 标记：" + index);
+        }
+        if (!properties.embedding().model().equals(mappings.at("/_meta/embedding_model").asText())) {
+            throw new IllegalStateException("索引 embedding_model 与当前配置不一致：" + index);
         }
     }
 
@@ -350,6 +359,12 @@ public final class ProcessIndexService {
                 indices.rotateAliases(alias, physical, current, alias + "_previous", previous);
             }
             indices.refresh(alias);
+            // 重建成功后将当前版本文档同步状态统一修正为 SUCCESS，避免原 FAILED/PENDING 继续被对账/重试误报。
+            for (AiProcessKnowledge document : all) {
+                if (document.getId() != null && document.getVersion() != null) {
+                    mapper.updateSyncStatus(document.getId(), document.getVersion(), "SUCCESS", null);
+                }
+            }
             return new ProcessSyncReport("rebuild", null, null, null, null, true, false, indexed, 0,
                     List.of(), null, elapsed(started), List.of(physical));
         } catch (RuntimeException error) {

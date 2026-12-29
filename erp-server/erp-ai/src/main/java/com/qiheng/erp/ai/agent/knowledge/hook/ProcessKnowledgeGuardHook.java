@@ -6,6 +6,7 @@ import com.alibaba.cloud.ai.graph.agent.hook.HookPosition;
 import com.alibaba.cloud.ai.graph.agent.hook.HookPositions;
 import com.alibaba.cloud.ai.graph.agent.hook.ModelHook;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState;
 import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult;
 import com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard;
@@ -72,8 +73,28 @@ public final class ProcessKnowledgeGuardHook extends ModelHook {
             }
         }
         Map<String, Object> update = new LinkedHashMap<>();
-        update.put(ProcessKnowledgeRuntime.STATE_KEY, runtime.stateContextMap());
-        update.put(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, runtime.guardTempStateMap());
+        // 复核失败/降级时禁止用空运行时覆盖历史 Checkpoint 的流程知识。
+        boolean persistState = runtime.stateReplace();
+        if (persistState) {
+            runtime.cleanGuardTempExceptRunId(runId);
+            update.put(ProcessKnowledgeRuntime.STATE_KEY, runtime.stateContextMap());
+            update.put(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, runtime.guardTempStateMap());
+        }
+        List<Long> admittedIds = results.values().stream()
+                .flatMap(result -> result.admittedRules().stream())
+                .map(com.qiheng.erp.ai.capability.knowledge.process.model.ProcessKnowledge::id).toList();
+        if (!admittedIds.isEmpty() && config != null) {
+            Object rawOmission = config.metadata(KnowledgeOmissionState.METADATA_KEY).orElse(null);
+            if (rawOmission instanceof KnowledgeOmissionState omission) {
+                KnowledgeOmissionState updated = omission;
+                for (Long id : admittedIds) {
+                    updated = updated.without(KnowledgeOmissionState.PROCESS, id);
+                }
+                if (!updated.isEmpty() || !omission.isEmpty()) {
+                    update.put(KnowledgeOmissionState.STATE_KEY, updated.asStateMap());
+                }
+            }
+        }
         if (anyBlocked) {
             List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
             for (AssistantMessage.ToolCall call : allCalls) {

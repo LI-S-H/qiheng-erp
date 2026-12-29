@@ -71,7 +71,8 @@ public final class ProcessKnowledgeAssembler {
             if (tokens <= policy.hardLimit()) {
                 break;
             }
-            if (!hints.isEmpty()) {
+            boolean hasBody = !accepted.isEmpty() || !existing.isEmpty();
+            if (!hints.isEmpty() && hasBody) {
                 KnowledgeOmissionHint removedHint = hints.removeLast();
                 omitted.remove(Long.valueOf(removedHint.id()));
                 continue;
@@ -84,6 +85,17 @@ public final class ProcessKnowledgeAssembler {
                 hints = hintsFor(omitted, merged, state);
                 continue;
             }
+            // 已有知识在 MySQL 复核刷新后正文变大也可能超出硬上限，此时同样不得留在权威 Map，
+            // 转为省略提示并记录版本，保证 State 中的知识均可渲染或已提示。
+            List<Long> existingIds = new ArrayList<>(existing.keySet());
+            if (!existingIds.isEmpty()) {
+                Long removed = existingIds.getLast();
+                existing.remove(removed);
+                omitted.add(0, removed);
+                hints = hintsFor(omitted, merged, state);
+                continue;
+            }
+            // 没有正文可裁剪时由 Renderer 对提示做紧凑/短提示回退，保留 ID 时仍记录省略版本。
             break;
         }
         List<ProcessKnowledge> finalItems = ordered(existing, accepted);
@@ -98,29 +110,44 @@ public final class ProcessKnowledgeAssembler {
         for (Long invalid : result.invalidIds()) {
             updated = updated.without(KnowledgeOmissionState.PROCESS, invalid);
         }
-        List<KnowledgeOmissionHint> shownHints = new ArrayList<>();
+        List<KnowledgeOmissionHint> candidateHints = new ArrayList<>();
         for (KnowledgeOmissionHint hint : hints) {
-            if (!merged.containsKey(hint.id())) {
-                continue;
+            if (merged.containsKey(hint.id())) {
+                candidateHints.add(hint);
             }
-            shownHints.add(hint);
-            updated = updated.withPrompted(KnowledgeOmissionState.PROCESS, hint.id(), hint.version());
         }
         ProcessKnowledgeRuntime runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN,
                 finalMap, result.maxTokens(), result.overflowTokens(), result.notices(), true,
-                new LinkedHashSet<>(accepted.keySet()), rehitIds(result),
-                shownHints);
+                new LinkedHashSet<>(accepted.keySet()), rehitIds(result), candidateHints);
+        // 只有最终渲染文本真正展示出来的补读提示才写入省略记录；回退为无 ID 短提示时不标记已提示。
+        String renderedText = runtime.rendered().text();
+        List<KnowledgeOmissionHint> shownHints = new ArrayList<>();
+        for (KnowledgeOmissionHint hint : candidateHints) {
+            if (renderedText.contains("ID " + hint.id()) || renderedText.contains(String.valueOf(hint.id()))) {
+                shownHints.add(hint);
+                updated = updated.withPrompted(KnowledgeOmissionState.PROCESS, hint.id(), hint.version());
+            }
+        }
+        if (shownHints.size() != candidateHints.size()) {
+            runtime.retainPromptOmitted(shownHints::contains);
+        }
         return new KnowledgeAdmissionOutcome<>(runtime, updated);
     }
 
-    /** 恢复运行或人工确认继续时只构建运行时，不执行新准入，也不更新省略记录。 */
+    /**
+     * 恢复运行或人工确认继续时复核已有知识：不执行新的检索候选准入，但仍确保刷新后的完整正文
+     * 不超过硬上限；超出时移出权威 Map 并形成省略提示，避免未渲染正文驻留 State。
+     */
     public KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> revalidate(ProcessTurnResult result,
                                                                          KnowledgeOmissionState currentState) {
         KnowledgeOmissionState state = currentState == null ? KnowledgeOmissionState.empty() : currentState;
         if (result == null) {
             return new KnowledgeAdmissionOutcome<>(null, state);
         }
-        return new KnowledgeAdmissionOutcome<>(ProcessKnowledgeRuntime.from(result), state);
+        if (!result.stateReplace()) {
+            return new KnowledgeAdmissionOutcome<>(ProcessKnowledgeRuntime.from(result), state);
+        }
+        return assemble(result, state);
     }
 
     private List<Long> candidateOrder(ProcessTurnResult result, Map<Long, ProcessKnowledge> existing,
@@ -147,7 +174,9 @@ public final class ProcessKnowledgeAssembler {
         List<ProcessKnowledge> ordered = new ArrayList<>();
         for (Map.Entry<Long, ProcessKnowledge> entry : existing.entrySet()) {
             if (entry.getValue() != null && seen.add(entry.getKey())) {
-                ordered.add(entry.getValue());
+                // 同一 ID 的新准入版本优先于 possible 并发旧版本。
+                ProcessKnowledge refreshed = accepted.get(entry.getKey());
+                ordered.add(refreshed != null ? refreshed : entry.getValue());
             }
         }
         for (Map.Entry<Long, ProcessKnowledge> entry : accepted.entrySet()) {

@@ -25,6 +25,8 @@ public final class ProcessStateHook extends AgentHook {
         if (runtime == null || !runtime.stateReplace()) {
             return CompletableFuture.completedFuture(Map.of());
         }
+        config.metadata("runId").map(String::valueOf)
+                .ifPresent(runtime::cleanGuardTempExceptRunId);
         Map<String, Object> update = new java.util.LinkedHashMap<>();
         update.put(ProcessKnowledgeRuntime.STATE_KEY, runtime.stateContextMap());
         update.put(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, runtime.guardTempStateMap());

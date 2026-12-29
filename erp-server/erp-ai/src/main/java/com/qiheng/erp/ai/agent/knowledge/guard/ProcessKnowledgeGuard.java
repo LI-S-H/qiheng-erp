@@ -53,6 +53,14 @@ public final class ProcessKnowledgeGuard {
         return registry.isWriteTool(toolName);
     }
 
+    /** 业务实际执行完成后清理预算已满时使用的临时规则凭证；拒绝/失败/新任务由任务切换自然失效。 */
+    public void consumeTemp(ProcessKnowledgeRuntime runtime, String toolName, Map<String, Object> arguments) {
+        if (runtime == null || !registry.isWriteTool(toolName)) {
+            return;
+        }
+        runtime.clearGuardTemp(toolName, businessKey(arguments));
+    }
+
     /**
      * 执行门禁检查。
      *
@@ -117,10 +125,13 @@ public final class ProcessKnowledgeGuard {
         for (ProcessKnowledge item : missingKnowledge) {
             trial.put(item.id(), item);
         }
-        int hardLimit = effective.maxTokens() + effective.overflowTokens();
-        int trialTokens = ProcessKnowledgeRenderer.render(new ArrayList<>(trial.values()), 1_000_000, 0, -1,
-                List.of(), List.of()).tokens();
-        if (trialTokens <= hardLimit) {
+        // 与正式渲染使用同一预算/宽限/提示语义，只有 Renderer 实际纳入正文的规则才受控写入 Map。
+        ProcessKnowledgeRenderer.Rendered trialRendered = ProcessKnowledgeRenderer.render(
+                new ArrayList<>(trial.values()), effective.maxTokens(), effective.overflowTokens(), -1,
+                effective.notices(), effective.promptOmitted());
+        boolean allRendered = missingKnowledge.stream()
+                .allMatch(item -> trialRendered.includedIds().contains(item.id()));
+        if (allRendered) {
             for (ProcessKnowledge item : missingKnowledge) {
                 effective.admitKnowledge(item);
             }
@@ -133,7 +144,8 @@ public final class ProcessKnowledgeGuard {
         int processVersion = processRule.getVersion() == null ? 0 : processRule.getVersion();
         int operationVersion = operationRule.getVersion() == null ? 0 : operationRule.getVersion();
         if (existing != null && sameTask(existing, runId, binding, processVersion, operationVersion)) {
-            effective.clearGuardTemp(toolName, businessKey);
+            // 预算已满时的临时凭证在真正执行成功前保留：预检放行后还要经过人工确认/实际写入前复核，
+            // 执行成功后由调用方 consumeTemp 清理，避免确认阶段丢失凭证导致重复补规则。
             return ProcessGuardResult.allowed(binding.processCode(), binding.operationCode());
         }
         int attempts = existing != null && sameRun(existing, runId) ? intValue(existing.get("attempts")) + 1 : 1;

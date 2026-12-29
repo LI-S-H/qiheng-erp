@@ -85,18 +85,20 @@ public final class ProcessOperationRegistry {
     }
 
     private String resolveReturnType(String operation, Map<String, Object> args) {
-        if (CREATE.equals(operation) || UPDATE.equals(operation)) {
-            String fromArgs = normalizeReturnType(args.get("returnType"));
-            if (fromArgs != null) {
-                return fromArgs;
-            }
-            if (UPDATE.equals(operation)) {
-                return lookupReturnType(text(args.get("returnOrderId")));
-            }
+        if (CREATE.equals(operation)) {
+            // 仅新建退货草稿允许按可信业务参数 returnType 选择流程。
+            return normalizeReturnType(args.get("returnType"));
+        }
+        // 修改、提交、取消只要存在退货单，一律以数据库既有退货单方向为准，禁止信任模型传入的 returnType。
+        String existingDirection = lookupReturnType(text(args.get("returnOrderId")));
+        if (existingDirection != null) {
+            return existingDirection;
+        }
+        if (UPDATE.equals(operation)) {
+            // 修改缺少可核实退货单时无法确定既有方向，按未知处理而非回退模型参数。
             return null;
         }
-        // 提交/取消使用已存在退货单的方向，禁止信任模型传入的 returnType。
-        return lookupReturnType(text(args.get("returnOrderId")));
+        return null;
     }
 
     private String lookupReturnType(String returnOrderId) {

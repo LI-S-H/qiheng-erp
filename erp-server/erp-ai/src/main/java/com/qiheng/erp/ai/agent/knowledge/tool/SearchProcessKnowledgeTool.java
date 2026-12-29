@@ -46,7 +46,8 @@ public final class SearchProcessKnowledgeTool {
             + "只返回当前上下文尚未展示或版本变化的知识，已在当前上下文存在时只提示无需重复查看；不重复返回已有正文。"
             + "本工具只读，不执行任何业务操作，不修改单据、订单状态或库存，也不判断实际订单是否满足执行条件。")
     public String search(
-            @ToolParam(description = "自然语言问题、流程名称或操作名称；至少提供 query 或 knowledgeIds 之一。"
+            @ToolParam(required = false, description = "自然语言问题、流程名称或操作名称；"
+                    + "至少提供 query、processNames/operationNames 或 knowledgeIds 之一。"
                     + "不要传入 userId、会话 ID、索引名、SQL 或评分") String query,
             @ToolParam(required = false, description = "可选：明确识别到的流程名称列表，用于精确召回") List<String> processNames,
             @ToolParam(required = false, description = "可选：明确识别到的操作名称列表，用于精确召回") List<String> operationNames,
@@ -61,8 +62,11 @@ public final class SearchProcessKnowledgeTool {
         }
         boolean hasQuery = query != null && !query.isBlank();
         List<Long> ids = knowledgeIds == null ? List.of() : knowledgeIds;
-        if (!hasQuery && ids.isEmpty()) {
-            return ProcessToolFormatter.errorPayload("query 与 knowledgeIds 不能同时为空", availableTokens(runtime));
+        boolean hasNames = processNames != null && processNames.stream().anyMatch(name -> name != null && !name.isBlank())
+                || operationNames != null && operationNames.stream().anyMatch(name -> name != null && !name.isBlank());
+        if (!hasQuery && ids.isEmpty() && !hasNames) {
+            return ProcessToolFormatter.errorPayload("query、流程/操作名称与 knowledgeIds 不能同时为空",
+                    availableTokens(runtime));
         }
         String normalized = hasQuery ? query.strip() : null;
         if (normalized != null && normalized.length() > MAX_QUERY_CHARS) {

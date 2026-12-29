@@ -438,18 +438,21 @@ public final class OrderConfirmationService {
                                                          PurchaseDraftConfirmRequest request) throws Exception {
         // 无效请求不代表采购执行失败，交给外层释放租约，保留待确认调用。
         PurchaseOrderCreateDto dto = toPurchaseCreateDto(request.params(), operationKey);
+        ProcessKnowledgeRuntime guardRuntime = null;
+        Map<String, Object> guardArgs = null;
         if (processGuard != null) {
-            ProcessKnowledgeRuntime runtime = processGuard.runtimeFromState(lease.checkpoint().getState(), mapper);
-            ProcessGuardResult guardResult = processGuard.check(PURCHASE_CREATE_TOOL, parseArguments(call.arguments()),
-                    runtime, runId);
+            guardArgs = parseArguments(call.arguments());
+            guardRuntime = processGuard.runtimeFromState(lease.checkpoint().getState(), mapper);
+            ProcessGuardResult guardResult = processGuard.check(PURCHASE_CREATE_TOOL, guardArgs, guardRuntime, runId);
             if (!guardResult.allowed()) {
                 writeToolResponse(lease.config(), lease.checkpoint(), call, guardResult.toToolResponseJson(),
-                        guardState(runtime));
+                        guardState(guardRuntime));
                 return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
                         OUTCOME_FAILED_REPORTED, CONFIRMATION_RESOLVED, false, null, null, null,
                         guardResult.message()), lease.startRun(), lease::release);
             }
-            persistGuardState(lease.config(), lease.checkpoint(), runtime);
+            // 预检阶段保留临时凭证，实际创建前再次校验通过并初始化/保留状态
+            persistGuardState(lease.config(), lease.checkpoint(), guardRuntime);
         }
         PurchaseOrderDetailVo detail;
         try {
@@ -483,6 +486,15 @@ public final class OrderConfirmationService {
             return purchaseResultUnknown(lease, runId, "采购单创建结果尚未确认，请重试确认或查询执行结果");
         }
         Map<String, Object> finalParams = finalParamsOfDetail(detail);
+        if (processGuard != null && guardRuntime != null) {
+            // 业务创建成功后才消费预算满时临时凭证，避免确认前丢失导致重复补规则。
+            processGuard.consumeTemp(guardRuntime, PURCHASE_CREATE_TOOL, guardArgs);
+            try {
+                persistGuardState(lease.config(), lease.checkpoint(), guardRuntime);
+            } catch (Exception error) {
+                log.warn("采购创建成功后清理流程门禁临时状态失败 conversationId={}", conversationId, error);
+            }
+        }
         try {
             writePurchaseCreatedResult(userId, conversationId, runId, lease.config(), lease.checkpoint(), call,
                     draft, String.valueOf(detail.getPurchaseOrderId()), detail.getPurchaseNo(), detail.getStatus(),
@@ -941,16 +953,24 @@ public final class OrderConfirmationService {
                     }
                     Map<String, Object> guardState = Map.of();
                     if (processGuard != null && executedAction) {
+                        Map<String, Object> callArgs = parseArguments(call.arguments());
                         ProcessKnowledgeRuntime runtime = processGuard.runtimeFromState(
                                 lockedCheckpoint.getState(), mapper);
-                        ProcessGuardResult guardResult = processGuard.check(call.name(),
-                                parseArguments(call.arguments()), runtime, resumedRunId);
+                        ProcessGuardResult guardResult = processGuard.check(call.name(), callArgs, runtime,
+                                resumedRunId);
                         if (!guardResult.allowed()) {
-                            // 人工确认恢复后重新核对规则版本；版本变化时不写入正常回执，要求模型重读规则。
-                            writeToolResponse(runConfig, lockedCheckpoint, call,
-                                    guardResult.toToolResponseJson(), guardState(runtime));
+                            // 前端已完成业务写入后人工确认恢复：规则版本变化时不能谎报“未执行”，
+                            // 保留真实回执并附带最新操作规则，要求模型在后续操作前重新阅读。
+                            String ruleText = guardResult.content() != null && !guardResult.content().isBlank()
+                                    ? guardResult.content() : guardResult.message();
+                            String combined = modelResult
+                                    + "\n\n本次业务操作已由人工确认并完成，但操作流程规则已更新或补充，"
+                                    + "请先阅读以下最新规则，再继续后续操作。\n" + ruleText;
+                            writeToolResponse(runConfig, lockedCheckpoint, call, combined, guardState(runtime));
+                            recordResult(userId, conversationId, resumedRunId, call, displayRecord);
                             return;
                         }
+                        processGuard.consumeTemp(runtime, call.name(), callArgs);
                         guardState = guardState(runtime);
                     }
                     writeToolResponse(runConfig, lockedCheckpoint, call, modelResult, guardState);

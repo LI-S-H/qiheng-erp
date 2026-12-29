@@ -184,7 +184,7 @@ class PurchaseDraftConfirmServiceTest {
         assertThat(outcome.response().outcome()).isEqualTo("CONFIRMED");
         verify(purchaseOrders).createDraftFromConfirmation(any());
         ArgumentCaptor<Map<String, Object>> states = ArgumentCaptor.forClass(Map.class);
-        verify(graph, org.mockito.Mockito.times(2)).updateState(any(RunnableConfig.class), states.capture());
+        verify(graph, org.mockito.Mockito.times(3)).updateState(any(RunnableConfig.class), states.capture());
         assertThat(states.getAllValues())
                 .anySatisfy(state -> assertThat(state).containsKey(
                         com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY));

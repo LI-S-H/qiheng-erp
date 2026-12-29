@@ -35,6 +35,20 @@ class KnowledgeModuleBoundaryTest {
                     .doesNotContain("ToolResponseMessage")
                     .doesNotContain("Checkpoint");
         }
+        // 所有知识业务能力（含流程层）都不得反向依赖智能体接入层或运行时对象。
+        Path capabilityRoot = MAIN.resolve("capability/knowledge");
+        try (var stream = Files.walk(capabilityRoot)) {
+            List<Path> files = stream.filter(path -> path.toString().endsWith(".java")).toList();
+            assertThat(files).isNotEmpty();
+            for (Path file : files) {
+                String source = Files.readString(file, StandardCharsets.UTF_8);
+                assertThat(source).as(file.toString())
+                        .doesNotContain("com.qiheng.erp.ai.agent.")
+                        .doesNotContain("org.springframework.ai.chat.messages")
+                        .doesNotMatch("(?s).*\\bimport\\s+[^;]*(ToolContext|OverAllState|ToolResponseMessage|Checkpoint)\\b.*")
+                        .doesNotMatch("(?s).*\\b(ToolContext|OverAllState|ToolResponseMessage|Checkpoint)\\s+[a-zA-Z_].*");
+            }
+        }
     }
 
     @Test

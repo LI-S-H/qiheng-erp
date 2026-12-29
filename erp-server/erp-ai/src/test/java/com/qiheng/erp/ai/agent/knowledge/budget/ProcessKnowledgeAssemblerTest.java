@@ -95,6 +95,17 @@ class ProcessKnowledgeAssemblerTest {
     }
 
     @Test
+    void refreshedExistingOverHardLimitIsRemovedAndPromptedInsteadOfStayingUnrendered() {
+        var hugeV2 = item(1, "采购订单流程", "规则".repeat(3000), 2);
+        var outcome = assembler.assemble(result(Map.of(1L, hugeV2), Map.of(1L, hugeV2), Set.of(), Set.of(),
+                true, 100, 0), KnowledgeOmissionState.empty());
+        assertThat(outcome.runtime().contextMap()).isEmpty();
+        assertThat(outcome.runtime().promptOmitted()).extracting(hint -> hint.id()).containsExactly(1L);
+        assertThat(outcome.omissionState().version(KnowledgeOmissionState.PROCESS, 1)).hasValue(2);
+        assertThat(outcome.runtime().rendered().text()).doesNotContain("规则规则规则");
+    }
+
+    @Test
     void cleansInvalidOmissionRefsAndKeepsMapOnRevalidate() {
         var existing = item(1, "已有流程", "正文", 1);
         var state = KnowledgeOmissionState.empty()
@@ -111,5 +122,11 @@ class ProcessKnowledgeAssemblerTest {
         assertThat(revalidated.runtime().stateReplace()).isFalse();
         assertThat(revalidated.runtime().rendered().text()).contains("暂时无法核实");
         assertThat(revalidated.omissionState()).isSameAs(outcome.omissionState());
+        // 恢复复核同样不让刷新后超硬上限的已有知识留在权威 Map
+        var oversized = assembler.revalidate(result(Map.of(1L, item(1, "已有流程", "规则".repeat(3000), 2)),
+                Map.of(1L, item(1, "已有流程", "规则".repeat(3000), 2)), Set.of(), Set.of(), true, 100, 0),
+                KnowledgeOmissionState.empty());
+        assertThat(oversized.runtime().contextMap()).isEmpty();
+        assertThat(oversized.runtime().promptOmitted()).hasSize(1);
     }
 }

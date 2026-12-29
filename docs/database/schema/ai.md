@@ -247,6 +247,37 @@
 - ``KEY `idx_ai_dataset_owner` (`user_id`,`conversation_id`,`dataset_id`)``
 - ``KEY `idx_ai_dataset_expires` (`expires_at`)``
 
+## `ai_metric`
+
+表用途：AI 指标知识目录（权威口径，MySQL 为来源，Elasticsearch 为派生检索索引）
+
+| 字段 | 类型 | 允许 NULL | 默认值 / 自动生成 | 字段说明 |
+|---|---|---|---|---|
+| `id` | `bigint` | 否 | — | 指标稳定主键 ID |
+| `name` | `varchar(128)` | 否 | — | 指标标准名称 |
+| `aliases` | `json` | 否 | — | 别名列表 JSON 数组 |
+| `keywords` | `json` | 否 | — | 业务关键词列表 JSON 数组 |
+| `description` | `text` | 否 | — | 业务定义 |
+| `formula` | `text` | 否 | — | 计算公式 |
+| `dependencies` | `json` | 否 | — | 计算依赖 JSON 数组，每项只含 `name`、`tables`、`acquisition` |
+| `requirements` | `json` | 否 | — | 计算要求与限制 JSON 字符串数组 |
+| `unit` | `varchar(32)` | 否 | `''` | 指标单位 |
+| `module_code` | `varchar(64)` | 否 | — | 所属模块编码，对应权限模块 |
+| `status` | `tinyint` | 否 | `1` | 状态：1 启用，0 停用 |
+| `version` | `int` | 否 | `1` | 版本号，定义/状态/权限变化时递增 |
+| `deleted` | `tinyint` | 否 | `0` | 逻辑删除：0 正常，1 删除 |
+| `create_time` | `datetime` | 否 | `CURRENT_TIMESTAMP` | 创建时间 |
+| `update_time` | `datetime` | 否 | `CURRENT_TIMESTAMP` / `ON UPDATE CURRENT_TIMESTAMP` | 更新时间 |
+
+索引与约束：
+
+- ``PRIMARY KEY (`id`)``
+- ``KEY `idx_ai_metric_scope` (`module_code`,`status`,`deleted`)``
+
+初始数据由 [043_ai_metric_seed.sql](../sql/043_ai_metric_seed.sql) 维护；其中 1001 库存周转率因出库范围待业务确认，以 `status=0` 保存，不参与检索注入。ES 索引仅投影 `id`、`name`、`aliases`、`keywords`、`description`、`moduleCode`、`status`、`version`，索引 `_id` 为指标 ID 字符串。
+
+MySQL 为权威来源。指标定义、状态或权限变更时须递增 `version`，并由可信后台服务调用 `MetricIndexService.syncByIds`、`syncDisabled`、`syncDeleted` 或 `rebuildAll` 同步 ES；启动检查仅在别名缺失或为空索引时从 MySQL 全量重建。第一批不提供指标管理页面，后续管理入口应复用上述服务方法，失败项可通过 `retryFailed` 重试。
+
 ## `ai_message`
 
 表用途：AI经营助手消息表

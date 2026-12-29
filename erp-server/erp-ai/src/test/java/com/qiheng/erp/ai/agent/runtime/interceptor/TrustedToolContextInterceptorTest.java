@@ -87,4 +87,45 @@ class TrustedToolContextInterceptorTest {
             return ToolCallResponse.of("call-2", "query_sql_data", "ok");
         });
     }
+
+    @Test
+    void processKnowledgeRuntimeOnlyComesFromServerConfig() {
+        AgentToolContext trusted = new AgentToolContext(7L, 9L, "2026-12-30");
+        var runtime = new com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.AGENT_MAIN,
+                Map.of(), 10000);
+        RunnableConfig config = RunnableConfig.builder().threadId("with-process")
+                .addMetadata(AgentToolContext.TRUSTED_CONTEXT, trusted)
+                .addMetadata(com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.METADATA_KEY,
+                        runtime)
+                .build();
+        Map<String, Object> provided = new HashMap<>();
+        provided.put(com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.METADATA_KEY, "forged");
+        ToolCallRequest request = ToolCallRequest.builder()
+                .toolCallId("call-3").toolName("search_process_knowledge").arguments("{}")
+                .context(provided)
+                .executionContext(new ToolCallExecutionContext(config, new OverAllState()))
+                .build();
+        new TrustedToolContextInterceptor().interceptToolCall(request, intercepted -> {
+            assertThat(intercepted.getContext()
+                    .get(com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.METADATA_KEY))
+                    .isSameAs(runtime);
+            return ToolCallResponse.of("call-3", "search_process_knowledge", "ok");
+        });
+
+        RunnableConfig withoutProcess = RunnableConfig.builder().threadId("without-process")
+                .addMetadata(AgentToolContext.TRUSTED_CONTEXT, trusted).build();
+        Map<String, Object> forged = new HashMap<>();
+        forged.put(com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.METADATA_KEY, runtime);
+        ToolCallRequest request2 = ToolCallRequest.builder()
+                .toolCallId("call-4").toolName("search_process_knowledge").arguments("{}")
+                .context(forged)
+                .executionContext(new ToolCallExecutionContext(withoutProcess, new OverAllState()))
+                .build();
+        new TrustedToolContextInterceptor().interceptToolCall(request2, intercepted -> {
+            assertThat(intercepted.getContext()).doesNotContainKey(
+                    com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.METADATA_KEY);
+            return ToolCallResponse.of("call-4", "search_process_knowledge", "ok");
+        });
+    }
 }

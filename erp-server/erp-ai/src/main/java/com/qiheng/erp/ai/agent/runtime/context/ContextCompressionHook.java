@@ -24,6 +24,7 @@ import java.util.Optional;
 
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.shared.text.CompressionTranscript;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 /**
@@ -85,7 +86,8 @@ public final class ContextCompressionHook extends MessagesModelHook {
         }
         // 知识区不进入摘要，但仍占用模型上下文预算，触发阈值必须计入。
         int knowledgeTokens = MetricKnowledgeRuntime.tokensFromConfig(config)
-                + DomainKnowledgeRuntime.tokensFromConfig(config);
+                + DomainKnowledgeRuntime.tokensFromConfig(config)
+                + ProcessKnowledgeRuntime.tokensFromConfig(config);
         int before = TokenEstimator.estimate(messages) + knowledgeTokens;
         if (before < properties.maxTokensBeforeSummary()) {
             return unchanged();
@@ -117,6 +119,10 @@ public final class ContextCompressionHook extends MessagesModelHook {
         DomainKnowledgeRuntime domainRuntime = DomainKnowledgeRuntime.fromConfig(config);
         if (domainRuntime != null) {
             domainRuntime.clearToolShown();
+        }
+        ProcessKnowledgeRuntime processRuntime = ProcessKnowledgeRuntime.fromConfig(config);
+        if (processRuntime != null) {
+            processRuntime.clearToolShown();
         }
         int after = TokenEstimator.estimate(compressed) + knowledgeTokens;
         log.info("上下文压缩完成 beforeTokens={} afterTokens={} knowledgeTokens={} summarized={} kept={} "

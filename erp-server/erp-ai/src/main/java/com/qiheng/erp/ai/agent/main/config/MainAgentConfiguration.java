@@ -67,6 +67,9 @@ import com.qiheng.erp.ai.agent.knowledge.interceptor.DomainKnowledgeInterceptor;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.agent.knowledge.hook.DomainStateHook;
+import com.qiheng.erp.ai.agent.knowledge.hook.ProcessStateHook;
+import com.qiheng.erp.ai.agent.knowledge.interceptor.ProcessKnowledgeInterceptor;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.hook.KnowledgeOmissionStateHook;
 import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
 import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
@@ -210,6 +213,7 @@ public class MainAgentConfiguration {
         var hooks = new ArrayList<Hook>();
         hooks.add(new MetricStateHook());
         hooks.add(new DomainStateHook());
+        hooks.add(new ProcessStateHook());
         hooks.add(new KnowledgeOmissionStateHook());
         hooks.add(new MessageRecordingHook());
         // 测试直接构造配置时不注入压缩工厂，保持原有行为。
@@ -248,7 +252,8 @@ public class MainAgentConfiguration {
                         new ToolJsonInterceptor(new ObjectMapper(), publisher),
                         new BusinessGraphInterceptor(businessGraph),
                         new MetricKnowledgeInterceptor(MetricKnowledgeRuntime.AGENT_MAIN),
-                        new DomainKnowledgeInterceptor(DomainKnowledgeRuntime.AGENT_MAIN));
+                        new DomainKnowledgeInterceptor(DomainKnowledgeRuntime.AGENT_MAIN),
+                        new ProcessKnowledgeInterceptor(ProcessKnowledgeRuntime.AGENT_MAIN));
         if (skills != null) {
             builder.interceptors(new SkillIndexInterceptor(skills));
             builder.tools(ReadSkillTool.createReadSkillToolCallback(skills, ""));
@@ -312,10 +317,11 @@ public class MainAgentConfiguration {
                                              ExperienceTaskService experienceTasks,
                                              BizOperationReceiptStore operationReceipts,
                                              ObjectProvider<MetricKnowledgeService> metricKnowledge,
-                                             ObjectProvider<DomainKnowledgeService> domainKnowledge) {
+                                             ObjectProvider<DomainKnowledgeService> domainKnowledge,
+                                             ObjectProvider<com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService> processKnowledge) {
         return new MainAgentService(mainAgent, saver, conversations, users, locks, messages, mapper, traceMapper,
                 returnOrders, experienceTasks, operationReceipts, metricKnowledge.getIfAvailable(),
-                domainKnowledge.getIfAvailable());
+                domainKnowledge.getIfAvailable(), processKnowledge.getIfAvailable());
     }
 
     /**

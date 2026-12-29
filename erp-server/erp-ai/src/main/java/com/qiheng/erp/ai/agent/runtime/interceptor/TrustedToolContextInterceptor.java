@@ -9,6 +9,7 @@ import com.qiheng.erp.ai.agent.analysis.AnalysisTaskContext;
 import com.qiheng.erp.ai.capability.python.AnalysisResultTool;
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 
 import java.util.HashMap;
 
@@ -54,6 +55,10 @@ public final class TrustedToolContextInterceptor extends ToolInterceptor {
         context.remove(DomainKnowledgeRuntime.METADATA_KEY);
         request.getExecutionContext().orElseThrow().config().metadata(DomainKnowledgeRuntime.METADATA_KEY)
                 .ifPresent(value -> context.put(DomainKnowledgeRuntime.METADATA_KEY, value));
+        // 操作流程知识只由主智能体服务端运行元数据传递，分析/SQL/报告不注入。
+        context.remove(ProcessKnowledgeRuntime.METADATA_KEY);
+        request.getExecutionContext().orElseThrow().config().metadata(ProcessKnowledgeRuntime.METADATA_KEY)
+                .ifPresent(value -> context.put(ProcessKnowledgeRuntime.METADATA_KEY, value));
         // 框架复制构建器不会保留执行上下文，后续拦截器仍需读取恢复配置。
         return handler.call(ToolCallRequest.builder(request)
                 .context(context).executionContext(request.getExecutionContext().orElseThrow()).build());

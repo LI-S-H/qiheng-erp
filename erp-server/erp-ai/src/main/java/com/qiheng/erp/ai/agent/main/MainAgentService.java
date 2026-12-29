@@ -30,14 +30,19 @@ import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
 import com.qiheng.erp.ai.agent.knowledge.budget.DomainKnowledgeAssembler;
 import com.qiheng.erp.ai.agent.knowledge.budget.KnowledgeAdmissionOutcome;
 import com.qiheng.erp.ai.agent.knowledge.budget.MetricKnowledgeAssembler;
+import com.qiheng.erp.ai.agent.knowledge.budget.ProcessKnowledgeAssembler;
 import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeConversationHistory;
 import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState;
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainInjectionTrace;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessInjectionTrace;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnResult;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessTurnResult;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
 import com.qiheng.erp.ai.shared.agent.ConfirmationApplier;
 import com.qiheng.erp.ai.shared.agent.ConfirmationExpiredException;
@@ -103,8 +108,10 @@ public final class MainAgentService implements AgentRunResumePort {
     private final BizOperationReceiptStore operationReceipts;
     private final MetricKnowledgeService metricKnowledge;
     private final DomainKnowledgeService domainKnowledge;
+    private final ProcessKnowledgeService processKnowledge;
     private final MetricKnowledgeAssembler metricAssembler = new MetricKnowledgeAssembler();
     private final DomainKnowledgeAssembler domainAssembler = new DomainKnowledgeAssembler();
+    private final ProcessKnowledgeAssembler processAssembler = new ProcessKnowledgeAssembler();
     private final Map<String, RuntimeSnapshot> runs = new ConcurrentHashMap<>();
     private static final AtomicLong LOCK_OWNER = new AtomicLong(UUID.randomUUID().getMostSignificantBits());
 
@@ -254,6 +261,17 @@ public final class MainAgentService implements AgentRunResumePort {
                             ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
                             ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts,
                             MetricKnowledgeService metricKnowledge, DomainKnowledgeService domainKnowledge) {
+        this(agent, saver, conversations, users, locks, messageStore, mapper, traceMapper, returnOrders,
+                experienceTasks, operationReceipts, metricKnowledge, domainKnowledge, null);
+    }
+
+    /** 注入操作流程知识服务；仅主智能体准备/注入/复核流程知识，分析/SQL/报告不接入。 */
+    public MainAgentService(ReactAgent agent, RedisSaver saver, AiConversationMapper conversations, LoginUserService users,
+                            ConversationExecutionLock locks, ConversationMessageStore messageStore,
+                            ObjectMapper mapper, AiAgentTraceMapper traceMapper, IReturnOrderService returnOrders,
+                            ExperienceTaskService experienceTasks, BizOperationReceiptStore operationReceipts,
+                            MetricKnowledgeService metricKnowledge, DomainKnowledgeService domainKnowledge,
+                            ProcessKnowledgeService processKnowledge) {
         this.agent = agent;
         this.saver = saver;
         this.conversations = conversations;
@@ -267,6 +285,7 @@ public final class MainAgentService implements AgentRunResumePort {
         this.operationReceipts = operationReceipts;
         this.metricKnowledge = metricKnowledge;
         this.domainKnowledge = domainKnowledge;
+        this.processKnowledge = processKnowledge;
     }
 
     /**
@@ -390,6 +409,11 @@ public final class MainAgentService implements AgentRunResumePort {
                     if (domainTurn != null && domainTurn.trace() != null) {
                         traces.record("DOMAIN_RETRIEVAL", domainTurn.trace());
                     }
+                    ProcessTurnResult processTurn = prepareProcessTurn(userId, conversationId, input,
+                            checkpoint.orElse(null));
+                    if (processTurn != null && processTurn.trace() != null) {
+                        traces.record("PROCESS_RETRIEVAL", processTurn.trace());
+                    }
                     KnowledgeOmissionState omission = omissionStateOf(checkpoint.orElse(null));
                     KnowledgeAdmissionOutcome<MetricKnowledgeRuntime> metricOutcome =
                             metricAssembler.assemble(metricTurn, omission);
@@ -397,11 +421,14 @@ public final class MainAgentService implements AgentRunResumePort {
                     KnowledgeAdmissionOutcome<DomainKnowledgeRuntime> domainOutcome =
                             domainAssembler.assemble(domainTurn, omission);
                     omission = domainOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> processOutcome =
+                            processAssembler.assemble(processTurn, omission);
+                    omission = processOutcome.omissionState();
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     subscribeRun(config, recorder, runKey, runId, input, lock, owner, sink, false,
-                            metricOutcome.runtime(), domainOutcome.runtime(), omission);
+                            metricOutcome.runtime(), domainOutcome.runtime(), processOutcome.runtime(), omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -459,11 +486,14 @@ public final class MainAgentService implements AgentRunResumePort {
                     // 工具结果已经写入检查点，直接沿用原配置恢复，避免 withResume 注入的占位反馈被人工钩子拒绝。
                     MetricTurnResult metricTurn = revalidateMetricTurn(userId, checkpoint);
                     DomainTurnResult domainTurn = revalidateDomainTurn(userId, checkpoint);
+                    ProcessTurnResult processTurn = revalidateProcessTurn(userId, checkpoint);
                     KnowledgeOmissionState omission = omissionStateOf(checkpoint);
                     MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
                     DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
+                    ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
+                            .runtime();
                     subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false,
-                            metricRuntime, domainRuntime, omission);
+                            metricRuntime, domainRuntime, processRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -566,14 +596,17 @@ public final class MainAgentService implements AgentRunResumePort {
                     Checkpoint latest = saver.get(config).orElse(checkpoint);
                     MetricTurnResult metricTurn = revalidateMetricTurn(userId, latest);
                     DomainTurnResult domainTurn = revalidateDomainTurn(userId, latest);
+                    ProcessTurnResult processTurn = revalidateProcessTurn(userId, latest);
                     KnowledgeOmissionState omission = omissionStateOf(latest);
                     MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
                     DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
+                    ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
+                            .runtime();
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true,
-                            metricRuntime, domainRuntime, omission);
+                            metricRuntime, domainRuntime, processRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -703,6 +736,48 @@ public final class MainAgentService implements AgentRunResumePort {
                 List.of("暂时无法核实会话中的领域知识，本轮未使用历史知识。"), false, 512, 0, null);
     }
 
+    /** 新用户轮准备操作流程知识；异常时降级为不注入且不覆盖旧 checkpoint。 */
+    private ProcessTurnResult prepareProcessTurn(long userId, long conversationId, String input,
+                                                 Checkpoint checkpoint) {
+        if (processKnowledge == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(ProcessKnowledgeRuntime.STATE_KEY);
+            return processKnowledge.prepareTurn(input,
+                    KnowledgeConversationHistory.completedTurns(messagesOf(state), input), existing,
+                    "user_turn", false);
+        } catch (RuntimeException error) {
+            log.warn("操作流程知识准备异常，降级为不注入流程知识 conversationId={} errorType={}",
+                    conversationId, error.getClass().getSimpleName());
+            return unavailableProcessTurn();
+        }
+    }
+
+    /** 恢复运行/人工确认继续时只复核操作流程知识状态与版本，不重新判断或检索。 */
+    private ProcessTurnResult revalidateProcessTurn(long userId, Checkpoint checkpoint) {
+        if (processKnowledge == null) {
+            return null;
+        }
+        try {
+            Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
+                    ? Map.of() : checkpoint.getState();
+            Object existing = state.get(ProcessKnowledgeRuntime.STATE_KEY);
+            return processKnowledge.revalidateOnly(existing);
+        } catch (RuntimeException error) {
+            log.warn("操作流程知识恢复复核异常，暂停使用已有流程知识 errorType={}",
+                    error.getClass().getSimpleName());
+            return unavailableProcessTurn();
+        }
+    }
+
+    private ProcessTurnResult unavailableProcessTurn() {
+        return new ProcessTurnResult(Map.of(), Map.of(), java.util.Set.of(), java.util.Set.of(),
+                List.of("暂时无法核实会话中的操作流程知识，本轮未使用历史知识。"), false, 10000, 2000, null);
+    }
+
     private KnowledgeOmissionState omissionStateOf(Checkpoint checkpoint) {
         Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
                 ? Map.of() : checkpoint.getState();
@@ -773,7 +848,8 @@ public final class MainAgentService implements AgentRunResumePort {
     private void subscribeRun(RunnableConfig config, AgentRunRecorder recorder, String runKey, String runId,
                               Object input, RLock lock, long owner, FluxSink<NodeOutput> sink,
                               boolean retryStart, MetricKnowledgeRuntime metricRuntime,
-                              DomainKnowledgeRuntime domainRuntime, KnowledgeOmissionState omissionState)
+                              DomainKnowledgeRuntime domainRuntime, ProcessKnowledgeRuntime processRuntime,
+                              KnowledgeOmissionState omissionState)
             throws Exception {
         var events = new RuntimeEventForwarder(sink::next, runId);
         var runConfigBuilder = RunnableConfig.builder(config)
@@ -813,6 +889,9 @@ public final class MainAgentService implements AgentRunResumePort {
         }
         if (domainRuntime != null) {
             runConfigBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY, domainRuntime);
+        }
+        if (processRuntime != null) {
+            runConfigBuilder.addMetadata(ProcessKnowledgeRuntime.METADATA_KEY, processRuntime);
         }
         runConfigBuilder.addMetadata(KnowledgeOmissionState.METADATA_KEY,
                 omissionState == null ? KnowledgeOmissionState.empty() : omissionState);
@@ -864,6 +943,15 @@ public final class MainAgentService implements AgentRunResumePort {
                                         DomainInjectionTrace.from(runId, domainRuntime));
                             } catch (RuntimeException traceError) {
                                 log.warn("领域知识渲染轨迹记录失败 runId={} errorType={}", runId,
+                                        traceError.getClass().getSimpleName());
+                            }
+                        }
+                        if (processRuntime != null) {
+                            try {
+                                recorder.recordTrace("PROCESS_INJECTION",
+                                        ProcessInjectionTrace.from(runId, processRuntime));
+                            } catch (RuntimeException traceError) {
+                                log.warn("流程知识渲染轨迹记录失败 runId={} errorType={}", runId,
                                         traceError.getClass().getSimpleName());
                             }
                         }

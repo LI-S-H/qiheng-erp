@@ -59,13 +59,28 @@ public final class SearchDocumentService {
 
     /** 读取文档，不存在时返回 null。 */
     public <T> T getDocument(String index, String id, Class<T> type) {
+        return getDocument(index, id, type, true);
+    }
+
+    /** 读取文档并显式要求返回向量字段（ES 9 默认从 _source 排除 dense_vector）。 */
+    public <T> T getDocumentWithVectors(String index, String id, Class<T> type) {
+        return getDocument(index, id, type, false);
+    }
+
+    private <T> T getDocument(String index, String id, Class<T> type, boolean excludeVectors) {
         String target = SearchIndexNames.require(index);
         requireId(id);
         if (type == null) {
             throw new IllegalArgumentException("文档类型不能为空");
         }
         try {
-            GetResponse<T> response = client.get(g -> g.index(target).id(id), type);
+            GetResponse<T> response = client.get(g -> {
+                g.index(target).id(id);
+                if (!excludeVectors) {
+                    g.sourceExcludeVectors(false);
+                }
+                return g;
+            }, type);
             return response.found() ? response.source() : null;
         } catch (IOException | ElasticsearchException error) {
             throw new SearchException("文档读取失败 index=" + target + " id=" + id
@@ -75,10 +90,21 @@ public final class SearchDocumentService {
 
     /** 删除单个文档；文档不存在时返回 false。 */
     public boolean deleteDocument(String index, String id) {
+        return deleteDocument(index, id, null);
+    }
+
+    /** 带版本条件删除文档，拒绝旧版本同步任务删除新版本投影。 */
+    public boolean deleteDocument(String index, String id, Long version) {
         String target = SearchIndexNames.require(index);
         requireId(id);
         try {
-            DeleteResponse response = client.delete(d -> d.index(target).id(id));
+            DeleteResponse response = client.delete(d -> {
+                d.index(target).id(id);
+                if (version != null) {
+                    d.version(version).versionType(VersionType.ExternalGte);
+                }
+                return d;
+            });
             return response.result() != Result.NotFound;
         } catch (ElasticsearchException error) {
             if (error.status() == 404) {

@@ -333,3 +333,33 @@ MySQL 为权威来源。指标定义、状态或权限变更时须递增 `versio
 - ``UNIQUE KEY `uk_ai_report_call` (`conversation_id`,`request_id`,`tool_call_id`)``
 - ``UNIQUE KEY `uk_ai_report_title` (`conversation_id`,`request_id`,`title`)``
 - ``KEY `idx_ai_report_history` (`user_id`,`conversation_id`,`created_at`,`report_id`)``
+
+## `ai_process_knowledge`
+
+表用途：AI 操作流程知识文档（第三阶段，MySQL 权威来源，一行一份完整 PROCESS/OPERATION 文档，不切块）
+
+| 字段 | 类型 | 允许 NULL | 默认值 / 自动生成 | 字段说明 |
+|---|---|---|---|---|
+| `id` | `bigint` | 否 | AUTO_INCREMENT | 知识唯一标识 |
+| `knowledge_type` | `varchar(32)` | 否 | - | PROCESS / OPERATION |
+| `process_code` | `varchar(64)` | 否 | - | 流程内部编码 |
+| `operation_code` | `varchar(64)` | 否 | `''` | 操作编码，PROCESS 文档为空串 |
+| `name` | `varchar(128)` | 否 | - | 知识名称 |
+| `aliases` | `json` | 否 | - | 检索别名 JSON 数组 |
+| `description` | `text` | 否 | - | 检索描述及唯一向量化内容 |
+| `content` | `mediumtext` | 否 | - | 完整 Markdown 正文（含状态机） |
+| `version` | `int` | 否 | `1` | 内容或状态变化时递增 |
+| `status` | `tinyint` | 否 | `1` | 1 启用 / 0 停用 |
+| `sync_status` | `varchar(32)` | 否 | `PENDING` | PENDING / SUCCESS / FAILED |
+| `sync_error` | `varchar(1000)` | 是 | NULL | 同步失败摘要 |
+| `create_time` | `datetime(3)` | 否 | CURRENT_TIMESTAMP(3) | 创建时间 |
+| `update_time` | `datetime(3)` | 否 | CURRENT_TIMESTAMP(3) | 更新时间 |
+
+索引与约束：
+
+- `PRIMARY KEY (id)`
+- `UNIQUE KEY uk_process_business (process_code, operation_code)`
+- `KEY idx_process_sync (sync_status, update_time)`
+- `KEY idx_process_status (status, knowledge_type)`
+
+ES 独立索引别名 `ai_process_knowledge`，初始物理索引 `ai_process_knowledge_v1`；ES 仅存 id、knowledgeType、name、aliases、description、embedding（1024 维，仅 description 向量化）、version、status，不存完整 Markdown 正文。

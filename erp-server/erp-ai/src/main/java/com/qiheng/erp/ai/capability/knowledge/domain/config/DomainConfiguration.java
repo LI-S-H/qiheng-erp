@@ -27,6 +27,7 @@ import com.qiheng.erp.search.domain.SpringAiEmbeddingService;
 import com.qiheng.erp.search.domain.VectorSearchService;
 import org.redisson.api.RedissonClient;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -84,6 +85,7 @@ public class DomainConfiguration {
     public DomainRetrievalService domainRetrievalService(AiDomainKnowledgeProperties properties,
                                                          SearchService searchService,
                                                          VectorSearchService domainVectorSearchService,
+                                                         @Qualifier("domainEmbeddingService")
                                                          EmbeddingService domainEmbeddingService,
                                                          DomainRerankService domainRerankService) {
         return new DomainRetrievalService(properties, searchService, domainVectorSearchService,
@@ -97,7 +99,9 @@ public class DomainConfiguration {
                                                  SearchIndexService searchIndexService,
                                                  SearchDocumentService searchDocumentService,
                                                  SearchDocumentPatchService domainSearchDocumentPatchService,
+                                                 @Qualifier("domainSearchTermQueryService")
                                                  SearchTermQueryService domainSearchTermQueryService,
+                                                 @Qualifier("domainEmbeddingService")
                                                  EmbeddingService domainEmbeddingService,
                                                  ObjectMapper mapper) {
         return new DomainIndexService(properties, documentMapper, chunkMapper, searchIndexService,

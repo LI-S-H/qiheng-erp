@@ -186,6 +186,51 @@ erp:
       sync:
         pending-timeout-seconds: ${ERP_AI_DOMAIN_PENDING_TIMEOUT_SECONDS:300}
 
+    # 第三阶段操作流程知识层：MySQL 单文档表为权威，ES 仅投影 description/别名/描述检索。
+    process-knowledge:
+      enabled: ${ERP_AI_PROCESS_ENABLED:true}
+      index-name: ${ERP_AI_PROCESS_INDEX:ai_process_knowledge}
+      embedding:
+        model: ${ERP_AI_PROCESS_EMBEDDING_MODEL:${ERP_AI_DOMAIN_EMBEDDING_MODEL:qwen3-embedding:0.6b}}
+        dimensions: ${ERP_AI_PROCESS_EMBEDDING_DIMENSIONS:${ERP_AI_DOMAIN_EMBEDDING_DIMENSIONS:1024}}
+        batch-size: ${ERP_AI_PROCESS_EMBEDDING_BATCH_SIZE:${ERP_AI_DOMAIN_EMBEDDING_BATCH_SIZE:8}}
+        url: ${ERP_AI_PROCESS_OLLAMA_URL:${ERP_AI_DOMAIN_OLLAMA_URL:http://127.0.0.1:11434}}
+        timeout-ms: ${ERP_AI_PROCESS_EMBEDDING_TIMEOUT_MS:30000}
+      query:
+        history-turns: ${ERP_AI_PROCESS_QUERY_HISTORY_TURNS:2}
+        history-tokens: ${ERP_AI_PROCESS_QUERY_HISTORY_TOKENS:1500}
+      retrieval:
+        top-k-per-route: ${ERP_AI_PROCESS_RETRIEVAL_TOP_K:15}
+        num-candidates: ${ERP_AI_PROCESS_RETRIEVAL_NUM_CANDIDATES:100}
+        timeout-ms: ${ERP_AI_PROCESS_RETRIEVAL_TIMEOUT_MS:5000}
+        name-weight: ${ERP_AI_PROCESS_NAME_WEIGHT:5}
+        alias-weight: ${ERP_AI_PROCESS_ALIAS_WEIGHT:4}
+        description-weight: ${ERP_AI_PROCESS_DESCRIPTION_WEIGHT:2}
+      fusion:
+        k: ${ERP_AI_PROCESS_FUSION_K:60}
+        raw-bm25: ${ERP_AI_PROCESS_FUSION_RAW_BM25:1.0}
+        rewrite-bm25: ${ERP_AI_PROCESS_FUSION_REWRITE_BM25:1.0}
+        raw-vector: ${ERP_AI_PROCESS_FUSION_RAW_VECTOR:0.8}
+        rewrite-vector: ${ERP_AI_PROCESS_FUSION_REWRITE_VECTOR:0.8}
+        exact: ${ERP_AI_PROCESS_FUSION_EXACT:1.5}
+        min-vector-score: ${ERP_AI_PROCESS_FUSION_MIN_VECTOR_SCORE:0.45}
+        min-bm25-relative-score: ${ERP_AI_PROCESS_FUSION_MIN_BM25_RELATIVE_SCORE:0.25}
+      llm:
+        # 流程复用领域层同一本地 2B 配置；不写死本机专用模型，默认值可由用户环境变量继承。
+        model: ${ERP_AI_PROCESS_LLM_MODEL:${ERP_AI_DOMAIN_LLM_MODEL:${ERP_AI_METRIC_OLLAMA_MODEL:qwen3.5:2b-erp-10k}}}
+        context: ${ERP_AI_PROCESS_LLM_CONTEXT:${ERP_AI_DOMAIN_LLM_CONTEXT:10240}}
+        think: ${ERP_AI_PROCESS_LLM_THINK:${ERP_AI_DOMAIN_LLM_THINK:false}}
+        temperature: ${ERP_AI_PROCESS_LLM_TEMPERATURE:${ERP_AI_DOMAIN_LLM_TEMPERATURE:0}}
+        url: ${ERP_AI_PROCESS_LLM_URL:${ERP_AI_DOMAIN_LLM_URL:${ERP_AI_DOMAIN_OLLAMA_URL:http://127.0.0.1:11434}}}
+        timeout-ms: ${ERP_AI_PROCESS_LLM_TIMEOUT_MS:${ERP_AI_DOMAIN_LLM_TIMEOUT_MS:30000}}
+        num-predict: ${ERP_AI_PROCESS_LLM_NUM_PREDICT:${ERP_AI_DOMAIN_LLM_NUM_PREDICT:1024}}
+      context:
+        max-tokens: ${ERP_AI_PROCESS_CONTEXT_MAX_TOKENS:10000}
+        overflow-tokens: ${ERP_AI_PROCESS_CONTEXT_OVERFLOW_TOKENS:2000}
+        tool-max-tokens: ${ERP_AI_PROCESS_TOOL_MAX_TOKENS:6000}
+      sync:
+        pending-timeout-seconds: ${ERP_AI_PROCESS_PENDING_TIMEOUT_SECONDS:300}
+
     # 数据集是取数中间产物：按天过期，0 表示不自动过期。
     dataset:
       directory: ${ERP_AI_DATASET_DIRECTORY:./data/ai-datasets}
@@ -214,6 +259,7 @@ erp:
     allowed-indices:
       - ai_metric
       - ai_domain_knowledge
+      - ai_process_knowledge
     index-fields:
       ai_metric:
         - id
@@ -236,6 +282,17 @@ erp:
         - status
         - embeddingModel
         - embedding
+      ai_process_knowledge:
+        - id
+        - knowledgeType
+        - name
+        - name.keyword
+        - aliases
+        - aliases.keyword
+        - description
+        - embedding
+        - version
+        - status
     rerank:
       url: ${ERP_SEARCH_RERANK_URL:http://127.0.0.1:18087/v1/rerank}
       model: ${ERP_SEARCH_RERANK_MODEL:}

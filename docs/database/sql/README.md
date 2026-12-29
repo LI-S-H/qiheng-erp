@@ -14,3 +14,4 @@
 ## 历史结构导出
 
 `erp-schema-2026-11-21.sql`、`erp-schema-2026-11-22.sql` 和 `erp-system-data-2026-11-21.sql` 是当时的结构与系统数据快照，保留原始内容用于对照，**不代表当前结构**。当前空库结构以 [init/01-schema.sql](../init/01-schema.sql) 为准；已有库升级按上面的增量脚本和 [初始化说明](../init/README.md)处理。
+| `044_ai_process_knowledge.sql` | 新增操作流程知识文档表 `ai_process_knowledge`：一行一份完整 PROCESS/OPERATION 文档，`(process_code, operation_code)` 唯一，内容或状态变化递增 version 并标记 PENDING；不切块、不存向量。已有库执行前备份并确认不存在同名表。 |

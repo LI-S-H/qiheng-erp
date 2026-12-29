@@ -172,6 +172,35 @@ class OrderConfirmationServiceTest {
     }
 
     @Test
+    void confirmationResumeWhenGuardCannotProvideRulesKeepsCompletedReceiptWithoutContradiction() throws Exception {
+        var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
+        var runtime = new com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.AGENT_MAIN,
+                Map.of(), 10000, 2000, List.of(), false, java.util.Set.of(), java.util.Set.of(), List.of());
+        when(guard.runtimeFromState(any(), any())).thenReturn(runtime);
+        when(guard.check(eq("cancel_purchase_order"), any(), eq(runtime), eq("run-1")))
+                .thenReturn(com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult.need(
+                        "操作流程知识暂不可用，本次业务操作尚未执行，请稍后重试。", null, List.of(),
+                        "PURCHASE_ORDER", "CANCEL", false, List.of("规则目录不可用")));
+        Fixture fixture = fixture("cancel_purchase_order", HITL_NODE, guard);
+        PurchaseOrderActionReceipt receipt = new PurchaseOrderActionReceipt(
+                "cancelled", "7001", "PO001", "CANCELLED", null, null, "2026-12-02", null);
+
+        OrderConfirmationService.ResumedRun resumed = fixture.service()
+                .resolveActionForUser(1, 2, TOOL_CALL_ID, receipt);
+        invokeApplier(fixture, resumed);
+
+        ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
+        verify(fixture.graph()).updateState(any(RunnableConfig.class), state.capture());
+        ToolResponseMessage response = (ToolResponseMessage) ((List<?>) state.getValue().get("messages"))
+                .getFirst();
+        assertThat(response.getResponses().getFirst().responseData())
+                .contains("本次业务操作已由人工确认并完成", "无法核实或提供操作流程规则")
+                .doesNotContain("尚未执行");
+        verify(fixture.store()).append(any(AiMessage.class));
+    }
+
+    @Test
     void rejectedConfirmationSkipsGuardAndWritesNormalResult() throws Exception {
         var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
         Fixture fixture = fixture("prepare_sales_order_draft", HITL_NODE, guard);

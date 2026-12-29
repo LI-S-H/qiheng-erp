@@ -230,6 +230,10 @@ erp:
         tool-max-tokens: ${ERP_AI_PROCESS_TOOL_MAX_TOKENS:6000}
       sync:
         pending-timeout-seconds: ${ERP_AI_PROCESS_PENDING_TIMEOUT_SECONDS:300}
+      seed:
+        # 受控种子导入默认关闭，仅在明确授权初始化环境时显式开启
+        enabled: ${ERP_AI_PROCESS_SEED_ENABLED:false}
+        directory: ${ERP_AI_PROCESS_SEED_DIRECTORY:docs/knowledge/process}
 
     # 数据集是取数中间产物：按天过期，0 表示不自动过期。
     dataset:

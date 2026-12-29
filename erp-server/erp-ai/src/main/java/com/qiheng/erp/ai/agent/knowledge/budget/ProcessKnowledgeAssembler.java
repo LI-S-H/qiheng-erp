@@ -64,44 +64,48 @@ public final class ProcessKnowledgeAssembler {
             }
             omitted.add(id);
         }
-        List<KnowledgeOmissionHint> hints = hintsFor(omitted, merged, state);
+        // 以 Renderer 实际渲染结果为准：权威 Map 只保留真正出现在 System 正文中的知识，
+        // 被省略条目转为补读提示；提示优先于正文保留，不足时由 Renderer 紧凑回退。
+        ProcessKnowledgeRuntime runtime;
+        Map<Long, ProcessKnowledge> finalMap;
+        List<KnowledgeOmissionHint> candidateHints;
         while (true) {
-            List<ProcessKnowledge> items = ordered(existing, accepted);
-            int tokens = tokens(result, items, hints);
-            if (tokens <= policy.hardLimit()) {
+            finalMap = new LinkedHashMap<>();
+            for (ProcessKnowledge item : ordered(existing, accepted)) {
+                finalMap.put(item.id(), item);
+            }
+            candidateHints = new ArrayList<>();
+            for (KnowledgeOmissionHint hint : hintsFor(omitted, merged, state)) {
+                if (merged.containsKey(hint.id())) {
+                    candidateHints.add(hint);
+                }
+            }
+            runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN, finalMap, result.maxTokens(),
+                    result.overflowTokens(), result.notices(), true, new LinkedHashSet<>(accepted.keySet()),
+                    rehitIds(result), candidateHints);
+            Set<Long> included = new LinkedHashSet<>(runtime.rendered().includedIds());
+            List<Long> missing = new ArrayList<>();
+            for (Long id : finalMap.keySet()) {
+                if (!included.contains(id)) {
+                    missing.add(id);
+                }
+            }
+            if (missing.isEmpty()) {
                 break;
             }
-            boolean hasBody = !accepted.isEmpty() || !existing.isEmpty();
-            if (!hints.isEmpty() && hasBody) {
-                KnowledgeOmissionHint removedHint = hints.removeLast();
-                omitted.remove(Long.valueOf(removedHint.id()));
-                continue;
-            }
-            if (!accepted.isEmpty()) {
-                List<Long> ordered = new ArrayList<>(accepted.keySet());
-                Long removed = ordered.getLast();
+            Long removed = missing.getLast();
+            if (accepted.containsKey(removed)) {
                 accepted.remove(removed);
-                omitted.add(0, removed);
-                hints = hintsFor(omitted, merged, state);
-                continue;
-            }
-            // 已有知识在 MySQL 复核刷新后正文变大也可能超出硬上限，此时同样不得留在权威 Map，
-            // 转为省略提示并记录版本，保证 State 中的知识均可渲染或已提示。
-            List<Long> existingIds = new ArrayList<>(existing.keySet());
-            if (!existingIds.isEmpty()) {
-                Long removed = existingIds.getLast();
+            } else {
                 existing.remove(removed);
+            }
+            if (!omitted.contains(removed)) {
                 omitted.add(0, removed);
-                hints = hintsFor(omitted, merged, state);
+            }
+            if (finalMap.size() == 1 && omitted.size() == 1 && !included.contains(removed)) {
+                // 单条正文超限：移除后下一轮只渲染提示，避免死循环。
                 continue;
             }
-            // 没有正文可裁剪时由 Renderer 对提示做紧凑/短提示回退，保留 ID 时仍记录省略版本。
-            break;
-        }
-        List<ProcessKnowledge> finalItems = ordered(existing, accepted);
-        Map<Long, ProcessKnowledge> finalMap = new LinkedHashMap<>();
-        for (ProcessKnowledge item : finalItems) {
-            finalMap.put(item.id(), item);
         }
         KnowledgeOmissionState updated = state;
         for (Long id : accepted.keySet()) {
@@ -110,20 +114,11 @@ public final class ProcessKnowledgeAssembler {
         for (Long invalid : result.invalidIds()) {
             updated = updated.without(KnowledgeOmissionState.PROCESS, invalid);
         }
-        List<KnowledgeOmissionHint> candidateHints = new ArrayList<>();
-        for (KnowledgeOmissionHint hint : hints) {
-            if (merged.containsKey(hint.id())) {
-                candidateHints.add(hint);
-            }
-        }
-        ProcessKnowledgeRuntime runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN,
-                finalMap, result.maxTokens(), result.overflowTokens(), result.notices(), true,
-                new LinkedHashSet<>(accepted.keySet()), rehitIds(result), candidateHints);
-        // 只有最终渲染文本真正展示出来的补读提示才写入省略记录；回退为无 ID 短提示时不标记已提示。
-        String renderedText = runtime.rendered().text();
+        // 只有 Renderer 结构化返回的实际展示提示 ID 才写入省略记录；短提示不含 ID 时不误记。
+        Set<Long> listedHintIds = new LinkedHashSet<>(runtime.rendered().listedHintIds());
         List<KnowledgeOmissionHint> shownHints = new ArrayList<>();
         for (KnowledgeOmissionHint hint : candidateHints) {
-            if (renderedText.contains("ID " + hint.id()) || renderedText.contains(String.valueOf(hint.id()))) {
+            if (listedHintIds.contains(hint.id())) {
                 shownHints.add(hint);
                 updated = updated.withPrompted(KnowledgeOmissionState.PROCESS, hint.id(), hint.version());
             }

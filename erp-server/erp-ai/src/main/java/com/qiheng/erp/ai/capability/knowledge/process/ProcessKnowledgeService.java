@@ -170,35 +170,57 @@ public final class ProcessKnowledgeService {
                         warnings);
             }
             List<ProcessKnowledge> documents = new ArrayList<>();
-            List<Long> rehit = new ArrayList<>(retrieval.rehitIds());
+            List<Long> rehit = new ArrayList<>();
             List<Long> invalid = new ArrayList<>();
             List<ProcessRetrievedCandidate> passed = retrieval.passed();
-            if (!passed.isEmpty()) {
-                List<Long> passedIds = passed.stream().map(ProcessRetrievedCandidate::id).toList();
-                List<AiProcessKnowledge> rows = mapper.selectAnyByIds(passedIds);
-                Map<Long, AiProcessKnowledge> byId = new LinkedHashMap<>();
-                for (AiProcessKnowledge row : rows) {
+            Set<Long> lookupIds = new LinkedHashSet<>();
+            for (ProcessRetrievedCandidate candidate : passed) {
+                lookupIds.add(candidate.id());
+            }
+            // rehit 也按 MySQL 权威版本复核，避免 ES 旧版本在 MySQL 已升级时被误判为已展示。
+            lookupIds.addAll(retrieval.rehitIds());
+            Map<Long, AiProcessKnowledge> byId = new LinkedHashMap<>();
+            if (!lookupIds.isEmpty()) {
+                for (AiProcessKnowledge row : mapper.selectAnyByIds(lookupIds)) {
                     if (row != null && row.getId() != null) {
                         byId.put(row.getId(), row);
                     }
                 }
-                for (ProcessRetrievedCandidate candidate : passed) {
-                    AiProcessKnowledge row = byId.get(candidate.id());
-                    if (row == null || row.getStatus() == null || row.getStatus() != 1
-                            || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())) {
-                        warnings.add("流程候选未通过 MySQL 状态核实：" + candidate.id());
-                        invalid.add(candidate.id());
-                        continue;
-                    }
-                    if (!Objects.equals(row.getVersion(), candidate.version())) {
-                        // ES 候选版本滞后时以 MySQL 当前权威版本为准，不误判为失效。
-                        warnings.add("流程候选版本已更新，使用 MySQL 权威版本：" + candidate.id());
-                    }
-                    Integer shown = visible.get(row.getId());
-                    if (shown != null && shown == row.getVersion()) {
-                        rehit.add(row.getId());
-                        continue;
-                    }
+            }
+            Set<Long> documentIds = new LinkedHashSet<>();
+            for (ProcessRetrievedCandidate candidate : passed) {
+                AiProcessKnowledge row = byId.get(candidate.id());
+                if (row == null || row.getStatus() == null || row.getStatus() != 1
+                        || !Objects.equals(row.getKnowledgeType(), candidate.knowledgeType())) {
+                    warnings.add("流程候选未通过 MySQL 状态核实：" + candidate.id());
+                    invalid.add(candidate.id());
+                    continue;
+                }
+                if (!Objects.equals(row.getVersion(), candidate.version())) {
+                    // ES 候选版本滞后时以 MySQL 当前权威版本为准，不误判为失效。
+                    warnings.add("流程候选版本已更新，使用 MySQL 权威版本：" + candidate.id());
+                }
+                Integer shown = visible.get(row.getId());
+                if (shown != null && shown == row.getVersion()) {
+                    rehit.add(row.getId());
+                    continue;
+                }
+                if (documentIds.add(row.getId())) {
+                    documents.add(ProcessContextState.fromEntity(row));
+                }
+            }
+            for (Long rehitId : retrieval.rehitIds()) {
+                AiProcessKnowledge row = byId.get(rehitId);
+                if (row == null || row.getStatus() == null || row.getStatus() != 1
+                        || row.getVersion() == null || row.getVersion() < 1) {
+                    invalid.add(rehitId);
+                    continue;
+                }
+                Integer shown = visible.get(rehitId);
+                if (shown != null && shown == row.getVersion()) {
+                    rehit.add(rehitId);
+                } else if (documentIds.add(rehitId)) {
+                    warnings.add("流程重命中版本已变化，使用 MySQL 权威版本：" + rehitId);
                     documents.add(ProcessContextState.fromEntity(row));
                 }
             }

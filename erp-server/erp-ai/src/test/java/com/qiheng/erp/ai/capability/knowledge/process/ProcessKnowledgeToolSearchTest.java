@@ -57,13 +57,14 @@ class ProcessKnowledgeToolSearchTest {
         when(mapper.selectAnyByIds(anyCollection())).thenReturn(List.of(
                 row(1, "PROCESS", "采购订单流程", 2, 1),
                 row(2, "OPERATION", "取消采购订单", 1, 1),
-                row(3, "OPERATION", "已改版操作", 2, 1)));
+                row(3, "OPERATION", "已改版操作", 2, 1),
+                row(4, "OPERATION", "已展示操作", 1, 1)));
 
-        var outcome = service.searchForTool("采购订单怎么取消", null, null, null, Map.of(1L, 2));
+        var outcome = service.searchForTool("采购订单怎么取消", null, null, null, Map.of(1L, 2, 4L, 1));
         assertThat(outcome.error()).isNull();
         assertThat(outcome.documents()).extracting(ProcessKnowledge::id).containsExactly(2L, 3L);
         assertThat(outcome.documents().get(1).version()).isEqualTo(2);
-        assertThat(outcome.rehitIds()).containsExactly(4L, 1L);
+        assertThat(outcome.rehitIds()).containsExactlyInAnyOrder(4L, 1L);
         assertThat(outcome.invalidIds()).isEmpty();
     }
 
@@ -75,6 +76,14 @@ class ProcessKnowledgeToolSearchTest {
                                 List.of("采购订单"), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
                                 1, 2, false)));
         service.searchForTool("采购订单流程", null, List.of("采购订单"), List.of(), Map.of());
+        // 仅提供流程/操作名称（无 query）也能触发确定性检索
+        when(retrievalService.retrieve(any(), eq("采购订单"), eq("tool"), any())).thenReturn(
+                new ProcessRetrievalResult(List.of(), List.of(), List.of(), false,
+                        new ProcessRetrievalTrace("tool", "采购订单", "采购订单", true, false, null, 0,
+                                List.of("采购订单"), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                                1, 2, false)));
+        var namesOnly = service.searchForTool(null, null, List.of("采购订单"), null, Map.of());
+        assertThat(namesOnly.error()).isNull();
         verify(rewriter, never()).rewrite(any(), anyList(), eq(true));
 
         when(mapper.selectAnyByIds(anyCollection())).thenReturn(List.of(

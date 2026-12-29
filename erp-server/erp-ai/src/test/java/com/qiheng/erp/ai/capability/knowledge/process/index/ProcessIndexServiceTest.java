@@ -138,6 +138,21 @@ class ProcessIndexServiceTest {
     }
 
     @Test
+    void rebuildKeepsSwitchedIndexWhenPostSwitchSyncStatusWriteFails() {
+        row(1L, "PROCESS", "PURCHASE_ORDER", "", "采购订单流程", "采购订单流程", 1, 1);
+        when(indices.aliasIndices(alias)).thenReturn(List.of(alias + "_v1"));
+        when(indices.aliasIndices(alias + "_previous")).thenReturn(List.of());
+        when(mapper.updateSyncStatus(anyLong(), anyInt(), anyString(), any())).thenThrow(
+                new IllegalStateException("mysql down"));
+        var report = service.rebuildAll();
+        assertThat(report.success()).as(report.error()).isTrue();
+        String physical = report.indices().getFirst();
+        verify(indices).rotateAliases(eq(alias), eq(physical), eq(alias + "_v1"), eq(alias + "_previous"),
+                eq(null));
+        verify(indices, never()).deleteIndex(physical);
+    }
+
+    @Test
     void initializeAliasCreatesPhysicalIndexValidatesMappingAndSwitchesAlias() throws Exception {
         when(indices.aliasExists(alias)).thenReturn(false);
         when(indices.indexExists(anyString())).thenReturn(false);

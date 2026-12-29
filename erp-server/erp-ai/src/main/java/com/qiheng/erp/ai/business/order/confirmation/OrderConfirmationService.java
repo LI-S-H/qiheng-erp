@@ -961,11 +961,17 @@ public final class OrderConfirmationService {
                         if (!guardResult.allowed()) {
                             // 前端已完成业务写入后人工确认恢复：规则版本变化时不能谎报“未执行”，
                             // 保留真实回执并附带最新操作规则，要求模型在后续操作前重新阅读。
-                            String ruleText = guardResult.content() != null && !guardResult.content().isBlank()
-                                    ? guardResult.content() : guardResult.message();
-                            String combined = modelResult
-                                    + "\n\n本次业务操作已由人工确认并完成，但操作流程规则已更新或补充，"
-                                    + "请先阅读以下最新规则，再继续后续操作。\n" + ruleText;
+                            String combined;
+                            if (guardResult.content() != null && !guardResult.content().isBlank()) {
+                                combined = modelResult
+                                        + "\n\n本次业务操作已由人工确认并完成，但操作流程规则已更新或补充，"
+                                        + "请先阅读以下最新规则，再继续后续操作。\n" + guardResult.content();
+                            } else {
+                                // 规则目录/绑定异常时 Guard message 含“尚未执行”语义，不能拼接到已完成回执后造成矛盾。
+                                combined = modelResult
+                                        + "\n\n本次业务操作已由人工确认并完成，但当前暂时无法核实或提供操作流程规则，"
+                                        + "请稍后重试核实，切勿重复执行业务。";
+                            }
                             writeToolResponse(runConfig, lockedCheckpoint, call, combined, guardState(runtime));
                             recordResult(userId, conversationId, resumedRunId, call, displayRecord);
                             return;

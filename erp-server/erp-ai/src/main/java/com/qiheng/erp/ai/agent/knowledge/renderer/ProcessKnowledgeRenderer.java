@@ -52,15 +52,16 @@ public final class ProcessKnowledgeRenderer {
      * @param overflowUsed 是否使用最后一条宽限
      */
     public record Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds,
-                           boolean overflowUsed) {
+                           boolean overflowUsed, List<Long> listedHintIds) {
         public Rendered {
             text = text == null ? "" : text;
             includedIds = includedIds == null ? List.of() : List.copyOf(includedIds);
             omittedIds = omittedIds == null ? List.of() : List.copyOf(omittedIds);
+            listedHintIds = listedHintIds == null ? List.of() : List.copyOf(listedHintIds);
         }
 
         public static Rendered empty() {
-            return new Rendered("", 0, List.of(), List.of(), false);
+            return new Rendered("", 0, List.of(), List.of(), false, List.of());
         }
     }
 
@@ -140,7 +141,7 @@ public final class ProcessKnowledgeRenderer {
             omittedIds.add(hint.id());
         }
         return new Rendered(finalText, finalTokens, included.stream().map(ProcessKnowledge::id).toList(),
-                List.copyOf(omittedIds), overflowUsed);
+                List.copyOf(omittedIds), overflowUsed, hints.stream().map(KnowledgeOmissionHint::id).toList());
     }
 
     private static Rendered renderNoticesOnly(List<String> notices, int hardLimit) {
@@ -150,13 +151,13 @@ public final class ProcessKnowledgeRenderer {
         String text = composeNotices(notices);
         int tokens = TokenEstimator.estimate(text);
         if (tokens <= hardLimit) {
-            return new Rendered(text, tokens, List.of(), List.of(), false);
+            return new Rendered(text, tokens, List.of(), List.of(), false, List.of());
         }
         for (String notice : notices) {
             String single = composeNotices(List.of(notice));
             int singleTokens = TokenEstimator.estimate(single);
             if (singleTokens <= hardLimit) {
-                return new Rendered(single, singleTokens, List.of(), List.of(), false);
+                return new Rendered(single, singleTokens, List.of(), List.of(), false, List.of());
             }
         }
         return Rendered.empty();
@@ -169,17 +170,22 @@ public final class ProcessKnowledgeRenderer {
             candidates.add(compose(HEADER, List.of(), omitted, notices, hints, true));
             candidates.add(compactHint(omitted, hints));
             candidates.add(SHORT_HINT);
-            for (String candidate : candidates) {
+            for (int index = 0; index < candidates.size(); index++) {
+                String candidate = candidates.get(index);
                 int tokens = TokenEstimator.estimate(candidate);
                 if (tokens <= hardLimit) {
                     Set<Long> ids = new LinkedHashSet<>();
                     for (ProcessKnowledge item : omitted) {
                         ids.add(item.id());
                     }
-                    for (KnowledgeOmissionHint hint : hints) {
-                        ids.add(hint.id());
+                    List<Long> listed = new ArrayList<>();
+                    if (index < 2) {
+                        for (KnowledgeOmissionHint hint : hints) {
+                            ids.add(hint.id());
+                            listed.add(hint.id());
+                        }
                     }
-                    return new Rendered(candidate, tokens, List.of(), List.copyOf(ids), false);
+                    return new Rendered(candidate, tokens, List.of(), List.copyOf(ids), false, listed);
                 }
             }
         }

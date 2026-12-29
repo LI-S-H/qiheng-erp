@@ -95,6 +95,9 @@ class SearchProcessKnowledgeToolTest {
                 .thenReturn(new ProcessToolOutcome(List.of(), List.of(), List.of(), null, List.of()));
         when(service.searchForTool(eq("异常"), any(), any(), any(), any()))
                 .thenReturn(ProcessToolOutcome.unavailable("down", "流程检索异常"));
+        when(service.searchForTool(isNull(), any(), eq(List.of("采购订单")), isNull(), any()))
+                .thenReturn(new ProcessToolOutcome(List.of(knowledge(3001L, "采购订单流程", "流程正文", 1)),
+                        List.of(), List.of(), null, List.of()));
         var tool = new SearchProcessKnowledgeTool(service, PROPERTIES, MAPPER, null);
         var runtime = new ProcessKnowledgeRuntime(ProcessKnowledgeRuntime.AGENT_MAIN, Map.of(), 10000, 2000,
                 List.of(), true, Set.of(), Set.of(), List.of());
@@ -112,6 +115,10 @@ class SearchProcessKnowledgeToolTest {
         assertThat(error.get("status").asText()).isEqualTo("ERROR");
         assertThat(error.get("message").asText()).isEqualTo("当前知识检索服务暂时不可用，请稍后重试。");
         assertThat(error.has("error")).isFalse();
+
+        JsonNode namesOnly = MAPPER.readTree(tool.search(null, List.of("采购订单"), null, null, context(runtime)));
+        assertThat(namesOnly.get("status").asText()).isEqualTo("OK");
+        assertThat(namesOnly.get("content").asText()).contains("流程正文");
     }
 
     @Test

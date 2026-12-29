@@ -50,7 +50,7 @@ class ProcessKnowledgeAssemblerTest {
         var candidate = item(2, "新增规则", large, 3);
         int existingTokens = com.qiheng.erp.ai.agent.knowledge.renderer.ProcessKnowledgeRenderer
                 .render(List.of(existing), 1_000_000, 0, List.of()).tokens();
-        int normal = existingTokens + 1;
+        int normal = existingTokens + 200;
         var outcome = assembler.assemble(result(Map.of(1L, existing), Map.of(1L, existing, 2L, candidate),
                 Set.of(2L), Set.of(), true, normal, 2000), KnowledgeOmissionState.empty());
         // 新知识进入最后一条宽限：完整加入并停止

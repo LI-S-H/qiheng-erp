@@ -477,6 +477,9 @@ public final class MainAgentService implements AgentRunResumePort {
                     // 锁内重新读取检查点，避免快检之后状态已被其他请求改变。
                     var checkpoint = saver.get(config).orElseThrow(ConfirmationExpiredException::new);
                     applier.apply(config, checkpoint);
+                    // applier 可能写入业务回执、门禁补充规则及清理后的临时凭证；必须重新读取最新检查点再构建运行态，
+                    // 避免旧快照在 BEFORE_AGENT 阶段覆盖刚写入的 State。
+                    Checkpoint latest = saver.get(config).orElse(checkpoint);
                     var traces = new AiAgentTraceRecorder(traceMapper, mapper,
                             new AiAgentTraceRecorder.Scope(userId, conversationId, runId, "MAIN"));
                     var recorder = new AgentRunRecorder(messageStore, mapper, traces, userId, conversationId, runId);
@@ -485,17 +488,23 @@ public final class MainAgentService implements AgentRunResumePort {
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     // 工具结果已经写入检查点，直接沿用原配置恢复，避免 withResume 注入的占位反馈被人工钩子拒绝。
-                    MetricTurnResult metricTurn = revalidateMetricTurn(userId, checkpoint);
-                    DomainTurnResult domainTurn = revalidateDomainTurn(userId, checkpoint);
-                    ProcessTurnResult processTurn = revalidateProcessTurn(userId, checkpoint);
-                    KnowledgeOmissionState omission = omissionStateOf(checkpoint);
-                    MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
-                    DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
-                    ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
-                            .runtime();
-                    restoreGuardTemp(processRuntime, checkpoint);
+                    MetricTurnResult metricTurn = revalidateMetricTurn(userId, latest);
+                    DomainTurnResult domainTurn = revalidateDomainTurn(userId, latest);
+                    ProcessTurnResult processTurn = revalidateProcessTurn(userId, latest);
+                    KnowledgeOmissionState omission = omissionStateOf(latest);
+                    KnowledgeAdmissionOutcome<MetricKnowledgeRuntime> metricOutcome =
+                            metricAssembler.revalidate(metricTurn, omission);
+                    omission = metricOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<DomainKnowledgeRuntime> domainOutcome =
+                            domainAssembler.revalidate(domainTurn, omission);
+                    omission = domainOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> processOutcome =
+                            processAssembler.revalidate(processTurn, omission);
+                    omission = processOutcome.omissionState();
+                    ProcessKnowledgeRuntime processRuntime = processOutcome.runtime();
+                    restoreGuardTemp(processRuntime, latest);
                     subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false,
-                            metricRuntime, domainRuntime, processRuntime, omission);
+                            metricOutcome.runtime(), domainOutcome.runtime(), processRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);
@@ -600,16 +609,22 @@ public final class MainAgentService implements AgentRunResumePort {
                     DomainTurnResult domainTurn = revalidateDomainTurn(userId, latest);
                     ProcessTurnResult processTurn = revalidateProcessTurn(userId, latest);
                     KnowledgeOmissionState omission = omissionStateOf(latest);
-                    MetricKnowledgeRuntime metricRuntime = metricAssembler.revalidate(metricTurn, omission).runtime();
-                    DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
-                    ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
-                            .runtime();
+                    KnowledgeAdmissionOutcome<MetricKnowledgeRuntime> metricOutcome =
+                            metricAssembler.revalidate(metricTurn, omission);
+                    omission = metricOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<DomainKnowledgeRuntime> domainOutcome =
+                            domainAssembler.revalidate(domainTurn, omission);
+                    omission = domainOutcome.omissionState();
+                    KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> processOutcome =
+                            processAssembler.revalidate(processTurn, omission);
+                    omission = processOutcome.omissionState();
+                    ProcessKnowledgeRuntime processRuntime = processOutcome.runtime();
                     restoreGuardTemp(processRuntime, latest);
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
                     subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, true,
-                            metricRuntime, domainRuntime, processRuntime, omission);
+                            metricOutcome.runtime(), domainOutcome.runtime(), processRuntime, omission);
                 } catch (Exception error) {
                     log.error("主智能体启动失败 conversationId={}", conversationId, error);
                     finish(lock, owner, sink, error);

@@ -302,6 +302,7 @@ public final class ProcessIndexService {
         String alias = alias();
         String physical = alias + "_v" + System.currentTimeMillis();
         boolean created = false;
+        boolean switched = false;
         indexLock.writeLock().lock();
         try {
             if (indices.indexExists(alias) && !indices.aliasExists(alias)) {
@@ -358,18 +359,30 @@ public final class ProcessIndexService {
             } else {
                 indices.rotateAliases(alias, physical, current, alias + "_previous", previous);
             }
-            indices.refresh(alias);
-            // 重建成功后将当前版本文档同步状态统一修正为 SUCCESS，避免原 FAILED/PENDING 继续被对账/重试误报。
-            for (AiProcessKnowledge document : all) {
-                if (document.getId() != null && document.getVersion() != null) {
-                    mapper.updateSyncStatus(document.getId(), document.getVersion(), "SUCCESS", null);
+            switched = true;
+            // 别名切换完成后的刷新与同步状态回写均为 best-effort，任何异常都不能删除正在服务的新索引。
+            try {
+                indices.refresh(alias);
+            } catch (RuntimeException error) {
+                log.warn("流程索引重建后刷新别名失败 alias={} errorType={}", alias,
+                        error.getClass().getSimpleName());
+            }
+            try {
+                // 重建成功后将当前版本文档同步状态统一修正为 SUCCESS，避免原 FAILED/PENDING 继续被对账/重试误报。
+                for (AiProcessKnowledge document : all) {
+                    if (document.getId() != null && document.getVersion() != null) {
+                        mapper.updateSyncStatus(document.getId(), document.getVersion(), "SUCCESS", null);
+                    }
                 }
+            } catch (RuntimeException error) {
+                log.warn("流程索引重建后同步状态回写失败 alias={} errorType={}", alias,
+                        error.getClass().getSimpleName());
             }
             return new ProcessSyncReport("rebuild", null, null, null, null, true, false, indexed, 0,
                     List.of(), null, elapsed(started), List.of(physical));
         } catch (RuntimeException error) {
             log.warn("流程索引重建失败 alias={} errorType={}", alias, error.getClass().getSimpleName());
-            if (created) {
+            if (created && !switched) {
                 try {
                     indices.deleteIndex(physical);
                 } catch (RuntimeException ignored) {

@@ -1,0 +1,206 @@
+[
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "给厂家的退货申请交了",
+          "assistant": "等审核。"
+        }
+      ],
+      "question": "审核同意后东西还在库里，能分给别的订单吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "ERP 系统中，审核同意的采购退货单，如果实物仍存放在仓库，是否可以分配至其他待处理订单？"
+    }
+  },
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "客户把货退给门店。",
+          "assistant": "已经批准退货。"
+        }
+      ],
+      "question": "还没收回来，可以先卖吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "客户已退回商品但未收到，是否允许先进行销售？"
+    }
+  },
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "采购单前天就该到齐。",
+          "assistant": "还少三件。"
+        }
+      ],
+      "question": "今天还是没来，算不算晚？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "采购单前天本该到货，今天仍未到达，是否属于逾期交付？"
+    }
+  },
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "要给客户发的货昨天该发完。",
+          "assistant": "还有三件没发。"
+        }
+      ],
+      "question": "现在算不算延期？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "根据历史对话，用户询问‘现在算不算延期’，请结合当前业务规则判断发货时间是否已逾期。"
+    }
+  },
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "为什么库存老积压？",
+          "assistant": "先对比进货和需求。"
+        }
+      ],
+      "question": "改成一段，再讲讲供应商交期的影响。"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "请解释供应商交货期对库存积压的具体影响机制"
+    }
+  },
+  {
+    "version": "A",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "刚才在看供货商。",
+          "assistant": "采购交期需要关注。"
+        }
+      ],
+      "question": "客户可赊欠金额只看成交额就够吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "客户可赊欠金额是否仅凭成交额即可判断？"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "给厂家的退货申请交了",
+          "assistant": "等审核。"
+        }
+      ],
+      "question": "审核同意后东西还在库里，能分给别的订单吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "ERP 系统中，审核同意的采购退货单，如果货物仍停留在仓库，是否可以分配至其他订单？"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "客户把货退给门店。",
+          "assistant": "已经批准退货。"
+        }
+      ],
+      "question": "还没收回来，可以先卖吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "客户已退回商品但未完成入库流程，在审批通过的情况下是否允许先进行销售出库？"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "采购单前天就该到齐。",
+          "assistant": "还少三件。"
+        }
+      ],
+      "question": "今天还是没来，算不算晚？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "采购单前天本该到货，今天仍未到达，是否属于逾期交付？"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "要给客户发的货昨天该发完。",
+          "assistant": "还有三件没发。"
+        }
+      ],
+      "question": "现在算不算延期？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "根据历史对话，用户询问“现在算不算延期”，需要结合发货时间、剩余未发货数量及当前日期进行判断。"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "为什么库存老积压？",
+          "assistant": "先对比进货和需求。"
+        }
+      ],
+      "question": "改成一段，再讲讲供应商交期的影响。"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "请解释供应商交货期对库存积压的具体影响机制。"
+    }
+  },
+  {
+    "version": "H",
+    "input": {
+      "forceSearch": false,
+      "history": [
+        {
+          "user": "刚才在看供货商。",
+          "assistant": "采购交期需要关注。"
+        }
+      ],
+      "question": "客户可赊欠金额只看成交额就够吗？"
+    },
+    "prediction": {
+      "needRetrieval": true,
+      "rewrittenQuery": "客户可赊欠金额是否仅凭成交额即可确定？"
+    }
+  }
+]

@@ -1,0 +1,45 @@
+{
+  "startedAt" : "2026-12-29T04:10:52.361070600Z",
+  "question" : "货还在我仓里，只是同意了退给供货商，怎么就分配不了？",
+  "conversationId" : 984451686,
+  "turns" : [ {
+    "query" : "货还在我仓里，只是同意了退给供货商，怎么就分配不了？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"货已退回供应商但系统无法自动分配回我仓，请解释该业务场景下库存调拨或收货流程的异常原因及解决方案。\",\"degraded\":false,\"error\":null,\"elapsedMillis\":8195,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "货已退回供应商但系统无法自动分配回我仓，请解释该业务场景下库存调拨或收货流程的异常原因及解决方案。",
+    "renderedIds" : [ 91, 87 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "4a16fe082a828322523525481c3dd21ed7d272aa23a8bcb66f4ebfb576aee673",
+    "systemTokens" : 975,
+    "error" : null
+  }, {
+    "query" : "那实际退出仓库要看什么？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"实际退出仓库需要依据哪些条件或流程？\",\"degraded\":false,\"error\":null,\"elapsedMillis\":398,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "实际退出仓库需要依据哪些条件或流程？",
+    "renderedIds" : [ 25, 111, 29, 87, 91 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "82378c45411fb0ad0d2fd02f22ce04957f43541bfd8bafe095c8da6eef2b6c46",
+    "systemTokens" : 1738,
+    "error" : null
+  }, {
+    "query" : "改成两句话",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"预占发生后实物未分配，实际退出仓库需依据什么条件？\",\"degraded\":false,\"error\":null,\"elapsedMillis\":457,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "预占发生后实物未分配，实际退出仓库需依据什么条件？",
+    "renderedIds" : [ 2, 42, 24, 129, 43, 78, 4, 25, 87, 91, 111, 29 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "af7b8d5ab7427bb6f77cbe80203817e7b8816d5f5e3590d53ef95b87538fa669",
+    "systemTokens" : 3119,
+    "error" : null
+  }, {
+    "query" : "那供应商这边呢？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"供应商那边涉及哪些业务规则或风险点需要补充说明？\",\"degraded\":false,\"error\":null,\"elapsedMillis\":442,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "供应商那边涉及哪些业务规则或风险点需要补充说明？",
+    "renderedIds" : [ 86, 47, 33, 71, 119, 79, 73, 83, 96, 75, 103, 38, 48, 25, 129, 42, 24, 29, 43, 2, 78, 4, 87, 91, 111 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "9130a2c7a5af3f1dd1ac08a759bef80fa88e1d47fa338dca4f636565fb7bf4d9",
+    "systemTokens" : 5776,
+    "error" : null
+  } ],
+  "restoredMapIds" : [ 2, 42, 24, 129, 43, 78, 4, 25, 87, 91, 111, 29 ],
+  "failures" : [ "第 3 轮格式化请求仍执行了检索" ],
+  "note" : "主模型使用捕获模型记录最终 System，领域判断/改写/检索/评分使用真实本地 2B、Embedding、ES、MySQL；会话恢复使用真实 RedisSaver。"
+}

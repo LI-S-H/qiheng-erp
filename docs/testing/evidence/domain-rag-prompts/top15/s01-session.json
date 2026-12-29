@@ -1,0 +1,47 @@
+{
+  "startedAt" : "2026-12-29T12:11:42.889501600Z",
+  "question" : "货还在我仓里，只是同意了退给供货商，怎么就分配不了？",
+  "conversationId" : 988486284,
+  "turns" : [ {
+    "query" : "货还在我仓里，只是同意了退给供货商，怎么就分配不了？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"关于货已同意退给供货商但系统无法分配的异常原因及解决方案\",\"degraded\":false,\"error\":null,\"elapsedMillis\":522,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "关于货已同意退给供货商但系统无法分配的异常原因及解决方案",
+    "renderedIds" : [ 91, 87, 2, 95 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "df9f123c7b3d9b4e64d8babd0f10d9e9df9476dd4f096faf9ecde5e854b0db56",
+    "systemTokens" : 1323,
+    "error" : null
+  }, {
+    "query" : "那实际退出仓库要看什么？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"货还在我仓里只是同意了退给供货商，怎么就分配不了？实际退出仓库要看什么？\",\"degraded\":false,\"error\":null,\"elapsedMillis\":621,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "货还在我仓里只是同意了退给供货商，怎么就分配不了？实际退出仓库要看什么？",
+    "renderedIds" : [ 29, 27, 87, 91, 2, 95 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "c28092e8e6d2478a07296201a3e828576914dd4afc20b49f15fb57311d2fd5e2",
+    "systemTokens" : 1636,
+    "error" : null
+  }, {
+    "query" : "改成两句话",
+    "traceDecision" : "{\"needRetrieval\":false,\"rewrittenQuery\":null,\"degraded\":false,\"error\":null,\"elapsedMillis\":0,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : null,
+    "renderedIds" : [ 29, 27, 87, 91, 2, 95 ],
+    "actualSearchExecuted" : false,
+    "systemHash" : "c28092e8e6d2478a07296201a3e828576914dd4afc20b49f15fb57311d2fd5e2",
+    "systemTokens" : 1636,
+    "error" : null
+  }, {
+    "query" : "那供应商这边呢？",
+    "traceDecision" : "{\"needRetrieval\":true,\"rewrittenQuery\":\"请解释供应商退库的具体流程、所需单据及审批节点\",\"degraded\":false,\"error\":null,\"elapsedMillis\":616,\"model\":\"qwen3.5:2b-erp-10k\"}",
+    "rewrittenQuery" : "请解释供应商退库的具体流程、所需单据及审批节点",
+    "renderedIds" : [ 42, 96, 47, 87, 91, 29, 95, 27, 2 ],
+    "actualSearchExecuted" : true,
+    "systemHash" : "ea6a79bb30f618e60306dd428e2354ba70239737fd1cd9df78f59f36e9dfb504",
+    "systemTokens" : 2394,
+    "error" : null
+  } ],
+  "firstDisplayedIdsByTurn" : [ [ 91, 87, 2, 95 ], [ 29, 27 ], [ ], [ 42, 96, 47 ] ],
+  "firstDisplayedLeafIdsByTurn" : [ [ 92, 94, 93, 89, 88, 2, 95 ], [ 29, 27 ], [ ], [ 42, 98, 97, 47 ] ],
+  "restoredMapIds" : [ 29, 27, 87, 91, 2, 95 ],
+  "failures" : [ ],
+  "note" : "主模型使用捕获模型记录最终 System，领域判断/改写/检索/评分使用真实本地 2B、Embedding、ES、MySQL；会话恢复使用真实 RedisSaver。"
+}

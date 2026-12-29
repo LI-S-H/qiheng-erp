@@ -23,6 +23,10 @@
             <groupId>com.qiheng</groupId>
             <artifactId>erp-security</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.qiheng</groupId>
+            <artifactId>erp-search</artifactId>
+        </dependency>
         <!-- 退货单只读查询与预检复用退货模块的计算口径。 -->
         <dependency>
             <groupId>com.qiheng</groupId>

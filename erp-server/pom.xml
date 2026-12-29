@@ -20,6 +20,7 @@
 
     <modules>
         <module>erp-common</module>
+        <module>erp-search</module>
         <module>erp-security</module>
         <module>erp-system</module>
         <module>erp-product</module>
@@ -51,10 +52,25 @@
         <spring-ai.version>1.1.2</spring-ai.version>
         <spring-ai-alibaba.version>1.1.2.0</spring-ai-alibaba.version>
         <spring-ai-alibaba-extensions.version>1.1.2.1</spring-ai-alibaba-extensions.version>
+        <elasticsearch-java.version>9.5.9</elasticsearch-java.version>
+        <!-- ES 9.5.9 客户端依赖 HttpClient 5.6.3；Boot 3.5.8 默认管理的 5.5.1 存在方法兼容问题。 -->
+        <httpclient5.version>5.6.3</httpclient5.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <!-- ===== Elasticsearch / HttpClient ===== -->
+            <dependency>
+                <groupId>co.elastic.clients</groupId>
+                <artifactId>elasticsearch-java</artifactId>
+                <version>${elasticsearch-java.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.httpcomponents.client5</groupId>
+                <artifactId>httpclient5</artifactId>
+                <version>${httpclient5.version}</version>
+            </dependency>
+
             <!-- ===== Spring AI BOM ===== -->
             <dependency>
                 <groupId>org.springframework.ai</groupId>
@@ -82,6 +98,11 @@
             <dependency>
                 <groupId>com.qiheng</groupId>
                 <artifactId>erp-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.qiheng</groupId>
+                <artifactId>erp-search</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

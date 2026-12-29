@@ -5,6 +5,7 @@ import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainContextState;
 import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainBlockReference;
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
@@ -15,6 +16,7 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,10 +69,36 @@ public final class ReadDomainKnowledgeTool {
         DomainReadResult result = service.readBlocks(blockIds, current, runtime.references(),
                 runtime.upgradedMappings());
         runtime.recordUpgradeMapping(result.resolvedUpgradeMappings());
-        var formatted = DomainToolFormatter.formatRead(result,
+        Map<Long, com.qiheng.erp.ai.capability.knowledge.domain.DomainBlockReference> visible =
+                runtime.visibleReferences();
+        List<DomainKnowledgeBlock> fresh = new ArrayList<>();
+        int duplicates = 0;
+        for (DomainKnowledgeBlock block : result.blocks()) {
+            var reference = visible.get(block.id());
+            if (reference != null && reference.version() == block.documentVersion()
+                    && java.util.Objects.equals(reference.hash(), block.contentHash())) {
+                duplicates++;
+            } else {
+                fresh.add(block);
+            }
+        }
+        if (fresh.isEmpty() && duplicates > 0) {
+            Map<String, Object> present = new LinkedHashMap<>();
+            present.put("status", KnowledgeToolStatus.ALREADY_PRESENT.name());
+            present.put("message", KnowledgeToolStatus.ALREADY_PRESENT_MESSAGE);
+            try {
+                return mapper.writeValueAsString(present);
+            } catch (Exception error) {
+                return "{\"status\":\"ALREADY_PRESENT\",\"message\":\""
+                        + KnowledgeToolStatus.ALREADY_PRESENT_MESSAGE + "\"}";
+            }
+        }
+        DomainReadResult filtered = new DomainReadResult(fresh, result.invalidIds(), result.error(),
+                result.resolvedUpgradeMappings());
+        var formatted = DomainToolFormatter.formatRead(filtered,
                 properties.context().toolMaxTokens(), runtime.availableTokens());
         runtime.markToolShown(formatted.displayedIds());
-        recordReadTrace(toolContext, identity, runtime, blockIds, result, formatted, elapsed(started));
+        recordReadTrace(toolContext, identity, runtime, blockIds, filtered, formatted, elapsed(started));
         return formatted.payload();
     }
 

@@ -229,10 +229,8 @@ class DomainV2KnowledgeServiceScenarioTest {
         runtime.recordUpgradeMapping(Map.of(402L, 202L));
         var readTool = new ReadDomainKnowledgeTool(f.service, props, MAPPER, null);
         JsonNode readJson = MAPPER.readTree(readTool.read(List.of(402L), toolContext(runtime)));
-        assertThat(readJson.get("status").asText()).isEqualTo("OK");
-        assertThat(readJson.get("blocks")).hasSize(1);
-        assertThat(readJson.get("blocks").get(0).get("id").asLong()).isEqualTo(402L);
-        assertThat(readJson.get("blocks").get(0).get("content").asText()).isEqualTo("子块C正文");
+        // 工具本轮已经展示过子块 C，补读再次请求同版本知识只提示已存在，不重复返回正文。
+        assertThat(readJson.get("status").asText()).isEqualTo("ALREADY_PRESENT");
     }
 
     @Test
@@ -328,17 +326,17 @@ class DomainV2KnowledgeServiceScenarioTest {
         assertThat(listedRead.get("blocks").get(0).get("content").asText()).isEqualTo(longB);
         // 陌生 ID 拒绝
         JsonNode unknown = MAPPER.readTree(readTool.read(List.of(999L), toolContext(runtime)));
-        assertThat(unknown.get("status").asText()).isEqualTo("ERROR");
+        assertThat(unknown.get("status").asText()).isEqualTo("NO_HIT");
         assertThat(unknown.get("invalidIds").toString()).contains("999");
         // 换子图（分析）不沿用主图工具补读资格
         var analysisRuntime = runtime.forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS);
         JsonNode crossAgent = MAPPER.readTree(readTool.read(List.of(302L), toolContext(analysisRuntime)));
-        assertThat(crossAgent.get("status").asText()).isEqualTo("ERROR");
+        assertThat(crossAgent.get("status").asText()).isEqualTo("NO_HIT");
         assertThat(crossAgent.get("invalidIds").toString()).contains("302");
         // 版本变化后旧资格失效
         f.doc(1, 2);
         JsonNode expired = MAPPER.readTree(readTool.read(List.of(302L), toolContext(runtime)));
-        assertThat(expired.get("status").asText()).isEqualTo("ERROR");
+        assertThat(expired.get("status").asText()).isEqualTo("NO_HIT");
         assertThat(expired.get("invalidIds").toString()).contains("302");
     }
 
@@ -369,7 +367,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         String compactPayload = compactSearch.search("大量候选", toolContext(compactRuntime));
         assertThat(TokenEstimator.estimate(compactPayload)).isLessThanOrEqualTo(60);
         JsonNode compactJson = MAPPER.readTree(compactPayload);
-        assertThat(compactJson.get("status").asText()).isEqualTo("TRUNCATED");
+        assertThat(compactJson.get("status").asText()).isEqualTo("OK");
         List<Long> listed = new ArrayList<>();
         compactJson.path("omittedIds").forEach(node -> listed.add(node.asLong()));
         assertThat(listed).isNotEmpty().hasSizeLessThan(12);
@@ -380,11 +378,10 @@ class DomainV2KnowledgeServiceScenarioTest {
         JsonNode accepted = MAPPER.readTree(compactRead.read(List.of(listed.getFirst()), toolContext(compactRuntime)));
         assertThat(accepted.path("blocks").get(0).path("id").asLong()).isEqualTo(listed.getFirst());
         JsonNode trimmed = MAPPER.readTree(compactRead.read(List.of(trimmedId), toolContext(compactRuntime)));
-        assertThat(trimmed.get("status").asText()).isEqualTo("ERROR");
+        assertThat(trimmed.get("status").asText()).isEqualTo("NO_HIT");
         assertThat(trimmed.get("invalidIds").toString()).contains(String.valueOf(trimmedId));
         JsonNode sessionRead = MAPPER.readTree(compactRead.read(List.of(201L), toolContext(compactRuntime)));
-        assertThat(sessionRead.get("status").asText()).isEqualTo("OK");
-        assertThat(sessionRead.get("blocks").get(0).get("content").asText()).isEqualTo("会话合法块正文");
+        assertThat(sessionRead.get("status").asText()).isEqualTo("ALREADY_PRESENT");
     }
 
     @Test

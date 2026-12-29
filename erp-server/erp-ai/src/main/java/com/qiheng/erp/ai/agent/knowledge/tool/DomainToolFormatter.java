@@ -1,10 +1,10 @@
 package com.qiheng.erp.ai.agent.knowledge.tool;
 
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainToolOutcome;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainReadResult;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
-import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainReadResult;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainToolOutcome;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 
 import java.util.ArrayList;
@@ -13,8 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 领域知识工具结果格式化：返回结构化 JSON 文本，包含来源 ID、标题、路径、版本、正文和未展示提示；
- * 补读 ID 不占工具正文配额，完整响应仍受已知的模型硬上限约束。
+ * 领域知识工具结果格式化：返回结构化 JSON 文本；统一使用 OK/ALREADY_PRESENT/NO_HIT/ERROR 状态，
+ * 不暴露检索分数、索引和内部调试字段；补读 ID 不占工具正文配额，完整响应仍受已知模型硬上限约束。
  */
 public final class DomainToolFormatter {
 
@@ -34,23 +34,20 @@ public final class DomainToolFormatter {
 
     static Formatted formatSearch(String query, DomainToolOutcome outcome, int maxTokens, int availableTokens) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        boolean ok = outcome.error() == null && !outcome.resultBlocks().isEmpty();
-        metadata.put("status", outcome.error() != null ? "ERROR" : ok ? "OK" : "NO_RESULT");
-        metadata.put("trigger", "tool");
-        metadata.put("query", query == null ? "" : query);
-        if (outcome.trace() != null) {
-            metadata.put("newIds", outcome.trace().addedIds());
-            metadata.put("upgradedIds", outcome.trace().upgradedIds());
-            metadata.put("rehitIds", outcome.trace().rehitIds());
-        }
-        if (outcome.warnings() != null && !outcome.warnings().isEmpty()) {
-            metadata.put("warnings", outcome.warnings());
-        }
-        if (outcome.message() != null) {
-            metadata.put("message", outcome.message());
-        }
         if (outcome.error() != null) {
-            metadata.put("error", outcome.error());
+            metadata.put("status", KnowledgeToolStatus.ERROR.name());
+            metadata.put("message", KnowledgeToolStatus.ERROR_MESSAGE);
+            return formatBlocks(List.of(), metadata, maxTokens, availableTokens);
+        }
+        if (!outcome.resultBlocks().isEmpty()) {
+            metadata.put("status", KnowledgeToolStatus.OK.name());
+        } else if (outcome.trace() != null && outcome.trace().rehitIds() != null
+                && !outcome.trace().rehitIds().isEmpty()) {
+            metadata.put("status", KnowledgeToolStatus.ALREADY_PRESENT.name());
+            metadata.put("message", KnowledgeToolStatus.ALREADY_PRESENT_MESSAGE);
+        } else {
+            metadata.put("status", KnowledgeToolStatus.NO_HIT.name());
+            metadata.put("message", KnowledgeToolStatus.NO_HIT_MESSAGE);
         }
         return formatBlocks(outcome.resultBlocks(), metadata, maxTokens, availableTokens);
     }
@@ -61,16 +58,15 @@ public final class DomainToolFormatter {
 
     static Formatted formatRead(DomainReadResult result, int maxTokens, int availableTokens) {
         Map<String, Object> metadata = new LinkedHashMap<>();
-        if (result.error() != null && result.blocks().isEmpty()) {
-            metadata.put("status", "ERROR");
-        } else if (result.error() != null || !result.invalidIds().isEmpty()) {
-            metadata.put("status", "PARTIAL");
+        if (!result.blocks().isEmpty()) {
+            metadata.put("status", KnowledgeToolStatus.OK.name());
+        } else if (result.error() != null && result.error().contains("暂时无法核实")) {
+            metadata.put("status", KnowledgeToolStatus.ERROR.name());
+            metadata.put("message", KnowledgeToolStatus.ERROR_MESSAGE);
+            return formatBlocks(List.of(), metadata, maxTokens, availableTokens);
         } else {
-            metadata.put("status", "OK");
-        }
-        metadata.put("trigger", "read_tool");
-        if (result.error() != null) {
-            metadata.put("error", result.error());
+            metadata.put("status", KnowledgeToolStatus.NO_HIT.name());
+            metadata.put("message", KnowledgeToolStatus.NO_HIT_MESSAGE);
         }
         if (!result.invalidIds().isEmpty()) {
             metadata.put("invalidIds", result.invalidIds());
@@ -86,9 +82,8 @@ public final class DomainToolFormatter {
         List<DomainKnowledgeBlock> source = blocks == null ? List.of() : blocks;
         List<DomainKnowledgeBlock> included = new ArrayList<>();
         Map<String, Object> base = new LinkedHashMap<>(metadata);
-        // 先放带可补读 ID 的截断提示；ID 很多时仅保留预算内能列出的 ID。
         Map<String, Object> compactMap = new LinkedHashMap<>();
-        compactMap.put("status", "TRUNCATED");
+        compactMap.put("status", metadata.getOrDefault("status", KnowledgeToolStatus.OK.name()));
         compactMap.put("omittedIds", new ArrayList<>(idsOf(source)));
         compactMap.put("omittedCount", source.size());
         compactMap.put("message", "工具结果超出上下文预算，请缩小查询或使用 read_domain_knowledge 补读以下 ID。");
@@ -99,13 +94,8 @@ public final class DomainToolFormatter {
         }
         Map<String, Object> initial = buildPayload(base, List.of(), source, null);
         if (TokenEstimator.estimate(serialize(initial)) > budget) {
-            // 元数据过大时保留 status/error/message 核心字段。
             base = new LinkedHashMap<>();
-            base.put("status", metadata.getOrDefault("status", "TRUNCATED"));
-            base.put("trigger", metadata.getOrDefault("trigger", "tool"));
-            if (metadata.containsKey("error")) {
-                base.put("error", metadata.get("error"));
-            }
+            base.put("status", metadata.getOrDefault("status", KnowledgeToolStatus.OK.name()));
             if (metadata.containsKey("message")) {
                 base.put("message", metadata.get("message"));
             }
@@ -114,16 +104,13 @@ public final class DomainToolFormatter {
                 return new Formatted(compact, List.of(), compactIds, TokenEstimator.estimate(compact));
             }
         }
-        // 初选时剔除仅用于指明补读和跟踪的 ID，不让候选数量挤掉可展示的正文。
-        Map<String, Object> bodyBase = new LinkedHashMap<>(base);
-        bodyBase.keySet().removeAll(List.of("newIds", "rehitIds", "upgradedIds"));
         for (DomainKnowledgeBlock block : source) {
             List<DomainKnowledgeBlock> trialIncluded = new ArrayList<>(included);
             trialIncluded.add(block);
             List<DomainKnowledgeBlock> trialOmitted = new ArrayList<>(source);
             trialOmitted.removeAll(trialIncluded);
             Map<String, Object> trial = buildPayload(base, trialIncluded, trialOmitted, OMIT_HINT);
-            int bodyCost = TokenEstimator.estimate(serialize(buildPayload(bodyBase, trialIncluded, List.of(), null)));
+            int bodyCost = TokenEstimator.estimate(serialize(buildPayload(base, trialIncluded, List.of(), null)));
             if (bodyCost <= bodyBudget && TokenEstimator.estimate(serialize(trial)) <= budget) {
                 included = trialIncluded;
             }
@@ -131,9 +118,8 @@ public final class DomainToolFormatter {
         List<DomainKnowledgeBlock> omitted = new ArrayList<>(source);
         omitted.removeAll(included);
         Map<String, Object> finalPayload = buildPayload(base, included, omitted, OMIT_HINT);
-        // 提示、标题和跟踪字段过大时仅保留可补读 ID，不能让长标题绕过正文限额。
         if (TokenEstimator.estimate(serialize(finalPayload)) > bodyBudget) {
-            finalPayload = buildPayload(bodyBase, included, List.of(), null);
+            finalPayload = buildPayload(base, included, List.of(), null);
             if (!omitted.isEmpty()) {
                 finalPayload.put("omittedIds", idsOf(omitted));
                 finalPayload.put("omittedCount", omitted.size());
@@ -184,13 +170,13 @@ public final class DomainToolFormatter {
             return candidate;
         }
         Map<String, Object> minimal = new LinkedHashMap<>();
-        minimal.put("status", "TRUNCATED");
+        minimal.put("status", "OK");
         minimal.put("message", "工具结果超出上下文预算，请缩小查询后重新搜索。");
         candidate = serialize(minimal);
         if (TokenEstimator.estimate(candidate) <= budget) {
             return candidate;
         }
-        candidate = "{\"status\":\"TRUNCATED\"}";
+        candidate = "{\"status\":\"OK\"}";
         return TokenEstimator.estimate(candidate) <= budget ? candidate : "";
     }
 
@@ -250,7 +236,7 @@ public final class DomainToolFormatter {
         try {
             return MAPPER.writeValueAsString(value);
         } catch (Exception error) {
-            return "{\"status\":\"ERROR\",\"error\":\"序列化失败\"}";
+            return "{\"status\":\"ERROR\",\"message\":\"当前知识检索服务暂时不可用，请稍后重试。\"}";
         }
     }
 }

@@ -242,6 +242,226 @@ public final class MetricKnowledgeService implements AutoCloseable {
     }
 
     /**
+     * 只读搜索工具入口：按用户模块权限检索指标，按当前智能体实际可见 ID/版本去重，不修改共享 Map。
+     *
+     * @param permissions      当前用户权限码
+     * @param query            自然语言、指标名称或指标 ID
+     * @param visibleVersions  当前智能体 System/工具实际可见的指标 ID 与版本
+     * @return 新增指标或已存在/未命中结果
+     */
+    public MetricToolOutcome searchForTool(List<String> permissions, String query,
+                                           Map<Long, Integer> visibleVersions) {
+        long started = System.nanoTime();
+        String normalized = query == null ? "" : query.strip();
+        if (normalized.isEmpty()) {
+            return MetricToolOutcome.unavailable(null, "query 不能为空");
+        }
+        List<String> warnings = new ArrayList<>();
+        DataScope scope = DataScope.of(permissions == null ? List.of() : permissions);
+        Map<Long, Integer> visible = visibleVersions == null ? Map.of() : visibleVersions;
+        if (scope.isEmpty()) {
+            warnings.add("当前用户无数据模块授权，指标搜索不返回结果");
+            return new MetricToolOutcome(List.of(), List.of(), List.of(), List.copyOf(warnings), null,
+                    emptyTrace(normalized, warnings, deadlineElapsed(started)));
+        }
+        Long idQuery = parseIdQuery(normalized);
+        if (idQuery != null) {
+            return searchToolById(idQuery, scope, visible, normalized, warnings, started);
+        }
+        MetricDeadline deadline = startDeadline();
+        SearchScope searchScope = SearchScope.forModules("moduleCode", scope.modules(), scope.admin());
+        RawAndExtraction retrieved = retrieveParallel(normalized, "", scope, searchScope, Map.of(), deadline,
+                warnings);
+        ExpansionOutcome expansion = expand(retrieved.extraction().extraction(), searchScope, deadline, warnings);
+        List<MetricRetrievalTrace.RouteTrace> routes = new ArrayList<>();
+        routes.add(rawRoute(retrieved.raw()));
+        routes.addAll(expansion.routes());
+        Map<Long, MutableCandidate> merged = mergeCandidates(retrieved.raw().result(), expansion.results());
+        List<MutableCandidate> toScore = new ArrayList<>();
+        List<Long> rehitIds = new ArrayList<>();
+        for (MutableCandidate candidate : merged.values()) {
+            Integer shownVersion = visible.get(candidate.id);
+            if (shownVersion != null && Objects.equals(shownVersion, candidate.version)) {
+                rehitIds.add(candidate.id);
+            } else {
+                toScore.add(candidate);
+            }
+        }
+        if (routeWeights(routes).values().stream().mapToDouble(Double::doubleValue).sum() <= 0) {
+            warnings.add("指标检索服务暂不可用，未能搜索指标");
+            return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
+                    merged, List.of(), rehitIds, warnings, deadline, started), "指标检索服务暂不可用");
+        }
+        List<MetricRetrievalTrace.ScoredTrace> scored = new ArrayList<>();
+        List<ScoredCandidate> passed = new ArrayList<>();
+        if (!toScore.isEmpty()) {
+            RerankOutcome rerank = rerankAll(normalized, "", toScore, deadline);
+            if (rerank.error != null) {
+                warnings.add("指标重排失败：" + rerank.error);
+                return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
+                        merged, List.of(), rehitIds, warnings, deadline, started), "指标重排服务暂不可用");
+            }
+            Map<String, Double> weights = routeWeights(routes);
+            for (MutableCandidate candidate : toScore) {
+                Double score = rerank.scores.get(candidate.id);
+                Double retrievalScore = null;
+                Double finalScore = score;
+                if (score != null && properties.fusion().enabled()) {
+                    var config = properties.fusion();
+                    Map<String, Integer> ranks = new LinkedHashMap<>();
+                    for (var provenance : candidate.provenances) {
+                        int rank = EXACT_NAME.equals(provenance.source()) ? 1 : provenance.rank();
+                        ranks.merge(provenance.source(), rank, Math::min);
+                    }
+                    retrievalScore = RrfFusion.score(config.k(), weights, ranks);
+                    finalScore = config.retrievalWeight() * retrievalScore + (1 - config.retrievalWeight()) * score;
+                }
+                double threshold = properties.fusion().enabled() ? properties.fusion().threshold()
+                        : properties.rerankThreshold();
+                boolean pass = finalScore != null && finalScore >= threshold;
+                scored.add(new MetricRetrievalTrace.ScoredTrace(candidate.id, score == null ? 0.0 : score, pass,
+                        retrievalScore, finalScore));
+                if (pass) {
+                    passed.add(new ScoredCandidate(candidate, finalScore));
+                }
+            }
+        }
+        List<MetricDefinition> definitions = new ArrayList<>();
+        List<Long> invalidIds = new ArrayList<>();
+        if (!passed.isEmpty()) {
+            List<Long> ids = passed.stream().map(item -> item.candidate.id).toList();
+            Map<Long, AiMetric> byId = new LinkedHashMap<>();
+            try {
+                for (AiMetric row : mapper.selectAnyByIds(ids)) {
+                    byId.put(row.getId(), row);
+                }
+            } catch (RuntimeException error) {
+                warnings.add("指标回表读取失败");
+                return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
+                        merged, List.of(), rehitIds, warnings, deadline, started), "指标回表读取失败");
+            }
+            for (ScoredCandidate candidate : passed) {
+                AiMetric row = byId.get(candidate.candidate.id);
+                Long id = candidate.candidate.id;
+                if (row == null || AiMetricConverter.isDeleted(row) || !AiMetricConverter.isEnabled(row)) {
+                    warnings.add("候选指标已停用或删除：" + id);
+                    invalidIds.add(id);
+                    continue;
+                }
+                if (!allowedModule(row.getModuleCode(), scope)) {
+                    warnings.add("候选指标无模块权限：" + id);
+                    continue;
+                }
+                if (!Objects.equals(row.getVersion(), candidate.candidate.version)) {
+                    warnings.add("候选指标索引版本与库版本不一致：" + id);
+                    invalidIds.add(id);
+                    continue;
+                }
+                MetricDefinition definition = AiMetricConverter.definition(row);
+                Integer shown = visible.get(id);
+                if (shown != null && shown == definition.version()) {
+                    if (!rehitIds.contains(id)) {
+                        rehitIds.add(id);
+                    }
+                    continue;
+                }
+                definitions.add(definition);
+            }
+        }
+        MetricRetrievalTrace trace = trace(normalized, retrieved.extraction().extraction(), routes, merged, scored,
+                rehitIds, warnings, deadline, started);
+        return new MetricToolOutcome(definitions, rehitIds, invalidIds, warnings, null, trace);
+    }
+
+    /** 兼容旧调用：按权限与可见版本搜索指标 ID。 */
+    private MetricToolOutcome searchToolById(long id, DataScope scope, Map<Long, Integer> visible, String query,
+                                             List<String> warnings, long started) {
+        AiMetric row;
+        try {
+            row = mapper.selectAnyById(id);
+        } catch (RuntimeException error) {
+            warnings.add("指标回表读取失败");
+            return MetricToolOutcome.unavailable(null, "指标回表读取失败");
+        }
+        if (row == null || AiMetricConverter.isDeleted(row) || !AiMetricConverter.isEnabled(row)
+                || !allowedModule(row.getModuleCode(), scope)) {
+            return new MetricToolOutcome(List.of(), List.of(), List.of(id), List.copyOf(warnings), null,
+                    emptyTrace(query, warnings, deadlineElapsed(started)));
+        }
+        MetricDefinition definition = AiMetricConverter.definition(row);
+        Integer shown = visible.get(id);
+        if (shown != null && shown == definition.version()) {
+            return new MetricToolOutcome(List.of(), List.of(id), List.of(), List.copyOf(warnings), null,
+                    emptyTrace(query, warnings, deadlineElapsed(started)));
+        }
+        List<Long> invalid = new ArrayList<>();
+        if (shown != null && shown != definition.version()) {
+            warnings.add("指标版本已更新：" + id);
+        }
+        MetricRetrievalTrace trace = emptyTrace(query, warnings, deadlineElapsed(started));
+        return new MetricToolOutcome(List.of(definition), List.of(), invalid, List.copyOf(warnings), null, trace);
+    }
+
+    private Map<String, Double> routeWeights(List<MetricRetrievalTrace.RouteTrace> routes) {
+        Map<String, Double> weights = new LinkedHashMap<>();
+        for (MetricRetrievalTrace.RouteTrace route : routes) {
+            if (!route.failed()) {
+                double weight = switch (route.source()) {
+                    case RAW_BM25 -> properties.fusion().rawWeight();
+                    case EXACT_NAME -> properties.fusion().exactWeight();
+                    case EXPANDED_KEYWORDS -> properties.fusion().expandedWeight();
+                    default -> 0;
+                };
+                weights.put(route.source(), weight);
+            }
+        }
+        return weights;
+    }
+
+    private MetricRetrievalTrace trace(String question, MetricExtraction extraction,
+                                       List<MetricRetrievalTrace.RouteTrace> routes,
+                                       Map<Long, MutableCandidate> merged,
+                                       List<MetricRetrievalTrace.ScoredTrace> scores, List<Long> rehitIds,
+                                       List<String> warnings, MetricDeadline deadline, long started) {
+        List<Long> selected = new ArrayList<>();
+        for (MetricRetrievalTrace.ScoredTrace score : scores) {
+            if (score.passed()) {
+                selected.add(score.id());
+            }
+        }
+        if (selected.isEmpty() && !rehitIds.isEmpty()) {
+            selected.addAll(rehitIds);
+        }
+        return new MetricRetrievalTrace(question, extraction, extraction != null, 0, routes,
+                candidateTraces(merged.values()), scores, properties.fusion().enabled()
+                        ? properties.fusion().threshold() : properties.rerankThreshold(),
+                false, false, null, 0, 0, deadline.elapsedMillis(), selected, warnings);
+    }
+
+    private MetricRetrievalTrace emptyTrace(String question, List<String> warnings, long elapsed) {
+        return new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0, List.of(), List.of(), List.of(),
+                properties.fusion().enabled() ? properties.fusion().threshold() : properties.rerankThreshold(),
+                false, false, null, 0, 0, elapsed, List.of(), warnings);
+    }
+
+    private long deadlineElapsed(long started) {
+        return elapsed(started);
+    }
+
+    private Long parseIdQuery(String query) {
+        if (query == null) {
+            return null;
+        }
+        String trimmed = query.trim();
+        if (trimmed.matches("\\d{1,18}")) {
+            return parseLong(trimmed);
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)^(?:id|指标)\\s*[:：]?\\s*(\\d{1,18})$").matcher(trimmed);
+        return matcher.matches() ? parseLong(matcher.group(1)) : null;
+    }
+
+    /**
      * 恢复已有运行（如确认恢复）时只批量复核历史指标，不重新检索。
      */
     public MetricTurnResult revalidateOnly(List<String> permissions, Object existingRaw) {

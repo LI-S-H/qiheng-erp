@@ -73,7 +73,9 @@ public class AnalysisAgentConfiguration {
             ExperienceTaskService experienceTasks, AnalysisSandboxPool sandboxPool,
             ForecastAnalysisTool forecastTool,
             ObjectProvider<SearchDomainKnowledgeTool> domainSearchTool,
-            ObjectProvider<ReadDomainKnowledgeTool> domainReadTool) throws IOException {
+            ObjectProvider<ReadDomainKnowledgeTool> domainReadTool,
+            ObjectProvider<com.qiheng.erp.ai.agent.knowledge.tool.SearchMetricKnowledgeTool> metricSearchTool)
+            throws IOException {
         String prompt = new ClassPathResource("prompts/analysis-agent.md")
                 .getContentAsString(StandardCharsets.UTF_8);
         AnalysisAgentService service = new AnalysisAgentService(model, tools, sandboxRuntime, prompt, traces, mapper,
@@ -81,7 +83,7 @@ public class AnalysisAgentConfiguration {
                 datasetList.getIfAvailable(), results, datasetManager, resultStore, compression,
                 experienceInjection, experienceTools, skills, skillFileTool, forecastTool,
                 domainSearchTool.getIfAvailable(), domainReadTool.getIfAvailable(),
-                new BusinessGraphInterceptor(businessGraph));
+                metricSearchTool.getIfAvailable(), new BusinessGraphInterceptor(businessGraph));
         service.setExperienceTasks(experienceTasks);
         service.setSandboxPool(sandboxPool);
         return service;

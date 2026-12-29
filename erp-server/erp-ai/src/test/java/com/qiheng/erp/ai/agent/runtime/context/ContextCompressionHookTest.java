@@ -183,6 +183,27 @@ class ContextCompressionHookTest {
     }
 
     @Test
+    void successfulCompressionClearsToolShownVisibilitySoKnowledgeCanBeFetchedAgain() throws Exception {
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(response(SUMMARY, "stop"));
+        var hook = hook(model, properties(100, 12, 2, false));
+        var metric = new MetricKnowledgeRuntime("MAIN", Map.of(), Set.of(), 12000);
+        metric.markToolShown(Map.of(1005L, 1));
+        var domain = new com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime(
+                "MAIN", Map.of(), 17000);
+        domain.markToolShown(List.of(301L));
+        assertThat(metric.visibleVersions()).containsKey(1005L);
+        assertThat(domain.toolShownIds()).containsExactly(301L);
+        RunnableConfig withRuntimes = RunnableConfig.builder(config())
+                .addMetadata(MetricKnowledgeRuntime.METADATA_KEY, metric)
+                .addMetadata(com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime.METADATA_KEY, domain)
+                .build();
+        assertThat(compressed(hook.beforeModel(history(), withRuntimes))).hasSize(3);
+        assertThat(metric.visibleVersions()).doesNotContainKey(1005L);
+        assertThat(domain.toolShownIds()).isEmpty();
+    }
+
+    @Test
     void retryReminderExplainsMissingHeadings() throws Exception {
         var model = mock(ChatModel.class);
         when(model.call(any(Prompt.class))).thenReturn(response(INVALID, "stop"), response(SUMMARY, "stop"));

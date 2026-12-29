@@ -147,13 +147,13 @@ class DomainToolsTest {
         DomainKnowledgeService service = mock(DomainKnowledgeService.class);
         AiAgentTraceMapper traceMapper = mock(AiAgentTraceMapper.class);
         DomainKnowledgeBlock b301 = block(301, "补读正文");
-        var runtime = new DomainKnowledgeRuntime("MAIN", mapOf(List.of(b301, block(201, "系统正文"))), 17000);
+        var runtime = new DomainKnowledgeRuntime("MAIN", mapOf(List.of(block(201, "系统正文"))), 17000);
         when(service.readBlocks(eq(List.of(301L, 999L)), any(), any(), any())).thenReturn(
                 new DomainReadResult(List.of(b301), List.of(999L), null));
         var tool = new ReadDomainKnowledgeTool(service, properties(6000), MAPPER, traceMapper);
         String payload = tool.read(List.of(301L, 999L), toolContext(runtime, new LinkedHashMap<>()));
         JsonNode json = MAPPER.readTree(payload);
-        assertThat(json.get("status").asText()).isEqualTo("PARTIAL");
+        assertThat(json.get("status").asText()).isEqualTo("OK");
         assertThat(json.get("blocks").get(0).get("id").asInt()).isEqualTo(301);
         assertThat(json.get("blocks").get(0).get("content").asText()).isEqualTo("补读正文");
         assertThat(json.get("invalidIds").get(0).asInt()).isEqualTo(999);

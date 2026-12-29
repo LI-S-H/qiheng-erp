@@ -109,6 +109,15 @@ public final class ContextCompressionHook extends MessagesModelHook {
             return unchanged();
         }
         List<Message> compressed = buildCompressed(messages, cutoff, summary);
+        // 工具响应正文被摘要替换后不再可见，允许模型重新调用知识工具取回，但共享知识 Map 不受影响。
+        MetricKnowledgeRuntime metricRuntime = MetricKnowledgeRuntime.fromConfig(config);
+        if (metricRuntime != null) {
+            metricRuntime.clearToolShown();
+        }
+        DomainKnowledgeRuntime domainRuntime = DomainKnowledgeRuntime.fromConfig(config);
+        if (domainRuntime != null) {
+            domainRuntime.clearToolShown();
+        }
         int after = TokenEstimator.estimate(compressed) + knowledgeTokens;
         log.info("上下文压缩完成 beforeTokens={} afterTokens={} knowledgeTokens={} summarized={} kept={} "
                         + "omittedExchanges={} summaryChars={} elapsedMs={}", before, after, knowledgeTokens,

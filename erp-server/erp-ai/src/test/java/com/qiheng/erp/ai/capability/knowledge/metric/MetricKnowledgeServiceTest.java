@@ -104,6 +104,25 @@ class MetricKnowledgeServiceTest {
     }
 
     @Test
+    void searchToolByIdRespectsPermissionsAndVisibleVersions() {
+        rows.put(1005L, row(1005L, "库存金额", "warehouse", 1, 2, 0, List.of()));
+        when(mapper.selectAnyById(1005L)).thenReturn(rows.get(1005L));
+        try (var service = service(defaultProperties())) {
+            var first = service.searchForTool(List.of("warehouse:query"), "1005", Map.of());
+            assertThat(first.definitions()).extracting(MetricDefinition::id).containsExactly(1005L);
+            assertThat(first.alreadyPresent()).isFalse();
+            var present = service.searchForTool(List.of("warehouse:query"), "ID:1005", Map.of(1005L, 2));
+            assertThat(present.definitions()).isEmpty();
+            assertThat(present.alreadyPresent()).isTrue();
+            var updated = service.searchForTool(List.of("warehouse:query"), "1005", Map.of(1005L, 1));
+            assertThat(updated.definitions()).extracting(MetricDefinition::id).containsExactly(1005L);
+            var denied = service.searchForTool(List.of("sales:query"), "1005", Map.of());
+            assertThat(denied.definitions()).isEmpty();
+            assertThat(denied.alreadyPresent()).isFalse();
+        }
+    }
+
+    @Test
     void emptyAuthorizationSkipsSearchExtractionRerankAndClearsExisting() {
         MetricDefinition existing = definition(100, "库存周转率", 1);
         try (var service = service(defaultProperties())) {

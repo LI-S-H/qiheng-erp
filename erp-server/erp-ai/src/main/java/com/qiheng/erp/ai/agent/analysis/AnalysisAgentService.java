@@ -24,6 +24,7 @@ import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.hook.DomainStateHook;
 import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
 import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchMetricKnowledgeTool;
 import com.qiheng.erp.ai.business.forecast.tool.ForecastAnalysisTool;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.capability.dataset.AnalysisDatasetSummaryService;
@@ -188,7 +189,7 @@ public final class AnalysisAgentService {
                 experienceTools, skillRegistry, skillFileTool, forecastTool, null, null, additionalInterceptors);
     }
 
-    /** 注入领域知识工具；主/分析共享可信运行上下文，子图新增知识显式回写主状态。 */
+    /** 注入领域知识工具（兼容不注册指标工具的调用方）。 */
     public AnalysisAgentService(ChatModel model, PythonAnalysisTool pythonTool, PythonSandboxRuntime sandboxRuntime,
                                 String prompt, AiAgentTraceMapper traces, ObjectMapper mapper, SqlQueryTool sql,
                                 ReadDatasetTool readDatasetTool, ToolJsonInterceptor jsonGuard,
@@ -202,6 +203,28 @@ public final class AnalysisAgentService {
                                 ForecastAnalysisTool forecastTool,
                                 SearchDomainKnowledgeTool domainSearchTool,
                                 ReadDomainKnowledgeTool domainReadTool,
+                                Interceptor... additionalInterceptors) {
+        this(model, pythonTool, sandboxRuntime, prompt, traces, mapper, sql, readDatasetTool, jsonGuard,
+                listDatasetsTool, results, datasetManager, resultStore, compression, experienceInjection,
+                experienceTools, skillRegistry, skillFileTool, forecastTool, domainSearchTool, domainReadTool,
+                null, additionalInterceptors);
+    }
+
+    /** 注入领域知识工具与指标搜索工具；主/分析共享可信运行上下文，子图新增知识显式回写主状态。 */
+    public AnalysisAgentService(ChatModel model, PythonAnalysisTool pythonTool, PythonSandboxRuntime sandboxRuntime,
+                                String prompt, AiAgentTraceMapper traces, ObjectMapper mapper, SqlQueryTool sql,
+                                ReadDatasetTool readDatasetTool, ToolJsonInterceptor jsonGuard,
+                                ListDatasetsTool listDatasetsTool, AnalysisResultTool results,
+                                DatasetManager datasetManager, AnalysisResultStore resultStore,
+                                ContextCompressionFactory compression,
+                                ExperienceInjectionFactory experienceInjection,
+                                SearchExperienceToolFactory experienceTools,
+                                SkillRegistry skillRegistry,
+                                ReadSkillFileTool skillFileTool,
+                                ForecastAnalysisTool forecastTool,
+                                SearchDomainKnowledgeTool domainSearchTool,
+                                ReadDomainKnowledgeTool domainReadTool,
+                                SearchMetricKnowledgeTool metricSearchTool,
                                 Interceptor... additionalInterceptors) {
         this.sandboxRuntime = sandboxRuntime;
         this.traces = traces;
@@ -249,6 +272,9 @@ public final class AnalysisAgentService {
         }
         if (domainReadTool != null) {
             tools.add(domainReadTool);
+        }
+        if (metricSearchTool != null) {
+            tools.add(metricSearchTool);
         }
         if (skillFileTool != null) {
             tools.add(skillFileTool);

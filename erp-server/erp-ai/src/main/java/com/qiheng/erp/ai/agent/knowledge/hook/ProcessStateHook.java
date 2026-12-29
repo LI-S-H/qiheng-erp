@@ -25,12 +25,16 @@ public final class ProcessStateHook extends AgentHook {
         if (runtime == null || !runtime.stateReplace()) {
             return CompletableFuture.completedFuture(Map.of());
         }
-        return CompletableFuture.completedFuture(Map.of(ProcessKnowledgeRuntime.STATE_KEY, runtime.contextMap()));
+        Map<String, Object> update = new java.util.LinkedHashMap<>();
+        update.put(ProcessKnowledgeRuntime.STATE_KEY, runtime.stateContextMap());
+        update.put(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, runtime.guardTempStateMap());
+        return CompletableFuture.completedFuture(update);
     }
 
     @Override
     public Map<String, KeyStrategy> getKeyStrategys() {
-        return Map.of(ProcessKnowledgeRuntime.STATE_KEY, KeyStrategy.REPLACE);
+        return Map.of(ProcessKnowledgeRuntime.STATE_KEY, KeyStrategy.REPLACE,
+                ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, KeyStrategy.REPLACE);
     }
 
     @Override

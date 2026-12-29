@@ -111,6 +111,85 @@ class PurchaseDraftConfirmServiceTest {
         verify(purchaseOrders, never()).createDraftFromConfirmation(any());
     }
 
+    @Test
+    void guardBlockedPurchaseCreateDoesNotExecuteBusinessAndWritesNeedPrerequisite() throws Exception {
+        preparePendingCall("""
+                {"supplierId":"5","warehouseId":"6","expectedArrivalDate":"2026-12-30",
+                 "items":[{"productId":"4","quantity":200}]}
+                """);
+        when(receipts.find(1L, BusinessOperationTypes.PURCHASE_ORDER_CREATE, OPERATION_KEY)).thenReturn(null);
+        var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
+        var runtime = new com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.AGENT_MAIN,
+                Map.of(), 10000, 2000, List.of(), false, java.util.Set.of(), java.util.Set.of(), List.of());
+        when(guard.runtimeFromState(any(), any())).thenReturn(runtime);
+        when(guard.check(eq("prepare_purchase_order_draft"), any(), eq(runtime), eq("run-1")))
+                .thenReturn(com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult.need(
+                        "本次创建采购订单操作尚未执行，请先阅读以下操作规则，并重新确认操作条件。",
+                        "创建采购订单操作规则\n仅允许选择可用供应商", List.of(), "PURCHASE_ORDER", "CREATE",
+                        false, List.of()));
+        var conversations = mock(AiConversationMapper.class);
+        when(conversations.selectOwned(2L, 1L)).thenReturn(new AiConversation());
+        var users = mock(LoginUserService.class);
+        var user = new LoginUser();
+        user.setPermissionCodes(List.of("ai:assistant:use", "purchase:create"));
+        when(users.findByUserId(1L)).thenReturn(user);
+        var guarded = new OrderConfirmationService(agent, saver, runs, conversations, users, new ObjectMapper(),
+                messages, List.of(new PurchaseOrderConfirmationStrategy()), receipts, purchaseOrders, guard);
+
+        var outcome = guarded.confirmPurchaseCreateForUser(1, 2, CALL_ID, approveRequest());
+
+        assertThat(outcome.response().purchaseOrderId()).isNull();
+        assertThat(outcome.response().message()).contains("尚未执行");
+        verify(purchaseOrders, never()).createDraftFromConfirmation(any());
+        verify(lease).startRun();
+        ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
+        verify(graph).updateState(any(RunnableConfig.class), state.capture());
+        ToolResponseMessage response = (ToolResponseMessage) ((List<?>) state.getValue().get("messages")).getFirst();
+        assertThat(response.getResponses().getFirst().responseData())
+                .contains("NEED_PREREQUISITE_KNOWLEDGE").contains("仅允许选择可用供应商");
+        assertThat(state.getValue()).containsKey(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY);
+    }
+
+    @Test
+    void guardAllowedPurchaseCreatePersistsGuardStateAndCreatesOrder() throws Exception {
+        preparePendingCall("""
+                {"supplierId":"5","warehouseId":"6","expectedArrivalDate":"2026-12-30",
+                 "items":[{"productId":"4","quantity":200}]}
+                """);
+        when(receipts.find(1L, BusinessOperationTypes.PURCHASE_ORDER_CREATE, OPERATION_KEY)).thenReturn(null);
+        when(purchaseOrders.createDraftFromConfirmation(any())).thenReturn(purchaseDetail());
+        var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
+        var rule = new com.qiheng.erp.ai.capability.knowledge.process.model.ProcessKnowledge(1L, "PROCESS",
+                "PURCHASE_ORDER", "", "采购订单流程", List.of(), "说明", "流程正文", 1, 1);
+        var runtime = new com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.AGENT_MAIN,
+                Map.of(1L, rule), 10000, 2000, List.of(), false, java.util.Set.of(), java.util.Set.of(), List.of());
+        when(guard.runtimeFromState(any(), any())).thenReturn(runtime);
+        when(guard.check(eq("prepare_purchase_order_draft"), any(), eq(runtime), eq("run-1")))
+                .thenReturn(com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult.allowed(
+                        "PURCHASE_ORDER", "CREATE"));
+        var conversations = mock(AiConversationMapper.class);
+        when(conversations.selectOwned(2L, 1L)).thenReturn(new AiConversation());
+        var users = mock(LoginUserService.class);
+        var user = new LoginUser();
+        user.setPermissionCodes(List.of("ai:assistant:use", "purchase:create"));
+        when(users.findByUserId(1L)).thenReturn(user);
+        var guarded = new OrderConfirmationService(agent, saver, runs, conversations, users, new ObjectMapper(),
+                messages, List.of(new PurchaseOrderConfirmationStrategy()), receipts, purchaseOrders, guard);
+
+        var outcome = guarded.confirmPurchaseCreateForUser(1, 2, CALL_ID, approveRequest());
+
+        assertThat(outcome.response().outcome()).isEqualTo("CONFIRMED");
+        verify(purchaseOrders).createDraftFromConfirmation(any());
+        ArgumentCaptor<Map<String, Object>> states = ArgumentCaptor.forClass(Map.class);
+        verify(graph, org.mockito.Mockito.times(2)).updateState(any(RunnableConfig.class), states.capture());
+        assertThat(states.getAllValues())
+                .anySatisfy(state -> assertThat(state).containsKey(
+                        com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY));
+    }
+
     private void preparePendingCall(String arguments) {
         Checkpoint checkpoint = checkoutWithMessages(List.of(assistantCall(arguments)));
         when(checkpoint.getNextNodeId()).thenReturn(HITL_NODE);

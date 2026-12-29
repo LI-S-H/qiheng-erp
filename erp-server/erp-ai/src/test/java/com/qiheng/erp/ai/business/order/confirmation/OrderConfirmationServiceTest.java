@@ -140,6 +140,57 @@ class OrderConfirmationServiceTest {
     }
 
     @Test
+    void confirmationResumeRechecksRuleVersionAndBlocksNormalResultWhenOutdated() throws Exception {
+        var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
+        var runtime = new com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.AGENT_MAIN,
+                Map.of(), 10000, 2000, List.of(), false, java.util.Set.of(), java.util.Set.of(), List.of());
+        when(guard.runtimeFromState(any(), any())).thenReturn(runtime);
+        when(guard.check(eq("submit_purchase_order"), any(), eq(runtime), eq("run-1")))
+                .thenReturn(com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult.need(
+                        "本次提交采购订单操作尚未执行，请先阅读以下操作规则，并重新确认操作条件。",
+                        "提交采购订单操作规则\n新版审批规则", List.of(), "PURCHASE_ORDER", "SUBMIT", false,
+                        List.of()));
+        Fixture fixture = fixture("submit_purchase_order", HITL_NODE, guard);
+        PurchaseOrderActionReceipt receipt = new PurchaseOrderActionReceipt(
+                "submitted", "7001", "PO001", "SUBMITTED", null, null, "2026-12-02", null);
+
+        OrderConfirmationService.ResumedRun resumed = fixture.service()
+                .resolveActionForUser(1, 2, TOOL_CALL_ID, receipt);
+        invokeApplier(fixture, resumed);
+
+        ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
+        verify(fixture.graph()).updateState(any(RunnableConfig.class), state.capture());
+        ToolResponseMessage response = (ToolResponseMessage) ((List<?>) state.getValue().get("messages"))
+                .getFirst();
+        assertThat(response.getResponses().getFirst().responseData())
+                .contains("NEED_PREREQUISITE_KNOWLEDGE").contains("新版审批规则")
+                .doesNotContain("用户同意提交");
+        assertThat(state.getValue()).containsKey(
+                com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY);
+        verify(fixture.store(), org.mockito.Mockito.never()).append(any(AiMessage.class));
+    }
+
+    @Test
+    void rejectedConfirmationSkipsGuardAndWritesNormalResult() throws Exception {
+        var guard = mock(com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard.class);
+        Fixture fixture = fixture("prepare_sales_order_draft", HITL_NODE, guard);
+        SalesOrderDraftReceipt receipt = new SalesOrderDraftReceipt(
+                "rejected", null, null, null, null, null, null, List.of("不需要了"), null);
+
+        OrderConfirmationService.ResumedRun resumed = fixture.service()
+                .resolveDraftForUser(1, 2, TOOL_CALL_ID, receipt);
+        invokeApplier(fixture, resumed);
+
+        verify(guard, org.mockito.Mockito.never()).check(any(), any(), any(), any());
+        ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
+        verify(fixture.graph()).updateState(any(RunnableConfig.class), state.capture());
+        ToolResponseMessage response = (ToolResponseMessage) ((List<?>) state.getValue().get("messages"))
+                .getFirst();
+        assertThat(response.getResponses().getFirst().responseData()).contains("用户驳回");
+    }
+
+    @Test
     void expiredCheckpointIsRejected() throws Exception {
         Fixture fixture = fixture("prepare_sales_order_draft", "_AGENT_TOOL_");
         SalesOrderDraftReceipt receipt = new SalesOrderDraftReceipt(
@@ -163,6 +214,11 @@ class OrderConfirmationServiceTest {
     private static final String HITL_NODE = "_AGENT_HOOK_HITL";
 
     private Fixture fixture(String toolName, String nextNode) {
+        return fixture(toolName, nextNode, null);
+    }
+
+    private Fixture fixture(String toolName, String nextNode,
+                            com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard guard) {
         ReactAgent agent = mock(ReactAgent.class);
         CompiledGraph graph = mock(CompiledGraph.class);
         when(agent.getAndCompileGraph()).thenReturn(graph);
@@ -183,9 +239,12 @@ class OrderConfirmationServiceTest {
         when(users.findByUserId(1L)).thenReturn(user);
         ConversationMessageStore store = mock(ConversationMessageStore.class);
 
-        OrderConfirmationService service = new OrderConfirmationService(agent, saver, runs, conversations,
-                users, new ObjectMapper(), store,
-                List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy()));
+        OrderConfirmationService service = guard == null
+                ? new OrderConfirmationService(agent, saver, runs, conversations, users, new ObjectMapper(), store,
+                List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy()))
+                : new OrderConfirmationService(agent, saver, runs, conversations, users, new ObjectMapper(), store,
+                List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy()), null, null,
+                guard);
         return new Fixture(service, runs, graph, store, checkpoint);
     }
 

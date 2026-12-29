@@ -125,6 +125,10 @@ public class MainAgentConfiguration {
     private com.qiheng.erp.ai.agent.knowledge.tool.SearchMetricKnowledgeTool metricSearchTool;
     @Autowired(required = false)
     private com.qiheng.erp.ai.agent.knowledge.tool.SearchProcessKnowledgeTool processSearchTool;
+    @Autowired(required = false)
+    private com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard processGuard;
+    @Autowired(required = false)
+    private AiAgentTraceMapper traceMapper;
 
     /**
      * 不挂载技能注册表的兼容入口，供测试和内部构造使用。
@@ -249,6 +253,10 @@ public class MainAgentConfiguration {
         if (users != null && returnOrders != null) {
             hooks.add(new OrderToolPermissionHook(users, returnOrders));
         }
+        if (processGuard != null) {
+            hooks.add(new com.qiheng.erp.ai.agent.knowledge.hook.ProcessKnowledgeGuardHook(processGuard,
+                    new ObjectMapper(), traceMapper));
+        }
         var builder = ReactAgent.builder().name("main_agent").model(mainModel(model)).systemPrompt(prompt)
                 .methodTools(tools.toArray())
                 .hooks(hooks)
@@ -295,10 +303,12 @@ public class MainAgentConfiguration {
                                                             LoginUserService users, ObjectMapper mapper,
                                                             ConversationMessageStore messages,
                                                             BizOperationReceiptStore operationReceipts,
-                                                            IPurchaseOrderService purchaseOrders) {
+                                                            IPurchaseOrderService purchaseOrders,
+                                                            ObjectProvider<com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard> processGuard) {
         return new OrderConfirmationService(mainAgent, saver, runs, conversations, users, mapper, messages,
                 List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy(),
-                new ReturnOrderConfirmationStrategy()), operationReceipts, purchaseOrders);
+                new ReturnOrderConfirmationStrategy()), operationReceipts, purchaseOrders,
+                processGuard.getIfAvailable());
     }
 
     /**

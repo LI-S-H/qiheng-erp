@@ -424,6 +424,7 @@ public final class MainAgentService implements AgentRunResumePort {
                     KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> processOutcome =
                             processAssembler.assemble(processTurn, omission);
                     omission = processOutcome.omissionState();
+                    restoreGuardTemp(processOutcome.runtime(), checkpoint.orElse(null));
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
@@ -492,6 +493,7 @@ public final class MainAgentService implements AgentRunResumePort {
                     DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
                     ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
                             .runtime();
+                    restoreGuardTemp(processRuntime, checkpoint);
                     subscribeRun(config, recorder, runKey, runId, Map.of(), lock, owner, sink, false,
                             metricRuntime, domainRuntime, processRuntime, omission);
                 } catch (Exception error) {
@@ -602,6 +604,7 @@ public final class MainAgentService implements AgentRunResumePort {
                     DomainKnowledgeRuntime domainRuntime = domainAssembler.revalidate(domainTurn, omission).runtime();
                     ProcessKnowledgeRuntime processRuntime = processAssembler.revalidate(processTurn, omission)
                             .runtime();
+                    restoreGuardTemp(processRuntime, latest);
                     runs.put(runKey, new RuntimeSnapshot(runId, "RUNNING", null));
                     sink.next(NodeOutput.of("run_started", "main_agent", new OverAllState(
                             Map.of("runId", runId, "conversationId", String.valueOf(conversationId))), null));
@@ -771,6 +774,14 @@ public final class MainAgentService implements AgentRunResumePort {
                     error.getClass().getSimpleName());
             return unavailableProcessTurn();
         }
+    }
+
+    /** 恢复预算已满时门禁记录的本次任务临时规则凭证。 */
+    private void restoreGuardTemp(ProcessKnowledgeRuntime runtime, Checkpoint checkpoint) {
+        if (runtime == null || checkpoint == null || checkpoint.getState() == null) {
+            return;
+        }
+        runtime.restoreGuardTemp(checkpoint.getState().get(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY));
     }
 
     private ProcessTurnResult unavailableProcessTurn() {

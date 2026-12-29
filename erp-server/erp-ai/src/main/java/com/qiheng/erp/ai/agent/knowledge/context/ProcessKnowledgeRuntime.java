@@ -25,6 +25,7 @@ public final class ProcessKnowledgeRuntime {
 
     public static final String METADATA_KEY = "processKnowledgeContext";
     public static final String STATE_KEY = "processContext";
+    public static final String GUARD_TEMP_STATE_KEY = "processGuardTemp";
     public static final String AGENT_MAIN = "MAIN";
 
     private final String agentType;
@@ -36,6 +37,7 @@ public final class ProcessKnowledgeRuntime {
     private final Set<Long> rehitIds;
     private final List<KnowledgeOmissionHint> promptOmitted;
     private final Map<Long, ProcessKnowledge> knowledge;
+    private final Map<String, Map<String, Object>> guardTemp = new LinkedHashMap<>();
     private final Map<Long, Integer> toolShownVersions = new LinkedHashMap<>();
     private volatile int availableTokens = -1;
     private volatile ProcessKnowledgeRenderer.Rendered rendered;
@@ -89,6 +91,7 @@ public final class ProcessKnowledgeRuntime {
                 notices, stateReplace, addedIds, rehitIds, hints);
         copy.availableTokens = availableTokens;
         copy.toolShownVersions.putAll(toolShownVersions);
+        copy.guardTemp.putAll(guardTemp);
         return copy;
     }
 
@@ -100,13 +103,88 @@ public final class ProcessKnowledgeRuntime {
         return AGENT_MAIN.equals(agentType);
     }
 
-    public Map<Long, ProcessKnowledge> knowledge() {
+    public synchronized Map<Long, ProcessKnowledge> knowledge() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(knowledge));
+    }
+
+    /** 对外只读快照；不暴露内部可变 Map。 */
+    public synchronized Map<Long, ProcessKnowledge> contextMap() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(knowledge));
+    }
+
+    /** StateHook 写入 State 的同一份权威 Map，门禁受控补规则后可被持久化。 */
+    public synchronized Map<Long, ProcessKnowledge> stateContextMap() {
         return knowledge;
     }
 
-    /** 写回 State 的权威 Map 引用。 */
-    public Map<Long, ProcessKnowledge> contextMap() {
-        return knowledge;
+    /** 门禁受控补充/更新规则：仅允许替换为当前 MySQL 核实版本。 */
+    public synchronized void admitKnowledge(ProcessKnowledge item) {
+        if (item == null || item.id() <= 0) {
+            return;
+        }
+        knowledge.put(item.id(), item);
+        this.rendered = null;
+    }
+
+    /** 按方案 13.6 记录预算已满时本次任务已提供规则及版本。 */
+    public synchronized Map<String, Object> guardTemp(String toolName, String businessKey) {
+        Map<String, Object> record = guardTemp.get(tempKey(toolName, businessKey));
+        return record == null ? null : new LinkedHashMap<>(record);
+    }
+
+    public synchronized void putGuardTemp(String toolName, String businessKey, String runId,
+                                          String processCode, String operationCode, int processVersion,
+                                          int operationVersion, int attempts) {
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("runId", runId);
+        record.put("processCode", processCode);
+        record.put("operationCode", operationCode);
+        record.put("processVersion", processVersion);
+        record.put("operationVersion", operationVersion);
+        record.put("attempts", attempts);
+        guardTemp.put(tempKey(toolName, businessKey), record);
+    }
+
+    /** 允许执行后清理对应临时记录；参数对应业务对象变化时清掉旧记录。 */
+    public synchronized void clearGuardTemp(String toolName, String businessKey) {
+        guardTemp.remove(tempKey(toolName, businessKey));
+    }
+
+    public synchronized void cleanGuardTempForTool(String toolName, String businessKey) {
+        String keep = tempKey(toolName, businessKey);
+        guardTemp.keySet().removeIf(key -> key.startsWith(toolName + "|") && !key.equals(keep));
+    }
+
+    public synchronized Map<String, Map<String, Object>> guardTempStateMap() {
+        Map<String, Map<String, Object>> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, Object>> entry : guardTemp.entrySet()) {
+            copy.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
+        }
+        return copy;
+    }
+
+    /** 从 Checkpoint State 恢复临时门禁记录（兼容 Redis 字符串化键值）。 */
+    public synchronized void restoreGuardTemp(Object raw) {
+        guardTemp.clear();
+        if (!(raw instanceof Map<?, ?> outer)) {
+            return;
+        }
+        for (Map.Entry<?, ?> entry : outer.entrySet()) {
+            if (entry.getKey() == null || !(entry.getValue() instanceof Map<?, ?> values)) {
+                continue;
+            }
+            Map<String, Object> record = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> value : values.entrySet()) {
+                if (value.getKey() != null) {
+                    record.put(String.valueOf(value.getKey()), value.getValue());
+                }
+            }
+            guardTemp.put(String.valueOf(entry.getKey()), record);
+        }
+    }
+
+    private static String tempKey(String toolName, String businessKey) {
+        return (toolName == null ? "" : toolName) + "|" + (businessKey == null ? "" : businessKey);
     }
 
     public int maxTokens() {
@@ -231,7 +309,7 @@ public final class ProcessKnowledgeRuntime {
                 }
             }
         }
-        return Collections.unmodifiableMap(ordered);
+        return ordered;
     }
 
     private static String normalizeAgent(String agentType) {

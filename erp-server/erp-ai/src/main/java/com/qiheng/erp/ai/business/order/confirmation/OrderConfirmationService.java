@@ -12,6 +12,9 @@ import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftConfirmRequest;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftConfirmResponse;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftExecution;
 import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftReceipt;
+import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult;
+import com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
 import com.qiheng.erp.ai.shared.agent.ConfirmationExpiredException;
 import com.qiheng.erp.ai.shared.agent.ConfirmationLease;
@@ -117,6 +120,7 @@ public final class OrderConfirmationService {
     private final List<OrderConfirmationStrategy> strategies;
     private final BizOperationReceiptStore operationReceipts;
     private final IPurchaseOrderService purchaseOrders;
+    private final ProcessKnowledgeGuard processGuard;
 
     /**
      * 注入图、检查点与会话校验依赖。
@@ -149,6 +153,17 @@ public final class OrderConfirmationService {
                                     List<OrderConfirmationStrategy> strategies,
                                     BizOperationReceiptStore operationReceipts,
                                     IPurchaseOrderService purchaseOrders) {
+        this(agent, saver, runs, conversations, users, mapper, messages, strategies, operationReceipts,
+                purchaseOrders, null);
+    }
+
+    /** 注入业务写操作流程知识门禁；为空时保持原有写入路径（兼容旧测试与关闭流程知识配置）。 */
+    public OrderConfirmationService(ReactAgent agent, RedisSaver saver, AgentRunResumePort runs,
+                                    AiConversationMapper conversations, LoginUserService users,
+                                    ObjectMapper mapper, ConversationMessageStore messages,
+                                    List<OrderConfirmationStrategy> strategies,
+                                    BizOperationReceiptStore operationReceipts,
+                                    IPurchaseOrderService purchaseOrders, ProcessKnowledgeGuard processGuard) {
         this.agent = agent;
         this.saver = saver;
         this.runs = runs;
@@ -159,6 +174,7 @@ public final class OrderConfirmationService {
         this.strategies = List.copyOf(strategies);
         this.operationReceipts = operationReceipts;
         this.purchaseOrders = purchaseOrders;
+        this.processGuard = processGuard;
     }
 
     /**
@@ -422,6 +438,19 @@ public final class OrderConfirmationService {
                                                          PurchaseDraftConfirmRequest request) throws Exception {
         // 无效请求不代表采购执行失败，交给外层释放租约，保留待确认调用。
         PurchaseOrderCreateDto dto = toPurchaseCreateDto(request.params(), operationKey);
+        if (processGuard != null) {
+            ProcessKnowledgeRuntime runtime = processGuard.runtimeFromState(lease.checkpoint().getState(), mapper);
+            ProcessGuardResult guardResult = processGuard.check(PURCHASE_CREATE_TOOL, parseArguments(call.arguments()),
+                    runtime, runId);
+            if (!guardResult.allowed()) {
+                writeToolResponse(lease.config(), lease.checkpoint(), call, guardResult.toToolResponseJson(),
+                        guardState(runtime));
+                return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
+                        OUTCOME_FAILED_REPORTED, CONFIRMATION_RESOLVED, false, null, null, null,
+                        guardResult.message()), lease.startRun(), lease::release);
+            }
+            persistGuardState(lease.config(), lease.checkpoint(), runtime);
+        }
         PurchaseOrderDetailVo detail;
         try {
             detail = purchaseOrders.createDraftFromConfirmation(dto);
@@ -890,6 +919,8 @@ public final class OrderConfirmationService {
             runId = UUID.randomUUID().toString();
         }
         String resumedRunId = runId;
+        String receiptStatus = statusOf(receipt);
+        boolean executedAction = !"rejected".equals(receiptStatus) && !"failed".equals(receiptStatus);
         Flux<NodeOutput> outputs = runs.resumeAfterConfirmation(userId, conversationId, runId,
                 (runConfig, lockedCheckpoint) -> {
                     AssistantMessage.ToolCall call = requirePendingCall(lockedCheckpoint, toolCallId);
@@ -908,7 +939,21 @@ public final class OrderConfirmationService {
                         modelResult = OrderConfirmationTexts.actionText(confirmation, mapper);
                         displayRecord = OrderConfirmationTexts.actionRecord(confirmation);
                     }
-                    writeToolResponse(runConfig, lockedCheckpoint, call, modelResult);
+                    Map<String, Object> guardState = Map.of();
+                    if (processGuard != null && executedAction) {
+                        ProcessKnowledgeRuntime runtime = processGuard.runtimeFromState(
+                                lockedCheckpoint.getState(), mapper);
+                        ProcessGuardResult guardResult = processGuard.check(call.name(),
+                                parseArguments(call.arguments()), runtime, resumedRunId);
+                        if (!guardResult.allowed()) {
+                            // 人工确认恢复后重新核对规则版本；版本变化时不写入正常回执，要求模型重读规则。
+                            writeToolResponse(runConfig, lockedCheckpoint, call,
+                                    guardResult.toToolResponseJson(), guardState(runtime));
+                            return;
+                        }
+                        guardState = guardState(runtime);
+                    }
+                    writeToolResponse(runConfig, lockedCheckpoint, call, modelResult, guardState);
                     recordResult(userId, conversationId, resumedRunId, call, displayRecord);
                 });
         return new ResumedRun(runId, outputs);
@@ -917,12 +962,36 @@ public final class OrderConfirmationService {
     /** 把给模型的结论文本写入检查点。 */
     private void writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
                                    AssistantMessage.ToolCall call, String modelResult) throws Exception {
+        writeToolResponse(config, checkpoint, call, modelResult, Map.of());
+    }
+
+    private void writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
+                                   AssistantMessage.ToolCall call, String modelResult,
+                                   Map<String, Object> extraState) throws Exception {
         ToolResponseMessage response = ToolResponseMessage.builder()
                 .responses(List.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), modelResult)))
                 .build();
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("messages", List.of(response));
+        if (extraState != null && !extraState.isEmpty()) {
+            update.putAll(extraState);
+        }
+        agent.getAndCompileGraph().updateState(
+                RunnableConfig.builder(config).checkPointId(checkpoint.getId()).build(), update);
+    }
+
+    private Map<String, Object> guardState(ProcessKnowledgeRuntime runtime) {
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put(ProcessKnowledgeRuntime.STATE_KEY, runtime.stateContextMap());
+        state.put(ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY, runtime.guardTempStateMap());
+        return state;
+    }
+
+    private void persistGuardState(RunnableConfig config, Checkpoint checkpoint,
+                                   ProcessKnowledgeRuntime runtime) throws Exception {
         agent.getAndCompileGraph().updateState(
                 RunnableConfig.builder(config).checkPointId(checkpoint.getId()).build(),
-                Map.of("messages", List.of(response)));
+                guardState(runtime));
     }
 
     /** 保存一条工具结果，供历史卡片展示；失败不影响已经完成的确认。 */

@@ -2,8 +2,8 @@ package com.qiheng.erp.ai.agent.analysis;
 
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;

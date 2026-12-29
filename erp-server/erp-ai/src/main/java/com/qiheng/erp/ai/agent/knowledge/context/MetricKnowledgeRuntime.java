@@ -1,5 +1,6 @@
-package com.qiheng.erp.ai.capability.knowledge.metric;
+package com.qiheng.erp.ai.agent.knowledge.context;
 
+import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
@@ -265,6 +266,16 @@ public final class MetricKnowledgeRuntime {
     public static MetricKnowledgeRuntime unavailable(String agentType, List<String> notices) {
         // 无指标定义但必须保留简短降级提示，给提示留出基本渲染额度。
         return new MetricKnowledgeRuntime(agentType, Map.of(), Set.of(), null, 512, 0, notices, false);
+    }
+
+    /** 由业务层准备结果构建主智能体视图；运行时对象不进入业务层。 */
+    public static MetricKnowledgeRuntime from(com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult result) {
+        if (result == null) {
+            return null;
+        }
+        return new MetricKnowledgeRuntime(AGENT_MAIN, result.metricContext(), result.authorizedSchema(),
+                result.maxContextTokens(), result.overflowTokens(), result.notices(), result.stateReplace(),
+                result.addedIds(), result.tableOnlyAuthorization(), result.catalog());
     }
 
     /** 从运行配置读取可信指标上下文；不存在返回 null。 */

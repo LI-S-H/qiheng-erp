@@ -1,6 +1,6 @@
 package com.qiheng.erp.ai.capability.sql;
 
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.sql.SqlQueryTool;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;

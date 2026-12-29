@@ -1,4 +1,4 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.context;
 
 import java.util.List;
 

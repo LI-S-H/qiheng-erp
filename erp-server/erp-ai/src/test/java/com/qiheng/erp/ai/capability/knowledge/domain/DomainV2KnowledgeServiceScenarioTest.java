@@ -1,5 +1,15 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+
+
+
+
+import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.hook.DomainStateHook;
+import com.qiheng.erp.ai.agent.knowledge.interceptor.DomainKnowledgeInterceptor;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextConstants;
@@ -126,7 +136,6 @@ class DomainV2KnowledgeServiceScenarioTest {
                 }
                 return result;
             });
-            when(rewriter.completedTurns(any(), anyString(), anyInt())).thenReturn(List.of());
             service = new DomainKnowledgeService(properties, documentMapper, chunkMapper, rewriter, retrieval, MAPPER);
         }
 
@@ -201,7 +210,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         f.row(402, 1, 202L, true, 50, "子块C正文", "子主题");
         Map<Long, DomainKnowledgeBlock> existing = Map.of(202L, stored(f.rows.get(202L), 1));
         var revalidated = f.service.revalidateOnly(existing);
-        var runtime = revalidated.runtime();
+        var runtime = DomainKnowledgeRuntime.from(revalidated);
         assertThat(runtime.rendered().omittedIds()).containsExactly(202L);
         assertThat(runtime.visibleIds()).isEmpty();
 
@@ -261,7 +270,7 @@ class DomainV2KnowledgeServiceScenarioTest {
                 "user_turn", false);
         assertThat(upgraded.domainContext()).containsOnlyKeys(202L);
         assertThat(upgraded.trace().coverageByParent().get(202L)).isEqualTo(0.70);
-        assertThat(upgraded.runtime().rendered().text()).contains("父块1000正文");
+        assertThat(DomainKnowledgeRuntime.from(upgraded).rendered().text()).contains("父块1000正文");
 
         // 699 / 1000 不升级，保留子块
         var belowFixture = new Fixture();
@@ -390,12 +399,12 @@ class DomainV2KnowledgeServiceScenarioTest {
                     .thenReturn(degradation(!rerankFailure, rerankFailure));
             var result = f.service.prepareTurn("新问题", List.of(), existing, "user_turn", false);
             assertThat(result.domainContext()).containsOnlyKeys(501L);
-            assertThat(result.runtime().stateReplace()).isTrue();
-            assertThat(result.runtime().blocks()).containsOnlyKeys(501L);
-            String rendered = result.runtime().rendered().text();
+            assertThat(DomainKnowledgeRuntime.from(result).stateReplace()).isTrue();
+            assertThat(DomainKnowledgeRuntime.from(result).blocks()).containsOnlyKeys(501L);
+            String rendered = DomainKnowledgeRuntime.from(result).rendered().text();
             assertThat(rendered).contains("已有正文501");
             assertThat(rendered).contains(rerankFailure ? "评分暂不可用" : "暂不可用");
-            assertThat(result.runtime().notices()).isNotEmpty();
+            assertThat(DomainKnowledgeRuntime.from(result).notices()).isNotEmpty();
         }
     }
 
@@ -413,9 +422,9 @@ class DomainV2KnowledgeServiceScenarioTest {
         f.validationFailures.set(1);
         var failed = f.service.prepareTurn("本轮问题", List.of(), existing, "user_turn", false);
         assertThat(failed.domainContext()).isEmpty();
-        assertThat(failed.runtime().stateReplace()).isFalse();
-        assertThat(failed.runtime().rendered().text()).contains("暂时无法核实");
-        assertThat(failed.runtime().rendered().text()).doesNotContain("原有知识501", "原有知识502");
+        assertThat(DomainKnowledgeRuntime.from(failed).stateReplace()).isFalse();
+        assertThat(DomainKnowledgeRuntime.from(failed).rendered().text()).contains("暂时无法核实");
+        assertThat(DomainKnowledgeRuntime.from(failed).rendered().text()).doesNotContain("原有知识501", "原有知识502");
 
         // 工具轮：真实 ReactAgent + DomainStateHook + 两个工具；失败轮 runtime 不得覆盖原 checkpoint
         decision(f, true);
@@ -423,7 +432,7 @@ class DomainV2KnowledgeServiceScenarioTest {
                 .thenReturn(DomainQueryDecision.retrieve("工具改写", false, null, "m", 1));
         when(f.retrieval.retrieve(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(f.rows.get(503L), 0.9)), List.of()));
-        var runtime = failed.runtime();
+        var runtime = DomainKnowledgeRuntime.from(failed);
         var searchTool = new SearchDomainKnowledgeTool(f.service, f.properties, MAPPER, null);
         AnalysisAgentService analysisService = mock(AnalysisAgentService.class);
         ArgumentCaptor<AnalysisCommand> analysisCaptor = ArgumentCaptor.forClass(AnalysisCommand.class);
@@ -489,7 +498,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         decision(f, false);
         var recovered = f.service.prepareTurn("下一轮问题", List.of(), existing, "user_turn", false);
         assertThat(recovered.domainContext().keySet()).containsExactly(501L, 502L);
-        assertThat(recovered.runtime().stateReplace()).isTrue();
-        assertThat(recovered.runtime().rendered().text()).contains("原有知识501", "原有知识502");
+        assertThat(DomainKnowledgeRuntime.from(recovered).stateReplace()).isTrue();
+        assertThat(DomainKnowledgeRuntime.from(recovered).rendered().text()).contains("原有知识501", "原有知识502");
     }
 }

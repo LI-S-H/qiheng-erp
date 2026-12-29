@@ -1,5 +1,9 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+
+
+import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;

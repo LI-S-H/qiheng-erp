@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDependency;
@@ -146,7 +148,8 @@ class MetricKnowledgeServiceTest {
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 11L, List.of("warehouse:query"),
-                    "其中哪些商品库存积压", List.of(new UserMessage("上次问题"), new AssistantMessage("上次回答")),
+                    "其中哪些商品库存积压", List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                            "上次问题", "上次回答")),
                     existing);
 
             assertThat(result.metricContext()).containsOnlyKeys(100L, 200L);
@@ -329,7 +332,7 @@ class MetricKnowledgeServiceTest {
                     .anyMatch(text -> text.contains("索引版本与库版本不一致"))
                     .anyMatch(text -> text.contains("均未通过回表复核"));
             // 评分通过但回表全部被拒绝时，需要与正常低分或无命中区分。
-            assertThat(result.runtime().notices()).contains("本轮部分指标未能完成核实，请说明限制或稍后重试。");
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).contains("本轮部分指标未能完成核实，请说明限制或稍后重试。");
             @SuppressWarnings("unchecked")
             ArgumentCaptor<Collection<Long>> ids = ArgumentCaptor.forClass(Collection.class);
             verify(mapper).selectAnyByIds(ids.capture());
@@ -379,7 +382,7 @@ class MetricKnowledgeServiceTest {
                     .anyMatch(text -> text.contains("最新版本刷新"))
                     .anyMatch(text -> text.contains("权限变化"))
                     .anyMatch(text -> text.contains("停用或删除"));
-            assertThat(result.runtime().notices())
+            assertThat(MetricKnowledgeRuntime.from(result).notices())
                     .anyMatch(text -> text.contains("v1") && text.contains("v3") && text.contains("口径变化"));
             verify(mapper).selectAnyByIds(anyCollection());
             verifyNoInteractions(searchService, rerankService, extractor);
@@ -470,9 +473,9 @@ class MetricKnowledgeServiceTest {
             MetricTurnResult result = service.prepareTurn(1L, 19L, List.of("warehouse:query"),
                     "跨表指标", List.of(), Map.of(1L, definition(1, "跨表指标", 1)));
 
-            assertThat(result.runtime().authorizedTables()).containsExactlyInAnyOrder(
+            assertThat(MetricKnowledgeRuntime.from(result).authorizedTables()).containsExactlyInAnyOrder(
                     "stock_bill", "warehouse_stock");
-            String analysis = result.runtime().forAgent(MetricKnowledgeRuntime.AGENT_ANALYSIS)
+            String analysis = MetricKnowledgeRuntime.from(result).forAgent(MetricKnowledgeRuntime.AGENT_ANALYSIS)
                     .rendered().text();
             assertThat(analysis).contains("授权依赖", "confirmed_at", "change_qty", "不能据此计算");
             assertThat(analysis).doesNotContain("sales_order", "secret_column", "读取 sales_order",
@@ -494,7 +497,7 @@ class MetricKnowledgeServiceTest {
             assertThat(result.metricContext()).containsOnlyKeys(1L, 2L);
             assertThat(result.trace().warnings())
                     .anyMatch(text -> text.contains("需要向用户澄清") && text.contains("同名指标"));
-            assertThat(result.runtime().rendered().text())
+            assertThat(MetricKnowledgeRuntime.from(result).rendered().text())
                     .contains("多个不同口径定义", "ID：1、2", "必须先向用户澄清");
         }
     }
@@ -517,15 +520,15 @@ class MetricKnowledgeServiceTest {
             MetricTurnResult missing = service.prepareTurn(1L, 21L, List.of("warehouse:query"),
                     "再加上库存周转率", List.of(), existing);
             assertThat(missing.metricContext()).containsOnlyKeys(1005L);
-            assertThat(missing.runtime().notices()).contains("本轮未新增指标知识。");
-            assertThat(missing.runtime().notices()).noneMatch(text -> text.contains("库存周转率"));
-            assertThat(missing.runtime().notices()).noneMatch(text -> text.contains("1001")
+            assertThat(MetricKnowledgeRuntime.from(missing).notices()).contains("本轮未新增指标知识。");
+            assertThat(MetricKnowledgeRuntime.from(missing).notices()).noneMatch(text -> text.contains("库存周转率"));
+            assertThat(MetricKnowledgeRuntime.from(missing).notices()).noneMatch(text -> text.contains("1001")
                     || text.contains("停用"));
 
             MetricTurnResult satisfied = service.prepareTurn(1L, 21L, List.of("warehouse:query"),
                     "还是只看上个月的库存金额", List.of(), missing.metricContext());
             assertThat(satisfied.metricContext()).containsOnlyKeys(1005L);
-            assertThat(satisfied.runtime().notices()).contains("本轮未新增指标知识。");
+            assertThat(MetricKnowledgeRuntime.from(satisfied).notices()).contains("本轮未新增指标知识。");
         }
     }
 
@@ -540,7 +543,7 @@ class MetricKnowledgeServiceTest {
             MetricTurnResult result = service.prepareTurn(1L, 22L, List.of("warehouse:query"),
                     "你好，请问你能做什么", List.of(), null);
             assertThat(result.metricContext()).isEmpty();
-            assertThat(result.runtime().notices()).contains("本轮未新增指标知识。");
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).contains("本轮未新增指标知识。");
             assertThat(result.trace().rerankCalled()).isTrue();
         }
     }
@@ -561,8 +564,8 @@ class MetricKnowledgeServiceTest {
             MetricTurnResult result = service.prepareTurn(1L, 23L, List.of("warehouse:query"),
                     "目标指标是多少", List.of(), null);
             assertThat(result.metricContext()).isEmpty();
-            assertThat(result.runtime().notices()).contains("本轮未新增指标知识。");
-            assertThat(result.runtime().notices()).noneMatch(text -> text.contains("目标指标"));
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).contains("本轮未新增指标知识。");
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).noneMatch(text -> text.contains("目标指标"));
         }
     }
 
@@ -582,7 +585,7 @@ class MetricKnowledgeServiceTest {
             MetricTurnResult result = service.prepareTurn(1L, 27L, List.of("warehouse:query"),
                     "库存金额和缺失指标", List.of(), null);
             assertThat(result.metricContext()).containsOnlyKeys(200L);
-            assertThat(result.runtime().notices()).noneMatch(text -> text.contains("缺失指标")
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).noneMatch(text -> text.contains("缺失指标")
                     || text.contains("暂未取得可用的「库存金额」"));
         }
     }
@@ -653,8 +656,8 @@ class MetricKnowledgeServiceTest {
             long elapsed = (System.nanoTime() - started) / 1_000_000;
             assertThat(elapsed).isLessThan(1000L);
             assertThat(result.metricContext()).isEmpty();
-            assertThat(result.runtime().stateReplace()).isFalse();
-            assertThat(result.runtime().notices()).anyMatch(text -> text.contains("超时"));
+            assertThat(MetricKnowledgeRuntime.from(result).stateReplace()).isFalse();
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).anyMatch(text -> text.contains("超时"));
             assertThat(result.trace().warnings()).anyMatch(text -> text.contains("超过")
                     || text.contains("超时"));
         }
@@ -665,7 +668,7 @@ class MetricKnowledgeServiceTest {
         try (var service = service(tableModeProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 1L, List.of("ai:assistant:use"),
                     "库存", List.of(), null);
-            assertThat(result.runtime().rendered().text()).contains("当前用户权限不支持完成这项查询");
+            assertThat(MetricKnowledgeRuntime.from(result).rendered().text()).contains("当前用户权限不支持完成这项查询");
             verifyNoInteractions(searchService);
         }
     }
@@ -684,10 +687,10 @@ class MetricKnowledgeServiceTest {
         try (var service = service(tableModeProperties())) {
             MetricTurnResult result = service.revalidateOnly(List.of("warehouse:query"), existing);
             assertThat(result.metricContext()).containsKey(200L);
-            assertThat(result.runtime().authorizedTables()).doesNotContain("sales_order");
-            assertThat(result.runtime().forAgent(MetricKnowledgeRuntime.AGENT_SQL).rendered().text())
+            assertThat(MetricKnowledgeRuntime.from(result).authorizedTables()).doesNotContain("sales_order");
+            assertThat(MetricKnowledgeRuntime.from(result).forAgent(MetricKnowledgeRuntime.AGENT_SQL).rendered().text())
                     .doesNotContain("sales_order");
-            assertThat(result.runtime().rendered().restrictedIds()).contains(200L);
+            assertThat(MetricKnowledgeRuntime.from(result).rendered().restrictedIds()).contains(200L);
         }
     }
 
@@ -698,8 +701,8 @@ class MetricKnowledgeServiceTest {
         try (var service = service(tableModeProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 1L, List.of("warehouse:query"),
                     "库存", List.of(), null);
-            assertThat(result.runtime().stateReplace()).isFalse();
-            assertThat(result.runtime().notices()).anyMatch(notice -> notice.contains("无法核实"));
+            assertThat(MetricKnowledgeRuntime.from(result).stateReplace()).isFalse();
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).anyMatch(notice -> notice.contains("无法核实"));
             verifyNoInteractions(searchService);
         }
     }
@@ -723,7 +726,7 @@ class MetricKnowledgeServiceTest {
             var result = service.prepareTurn(1L, 34L, List.of("warehouse:query"), "问题",
                     List.of(), Map.of(100L, definition(100, "已有指标", 1)));
             assertThat(result.metricContext()).containsOnlyKeys(100L);
-            assertThat(result.runtime().notices()).anyMatch(text -> text.contains("无法可靠计算"));
+            assertThat(MetricKnowledgeRuntime.from(result).notices()).anyMatch(text -> text.contains("无法可靠计算"));
             verifyNoInteractions(rerankService);
         }
     }

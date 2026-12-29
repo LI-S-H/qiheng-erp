@@ -5,7 +5,7 @@ import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.dataset.DatasetRecord;
 import com.qiheng.erp.ai.capability.dataset.SqlDataDescription;
 import com.qiheng.erp.ai.capability.dataset.SqlDataField;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDependency;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiSqlProperties;

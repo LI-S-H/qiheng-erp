@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.agent.runtime.interceptor.ToolJsonInterceptor;
 import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.python.AnalysisResultStore;
 import com.qiheng.erp.ai.capability.python.AnalysisResultTool;
 import com.qiheng.erp.ai.capability.python.PythonAnalysisTool;

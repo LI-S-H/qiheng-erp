@@ -1,5 +1,9 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.tool;
 
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainToolOutcome;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainReadResult;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 

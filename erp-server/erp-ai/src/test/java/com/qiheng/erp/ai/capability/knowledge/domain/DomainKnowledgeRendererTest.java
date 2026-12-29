@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+import com.qiheng.erp.ai.agent.knowledge.renderer.DomainKnowledgeRenderer;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 import org.junit.jupiter.api.Test;
 

@@ -1,5 +1,15 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+
+
+
+
+import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.hook.DomainStateHook;
+import com.qiheng.erp.ai.agent.knowledge.interceptor.DomainKnowledgeInterceptor;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
@@ -118,7 +128,8 @@ class DomainV2AgentTraceScenarioTest {
             return new DomainToolOutcome(List.of(b), toolTrace(301L, query), List.of(), null, null, false);
         });
         when(service.prepareTurn(eq("仓库积压怎么排查"), anyList(), any(), eq("user_turn"), eq(false)))
-                .thenReturn(new DomainTurnResult(Map.of(201L, a), mainRuntime,
+                .thenReturn(new DomainTurnResult(Map.of(201L, a), Map.of(201L, a), Set.of(), Set.of(), Set.of(),
+                        Map.of(), List.of(), Map.of(), List.of(), true, 17000, 2000,
                         new DomainTurnTrace("user_turn", DomainQueryDecision.noRetrieval("m", 1),
                                 new DomainRetrievalTrace("user_turn", "仓库积压怎么排查", null, false, false, null,
                                         0, 0, List.of(), List.of(), List.of(), 0.6, List.of(), List.of(),

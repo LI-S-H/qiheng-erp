@@ -121,8 +121,9 @@ class DomainEvaluationIT {
             long elapsedTotal = 0;
             int evalCount = 0;
             for (EvalCase evalCase : cases) {
-                var decision = rewriter.rewrite(evalCase.question(), evalCase.history(), List.of(),
-                        evalCase.needsRetrieval());
+                var decision = rewriter.rewrite(evalCase.question(),
+                        com.qiheng.erp.ai.agent.knowledge.context.KnowledgeConversationHistory.completedTurns(
+                                evalCase.history(), evalCase.question()), List.of(), evalCase.needsRetrieval());
                 if (!evalCase.needsRetrieval()) {
                     evidence.append("| ").append(evalCase.id()).append(" | ").append(evalCase.question())
                             .append(" | 无需检索 needRetrieval=").append(decision.needRetrieval())

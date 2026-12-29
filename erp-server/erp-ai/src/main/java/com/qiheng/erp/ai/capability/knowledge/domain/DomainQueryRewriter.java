@@ -4,14 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -56,12 +53,12 @@ public final class DomainQueryRewriter {
      * 判断并改写查询。
      *
      * @param question     当前用户原始问题
-     * @param recentMessages 检查点中的近期消息，仅提取已完成 USER_INPUT + ASSISTANT_FINAL 轮
+     * @param recentTurns  已完成的历史轮次，不含工具消息、系统知识和压缩摘要
      * @param knownTopics  已有标题仅保留调用兼容，不送入模型
      * @param forceSearch  智能体工具或业务强制要求搜索
      * @return 结构化判断与改写；降级时保证 needRetrieval=true 且 rewrittenQuery 为原句
      */
-    public DomainQueryDecision rewrite(String question, List<Message> recentMessages, List<String> knownTopics,
+    public DomainQueryDecision rewrite(String question, List<ConversationTurn> recentTurns, List<String> knownTopics,
                                        boolean forceSearch) {
         long started = System.nanoTime();
         String normalizedQuestion = normalizeQuestion(question);
@@ -71,8 +68,7 @@ public final class DomainQueryRewriter {
         if (normalizedQuestion.length() > MAX_QUERY_INPUT_CHARS) {
             return fallback(normalizedQuestion, "问题过长超过改写安全长度", started);
         }
-        List<HistoryTurn> turns = completedTurns(recentMessages, normalizedQuestion,
-                properties.query().historyTurns());
+        List<HistoryTurn> turns = limitedTurns(recentTurns, properties.query().historyTurns());
         if (!forceSearch && skipFollowUp(normalizedQuestion, turns)) {
             return DomainQueryDecision.noRetrieval(properties.llm().model(), elapsed(started));
         }
@@ -146,30 +142,16 @@ public final class DomainQueryRewriter {
         }
     }
 
-    /** 把检查点消息压缩为最近已完成 USER_INPUT + ASSISTANT_FINAL 轮，排除当前问题重复输入和工具消息。 */
-    List<HistoryTurn> completedTurns(List<Message> messages, String currentQuestion, int maxTurns) {
-        if (messages == null || messages.isEmpty() || maxTurns <= 0) {
+    /** 只保留最近 maxTurns 轮已完成对话，当前问题不会出现在历史中。 */
+    private List<HistoryTurn> limitedTurns(List<ConversationTurn> turns, int maxTurns) {
+        if (turns == null || turns.isEmpty() || maxTurns <= 0) {
             return List.of();
         }
         List<HistoryTurn> all = new ArrayList<>();
-        String pendingUser = null;
-        for (Message message : messages) {
-            if (message instanceof UserMessage user) {
-                pendingUser = user.getText() == null ? null : user.getText().strip();
-            } else if (message instanceof AssistantMessage assistant) {
-                if (assistant.hasToolCalls() || assistant.getText() == null || assistant.getText().isBlank()) {
-                    continue;
-                }
-                if (pendingUser != null && !pendingUser.isBlank()) {
-                    all.add(new HistoryTurn(pendingUser, assistant.getText().strip()));
-                    pendingUser = null;
-                }
-            } else if (message instanceof ToolResponseMessage) {
-                // 工具消息不进入领域判断历史；保留 pendingUser 等待最终回答配对。
+        for (ConversationTurn turn : turns) {
+            if (turn != null && !turn.user().isBlank() && !turn.assistant().isBlank()) {
+                all.add(new HistoryTurn(turn.user(), turn.assistant()));
             }
-        }
-        if (!all.isEmpty() && all.getLast().user().equals(currentQuestion)) {
-            all.removeLast();
         }
         int from = Math.max(0, all.size() - maxTurns);
         return List.copyOf(all.subList(from, all.size()));

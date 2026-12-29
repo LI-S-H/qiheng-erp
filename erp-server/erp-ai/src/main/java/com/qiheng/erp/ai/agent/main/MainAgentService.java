@@ -27,10 +27,11 @@ import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
 import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricDeadline;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.KnowledgeConversationHistory;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainInjectionTrace;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainInjectionTrace;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnResult;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
@@ -608,7 +609,7 @@ public final class MainAgentService implements AgentRunResumePort {
                     ? Map.of() : checkpoint.getState();
             Object existing = state.get(MetricKnowledgeRuntime.STATE_KEY);
             return metricKnowledge.prepareTurn(userId, conversationId, permissions, input,
-                    messagesOf(state), existing, deadline);
+                    KnowledgeConversationHistory.completedTurns(messagesOf(state), input), existing, deadline);
         } catch (RuntimeException error) {
             log.warn("指标知识准备异常，降级为不注入指标 conversationId={} errorType={}",
                     conversationId, error.getClass().getSimpleName());
@@ -636,9 +637,9 @@ public final class MainAgentService implements AgentRunResumePort {
 
     private MetricTurnResult unavailableMetricTurn() {
         // 复核/准备异常时本轮不使用未核验指标，但禁止替换已有检查点。
-        return new MetricTurnResult(Map.of(),
-                MetricKnowledgeRuntime.unavailable(MetricKnowledgeRuntime.AGENT_MAIN,
-                        List.of("暂时无法核实会话中的指标定义，本轮未使用历史指标。")), null);
+        return new MetricTurnResult(Map.of(), Map.of(), java.util.Set.of(),
+                List.of("暂时无法核实会话中的指标定义，本轮未使用历史指标。"), false,
+                com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 512, 0, false, null, null);
     }
 
     /** 新用户轮准备领域知识；异常时降级为不可用且不覆盖旧 checkpoint。 */
@@ -650,7 +651,9 @@ public final class MainAgentService implements AgentRunResumePort {
             Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
                     ? Map.of() : checkpoint.getState();
             Object existing = state.get(DomainKnowledgeRuntime.STATE_KEY);
-            return domainKnowledge.prepareTurn(input, messagesOf(state), existing, "user_turn", false);
+            return domainKnowledge.prepareTurn(input,
+                    KnowledgeConversationHistory.completedTurns(messagesOf(state), input), existing,
+                    "user_turn", false);
         } catch (RuntimeException error) {
             log.warn("领域知识准备异常，降级为不注入未核实领域知识 conversationId={} errorType={}",
                     conversationId, error.getClass().getSimpleName());
@@ -676,9 +679,9 @@ public final class MainAgentService implements AgentRunResumePort {
     }
 
     private DomainTurnResult unavailableDomainTurn() {
-        return new DomainTurnResult(Map.of(), DomainKnowledgeRuntime.unavailable(
-                DomainKnowledgeRuntime.AGENT_MAIN, List.of("暂时无法核实会话中的领域知识，本轮未使用历史知识。")),
-                null);
+        return new DomainTurnResult(Map.of(), Map.of(), java.util.Set.of(), java.util.Set.of(),
+                java.util.Set.of(), Map.of(), List.of(), Map.of(),
+                List.of("暂时无法核实会话中的领域知识，本轮未使用历史知识。"), false, 512, 0, null);
     }
 
     /** 在同一截止时间内读取指标权限，超时后不得把迟到结果交给本轮。 */
@@ -779,11 +782,13 @@ public final class MainAgentService implements AgentRunResumePort {
                     }
                     recorder.toolCall(request.getToolCallId(), request.getToolName(), request.getArguments(), assistant);
                 });
-        if (metricTurn != null && metricTurn.runtime() != null) {
-            runConfigBuilder.addMetadata(MetricKnowledgeRuntime.METADATA_KEY, metricTurn.runtime());
+        MetricKnowledgeRuntime metricRuntime = MetricKnowledgeRuntime.from(metricTurn);
+        DomainKnowledgeRuntime domainRuntime = DomainKnowledgeRuntime.from(domainTurn);
+        if (metricRuntime != null) {
+            runConfigBuilder.addMetadata(MetricKnowledgeRuntime.METADATA_KEY, metricRuntime);
         }
-        if (domainTurn != null && domainTurn.runtime() != null) {
-            runConfigBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY, domainTurn.runtime());
+        if (domainRuntime != null) {
+            runConfigBuilder.addMetadata(DomainKnowledgeRuntime.METADATA_KEY, domainRuntime);
         }
         var runConfig = runConfigBuilder.build();
         // 新消息交由模型结合已配对的工具历史处理。
@@ -827,10 +832,10 @@ public final class MainAgentService implements AgentRunResumePort {
                 }, () -> {
                     try {
                         events.flush();
-                        if (domainTurn != null && domainTurn.runtime() != null) {
+                        if (domainRuntime != null) {
                             try {
                                 recorder.recordTrace("DOMAIN_INJECTION",
-                                        DomainInjectionTrace.from(runId, domainTurn.runtime()));
+                                        DomainInjectionTrace.from(runId, domainRuntime));
                             } catch (RuntimeException traceError) {
                                 log.warn("领域知识渲染轨迹记录失败 runId={} errorType={}", runId,
                                         traceError.getClass().getSimpleName());

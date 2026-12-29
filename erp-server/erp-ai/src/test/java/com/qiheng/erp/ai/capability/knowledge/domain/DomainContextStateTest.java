@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 

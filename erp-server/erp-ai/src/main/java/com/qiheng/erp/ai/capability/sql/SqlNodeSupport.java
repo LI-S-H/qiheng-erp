@@ -1,7 +1,7 @@
 package com.qiheng.erp.ai.capability.sql;
 
 import com.alibaba.cloud.ai.graph.OverAllState;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
 import com.qiheng.erp.ai.capability.knowledge.CommonKnowledgeProvider;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;

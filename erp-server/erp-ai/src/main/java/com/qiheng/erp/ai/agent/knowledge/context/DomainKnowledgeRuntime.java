@@ -1,6 +1,10 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.context;
 
+import com.qiheng.erp.ai.agent.knowledge.renderer.DomainKnowledgeRenderer;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainBlockReference;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -35,11 +39,9 @@ public final class DomainKnowledgeRuntime {
     private final SharedState shared;
     private volatile int availableTokens = -1;
     private volatile DomainKnowledgeRenderer.Rendered rendered;
-    private final Map<Long, ToolReference> toolReferences = new LinkedHashMap<>();
+    private final Map<Long, DomainBlockReference> toolReferences = new LinkedHashMap<>();
 
-    /** 仅保存工具结果身份，补读时从数据库获取正文并重新验证版本。 */
-    record ToolReference(long documentId, int version, String hash) {
-    }
+    /** 仅保存工具结果或补读提示身份，补读时从数据库获取正文并重新验证版本。 */
 
     private static final class SharedState {
         private final Map<Long, DomainKnowledgeBlock> blocks;
@@ -74,6 +76,18 @@ public final class DomainKnowledgeRuntime {
 
     public DomainKnowledgeRuntime(String agentType, Map<Long, DomainKnowledgeBlock> blocks, int maxTokens) {
         this(agentType, blocks, maxTokens, 0, List.of(), true, Set.of(), Set.of(), Set.of());
+    }
+
+    /** 由领域业务层准备结果构建主智能体视图；运行时对象不进入业务层。 */
+    public static DomainKnowledgeRuntime from(com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnResult result) {
+        if (result == null) {
+            return null;
+        }
+        DomainKnowledgeRuntime runtime = new DomainKnowledgeRuntime(AGENT_MAIN, result.domainContext(),
+                result.maxTokens(), result.overflowTokens(), result.notices(), result.stateReplace(),
+                result.addedIds(), result.upgradedIds(), result.rehitIds());
+        runtime.recordUpgradeMapping(result.upgradedChildToParent());
+        return runtime;
     }
 
     public static DomainKnowledgeRuntime empty(String agentType) {
@@ -136,21 +150,33 @@ public final class DomainKnowledgeRuntime {
     }
 
     /** 仅用本智能体可见的块去重，预算省略块仍可检索。 */
-    synchronized Set<Long> visibleIds() {
+    public synchronized Set<Long> visibleIds() {
         Set<Long> visible = new LinkedHashSet<>(rendered().includedIds());
         visible.addAll(toolShownIds);
         return Set.copyOf(visible);
     }
 
-    synchronized void rememberToolResults(List<DomainKnowledgeBlock> blocks) {
+    public synchronized void rememberToolResults(List<DomainKnowledgeBlock> blocks) {
         for (var block : blocks) {
-            toolReferences.put(block.id(), new ToolReference(block.documentId(), block.documentVersion(),
+            toolReferences.put(block.id(), new DomainBlockReference(block.documentId(), block.documentVersion(),
                     block.contentHash()));
         }
     }
 
-    synchronized ToolReference toolReference(Long id) {
+    public synchronized DomainBlockReference toolReference(Long id) {
         return toolReferences.get(id);
+    }
+
+    /** 当前智能体可信工具/提示引用快照，供领域补读复核。 */
+    public synchronized Map<Long, DomainBlockReference> references() {
+        return Map.copyOf(toolReferences);
+    }
+
+    /** 当前智能体累计的子块到完整父块映射。 */
+    public Map<Long, Long> upgradedMappings() {
+        synchronized (shared) {
+            return Map.copyOf(shared.upgradedChildToParent);
+        }
     }
 
     /** 记录当前模型请求已通过工具正文展示的块，系统提示不重复注入。 */

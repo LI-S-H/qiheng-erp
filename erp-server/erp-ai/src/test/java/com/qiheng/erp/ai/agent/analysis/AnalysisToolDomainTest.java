@@ -2,7 +2,7 @@ package com.qiheng.erp.ai.agent.analysis;
 
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextConstants;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

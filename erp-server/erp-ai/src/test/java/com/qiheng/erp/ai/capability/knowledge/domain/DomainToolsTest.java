@@ -1,5 +1,13 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+
+
+
+import com.qiheng.erp.ai.agent.knowledge.tool.DomainToolFormatter;
+import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextConstants;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -140,7 +148,7 @@ class DomainToolsTest {
         AiAgentTraceMapper traceMapper = mock(AiAgentTraceMapper.class);
         DomainKnowledgeBlock b301 = block(301, "补读正文");
         var runtime = new DomainKnowledgeRuntime("MAIN", mapOf(List.of(b301, block(201, "系统正文"))), 17000);
-        when(service.readBlocks(eq(List.of(301L, 999L)), any(), eq(runtime))).thenReturn(
+        when(service.readBlocks(eq(List.of(301L, 999L)), any(), any(), any())).thenReturn(
                 new DomainReadResult(List.of(b301), List.of(999L), null));
         var tool = new ReadDomainKnowledgeTool(service, properties(6000), MAPPER, traceMapper);
         String payload = tool.read(List.of(301L, 999L), toolContext(runtime, new LinkedHashMap<>()));

@@ -1,5 +1,7 @@
-package com.qiheng.erp.ai.capability.knowledge.metric;
+package com.qiheng.erp.ai.agent.knowledge.renderer;
 
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.capability.knowledge.metric.MetricContentGuard;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDependency;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;

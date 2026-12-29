@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+import com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiDomainChunk;
@@ -8,7 +10,6 @@ import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiDomainChunkMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiDomainDocumentMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.messages.Message;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -58,13 +59,13 @@ public final class DomainKnowledgeService {
      * 正常新用户轮准备领域知识。
      *
      * @param question       当前用户原始问题
-     * @param recentMessages 检查点近期消息（仅用于已完成轮次判断与改写）
+     * @param recentTurns   已完成的历史轮次（最多前2轮，工具消息和摘要不进入）
      * @param existingRaw    State 中 domainKnowledge 原始值
      * @param trigger        触发源（user_turn / tool）
      * @param forceSearch    是否强制检索
-     * @return 合并后的 Map、运行时上下文与结构化轨迹
+     * @return 合并后的权威 Map、版本信息与结构化轨迹（不含渲染运行时）
      */
-    public DomainTurnResult prepareTurn(String question, List<Message> recentMessages, Object existingRaw,
+    public DomainTurnResult prepareTurn(String question, List<ConversationTurn> recentTurns, Object existingRaw,
                                         String trigger, boolean forceSearch) {
         long started = System.nanoTime();
         Map<Long, DomainKnowledgeBlock> existing = DomainContextState.read(existingRaw, mapper);
@@ -77,49 +78,46 @@ public final class DomainKnowledgeService {
             log.warn("领域知识会话状态复核不可用 errorType={}",
                     error.getCause() == null ? error.getClass().getSimpleName()
                             : error.getCause().getClass().getSimpleName());
-            DomainKnowledgeRuntime unavailable = DomainKnowledgeRuntime.unavailable(
-                    DomainKnowledgeRuntime.AGENT_MAIN, List.of(NOTICE_STORE_UNAVAILABLE));
             DomainTurnTrace trace = new DomainTurnTrace(trigger, null, null, List.of(), List.of(), List.of(),
                     Map.of(), List.of(), 0, 0, List.of(NOTICE_STORE_UNAVAILABLE), elapsed(started));
-            return new DomainTurnResult(Map.of(), unavailable, trace);
+            return result(Map.of(), Map.of(), Set.of(), Set.of(), Set.of(), Map.of(), List.of(), Map.of(),
+                    List.of(NOTICE_STORE_UNAVAILABLE), false, trace);
         }
         Map<Long, DomainKnowledgeBlock> current = revalidation.current();
+        Map<Long, DomainKnowledgeBlock> existingContext = new LinkedHashMap<>(current);
         if (revalidation.removed() > 0) {
             warnings.add("会话领域知识有 " + revalidation.removed() + " 个块因失效版本或删除被剔除");
         }
         List<String> knownTopics = current.values().stream().map(DomainKnowledgeBlock::title)
                 .filter(title -> title != null && !title.isBlank()).distinct().toList();
-        int historyTurns = rewriter.completedTurns(recentMessages, question == null ? "" : question.strip(),
-                properties.query().historyTurns()).size();
-        DomainQueryDecision decision = rewriter.rewrite(question, recentMessages, knownTopics, forceSearch);
+        List<ConversationTurn> history = recentTurns == null ? List.of() : recentTurns;
+        int historyTurns = Math.min(history.size(), Math.max(0, properties.query().historyTurns()));
+        DomainQueryDecision decision = rewriter.rewrite(question, history, knownTopics, forceSearch);
         DomainRetrievalResult retrieval = retrievalService.retrieve(decision, question, trigger,
                 current.keySet(), historyTurns, knownTopics.size());
         if (!decision.needRetrieval()) {
-            DomainKnowledgeRuntime runtime = runtime(orderBlocks(current), List.of(), true, Set.of(), Set.of(),
-                    Set.of());
             DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
                     List.of(), Map.of(), List.of(), historyTurns, knownTopics.size(), warnings, elapsed(started));
-            return new DomainTurnResult(runtime.blocks(), runtime, trace);
+            return result(existingContext, current, Set.of(), Set.of(), Set.of(), Map.of(), List.of(), Map.of(),
+                    List.of(), true, trace);
         }
         if (retrieval.unavailable()) {
             notices.add(NOTICE_RETRIEVAL_UNAVAILABLE);
-            DomainKnowledgeRuntime runtime = runtime(orderBlocks(current), notices, true, Set.of(), Set.of(),
-                    Set.of());
             warnings.addAll(retrieval.warnings());
             DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
                     retrieval.rehitIds(), Map.of(), List.of(), historyTurns, knownTopics.size(), warnings,
                     elapsed(started));
-            return new DomainTurnResult(runtime.blocks(), runtime, trace);
+            return result(existingContext, current, Set.of(), Set.of(), Set.copyOf(retrieval.rehitIds()),
+                    Map.of(), List.of(), Map.of(), notices, true, trace);
         }
         if (retrieval.rerankAllFailed()) {
             notices.add(NOTICE_RERANK_UNAVAILABLE);
-            DomainKnowledgeRuntime runtime = runtime(orderBlocks(current), notices, true, Set.of(), Set.of(),
-                    Set.of());
             warnings.addAll(retrieval.warnings());
             DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
                     retrieval.rehitIds(), Map.of(), List.of(), historyTurns, knownTopics.size(), warnings,
                     elapsed(started));
-            return new DomainTurnResult(runtime.blocks(), runtime, trace);
+            return result(existingContext, current, Set.of(), Set.of(), Set.copyOf(retrieval.rehitIds()),
+                    Map.of(), List.of(), Map.of(), notices, true, trace);
         }
         MergeOutcome merge;
         try {
@@ -127,13 +125,12 @@ public final class DomainKnowledgeService {
         } catch (DomainStoreUnavailableException error) {
             log.warn("领域知识正文回查不可用");
             notices.add(NOTICE_LOAD_FAILED);
-            DomainKnowledgeRuntime runtime = runtime(orderBlocks(current), notices, true, Set.of(), Set.of(),
-                    Set.of());
             warnings.addAll(retrieval.warnings());
             DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
                     retrieval.rehitIds(), Map.of(), List.of(), historyTurns, knownTopics.size(), warnings,
                     elapsed(started));
-            return new DomainTurnResult(runtime.blocks(), runtime, trace);
+            return result(existingContext, current, Set.of(), Set.of(), Set.copyOf(retrieval.rehitIds()),
+                    Map.of(), List.of(), Map.of(), notices, true, trace);
         }
         warnings.addAll(retrieval.warnings());
         warnings.addAll(merge.warnings());
@@ -147,14 +144,24 @@ public final class DomainKnowledgeService {
         } else if (!addedAny && !merge.invalidCandidateIds().isEmpty()) {
             notices.add(NOTICE_NO_NEW);
         }
-        DomainKnowledgeRuntime runtime = runtime(merge.orderedBlocks(), notices, true, merge.addedIds(),
-                merge.upgradedIds(), merge.rehitBlockIds());
-        runtime.recordUpgradeMapping(merge.upgradedChildToParent());
         DomainTurnTrace trace = new DomainTurnTrace(trigger, decision, retrieval.trace(),
                 List.copyOf(merge.addedIds()), List.copyOf(merge.upgradedIds()), retrieval.rehitIds(),
                 merge.coverageByParent(), merge.invalidCandidateIds(), historyTurns, knownTopics.size(),
                 List.copyOf(warnings), elapsed(started));
-        return new DomainTurnResult(runtime.blocks(), runtime, trace);
+        return result(existingContext, merge.orderedBlocks(), merge.addedIds(), merge.upgradedIds(),
+                Set.copyOf(retrieval.rehitIds()), merge.coverageByParent(), merge.invalidCandidateIds(),
+                merge.upgradedChildToParent(), notices, true, trace);
+    }
+
+    private DomainTurnResult result(Map<Long, DomainKnowledgeBlock> existingContext,
+                                    Map<Long, DomainKnowledgeBlock> context, Set<Long> addedIds,
+                                    Set<Long> upgradedIds, Set<Long> rehitIds,
+                                    Map<Long, Double> coverageByParent, List<Long> invalidCandidateIds,
+                                    Map<Long, Long> upgradedChildToParent, List<String> notices,
+                                    boolean stateReplace, DomainTurnTrace trace) {
+        return new DomainTurnResult(existingContext, context, addedIds, upgradedIds, rehitIds,
+                coverageByParent, invalidCandidateIds, upgradedChildToParent, notices, stateReplace,
+                properties.context().maxTokens(), properties.context().overflowTokens(), trace);
     }
 
     /**
@@ -212,13 +219,12 @@ public final class DomainKnowledgeService {
         Map<Long, DomainKnowledgeBlock> existing = DomainContextState.read(existingRaw, mapper);
         try {
             RevalidationResult revalidation = revalidate(existing);
-            DomainKnowledgeRuntime runtime = runtime(revalidation.current(), List.of(), true, Set.of(), Set.of(),
-                    Set.of());
-            return new DomainTurnResult(runtime.blocks(), runtime, null);
+            Map<Long, DomainKnowledgeBlock> current = revalidation.current();
+            return result(current, current, Set.of(), Set.of(), Set.of(), Map.of(), List.of(), Map.of(),
+                    List.of(), true, null);
         } catch (DomainStoreUnavailableException error) {
-            DomainKnowledgeRuntime unavailable = DomainKnowledgeRuntime.unavailable(
-                    DomainKnowledgeRuntime.AGENT_MAIN, List.of(NOTICE_STORE_UNAVAILABLE));
-            return new DomainTurnResult(Map.of(), unavailable, null);
+            return result(Map.of(), Map.of(), Set.of(), Set.of(), Set.of(), Map.of(), List.of(), Map.of(),
+                    List.of(NOTICE_STORE_UNAVAILABLE), false, null);
         }
     }
 
@@ -227,11 +233,15 @@ public final class DomainKnowledgeService {
      *
      * @param requestedIds 请求块 ID，最多 5 个非空唯一正整数
      * @param sessionMap   当前会话 Map
-     * @param runtime      当前运行上下文，可解析本轮升级映射
+     * @param references   可信工具/提示引用（不要求正文已进入会话 Map）
+     * @param upgradedMapping 当前运行上下文把旧子块映射到完整父块的记录
      * @return 有效块与无效 ID 列表
      */
     public DomainReadResult readBlocks(List<Long> requestedIds, Map<Long, DomainKnowledgeBlock> sessionMap,
-                                       DomainKnowledgeRuntime runtime) {
+                                       Map<Long, DomainBlockReference> references,
+                                       Map<Long, Long> upgradedMapping) {
+        Map<Long, DomainBlockReference> trustedReferences = references == null ? Map.of() : references;
+        Map<Long, Long> upgrades = upgradedMapping == null ? Map.of() : upgradedMapping;
         if (requestedIds == null || requestedIds.isEmpty()) {
             return new DomainReadResult(List.of(), List.of(), "blockIds 不能为空");
         }
@@ -253,13 +263,13 @@ public final class DomainKnowledgeService {
         for (Long requested : unique) {
             // 先按当前会话已有块判断，后续再对已升级子块做父块映射。
             Long effective = requested;
-            // 工具明确列出的子块即使曾被升级也按原 ID 补读，避免再次超出父块预算。
-            if (runtime != null && runtime.toolReference(requested) != null) {
+            // 工具明确列出的可信引用或已升级子块按原 ID 补读，避免再次超出父块预算。
+            if (trustedReferences.containsKey(requested)) {
                 resolved.put(requested, requested);
                 continue;
             }
-            if (!session.containsKey(effective) && runtime != null) {
-                Long upgraded = runtime.mapUpgradedParent(requested);
+            if (!session.containsKey(effective)) {
+                Long upgraded = upgrades.get(requested);
                 if (upgraded != null) {
                     effective = upgraded;
                 }
@@ -270,6 +280,7 @@ public final class DomainKnowledgeService {
                 resolved.put(requested, effective);
             }
         }
+        Map<Long, Long> resolvedUpgrades = new LinkedHashMap<>();
         // 允许把历史对话中已升级的旧子块 ID 映射到当前会话中的完整父块。
         if (!invalid.isEmpty()) {
             Map<Long, AiDomainChunk> staleRows;
@@ -286,9 +297,7 @@ public final class DomainKnowledgeService {
                 if (parentId != null && parent != null && !parent.searchable()
                         && parent.documentId() == stale.getDocumentId()) {
                     resolved.put(requested, parentId);
-                    if (runtime != null) {
-                        runtime.recordUpgradeMapping(Map.of(requested, parentId));
-                    }
+                    resolvedUpgrades.put(requested, parentId);
                 } else {
                     stillInvalid.add(requested);
                 }
@@ -318,8 +327,8 @@ public final class DomainKnowledgeService {
             }
             DomainKnowledgeBlock stored = session.get(effective);
             AiDomainChunk row = rows.get(effective);
-            if (stored == null && runtime != null && row != null) {
-                var reference = runtime.toolReference(effective);
+            if (stored == null && row != null) {
+                DomainBlockReference reference = trustedReferences.get(effective);
                 if (reference != null && Objects.equals(row.getDocumentId(), reference.documentId())
                         && Objects.equals(row.getContentHash(), reference.hash())) {
                     stored = blockFromRow(row, reference.version());
@@ -338,7 +347,7 @@ public final class DomainKnowledgeService {
             return new DomainReadResult(List.of(), List.copyOf(invalidAll),
                     "请求的块版本已变化或失效，请重新搜索");
         }
-        return new DomainReadResult(List.copyOf(blocks), List.copyOf(invalidAll), null);
+        return new DomainReadResult(List.copyOf(blocks), List.copyOf(invalidAll), null, resolvedUpgrades);
     }
 
     /** 检查 ES 候选和 MySQL 正文的一致性，工具与前置增强共用。 */
@@ -659,14 +668,6 @@ public final class DomainKnowledgeService {
                 row.getTokenCount() == null ? 0 : row.getTokenCount(),
                 row.getSortOrder() == null ? 0 : row.getSortOrder(),
                 row.getSearchable() != null && row.getSearchable() == 1);
-    }
-
-    private DomainKnowledgeRuntime runtime(Map<Long, DomainKnowledgeBlock> ordered, List<String> notices,
-                                           boolean stateReplace, Set<Long> addedIds, Set<Long> upgradedIds,
-                                           Set<Long> rehitIds) {
-        return new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, ordered,
-                properties.context().maxTokens(), properties.context().overflowTokens(), notices, stateReplace,
-                addedIds, upgradedIds, rehitIds);
     }
 
     private static long elapsed(long started) {

@@ -10,8 +10,6 @@ import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainQueryRewriter;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRerankService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRetrievalService;
-import com.qiheng.erp.ai.capability.knowledge.domain.ReadDomainKnowledgeTool;
-import com.qiheng.erp.ai.capability.knowledge.domain.SearchDomainKnowledgeTool;
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAgentTraceMapper;
@@ -133,21 +131,5 @@ public class DomainConfiguration {
                                                          ObjectMapper mapper) {
         return new DomainKnowledgeService(properties, documentMapper, chunkMapper, domainQueryRewriter,
                 domainRetrievalService, mapper);
-    }
-
-    @Bean
-    public SearchDomainKnowledgeTool searchDomainKnowledgeTool(DomainKnowledgeService service,
-                                                               AiDomainKnowledgeProperties properties,
-                                                               ObjectMapper mapper,
-                                                               AiAgentTraceMapper traceMapper) {
-        return new SearchDomainKnowledgeTool(service, properties, mapper, traceMapper);
-    }
-
-    @Bean
-    public ReadDomainKnowledgeTool readDomainKnowledgeTool(DomainKnowledgeService service,
-                                                           AiDomainKnowledgeProperties properties,
-                                                           ObjectMapper mapper,
-                                                           AiAgentTraceMapper traceMapper) {
-        return new ReadDomainKnowledgeTool(service, properties, mapper, traceMapper);
     }
 }

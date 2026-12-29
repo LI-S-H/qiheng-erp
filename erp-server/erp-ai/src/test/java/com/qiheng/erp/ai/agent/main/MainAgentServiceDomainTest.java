@@ -10,7 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.business.conversation.ConversationExecutionLock;
 import com.qiheng.erp.ai.business.conversation.ConversationMessageStore;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainQueryDecision;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRetrievalTrace;
@@ -18,7 +18,7 @@ import com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnResult;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainTurnTrace;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricDeadline;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricExtraction;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricRetrievalTrace;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
@@ -70,7 +70,8 @@ class MainAgentServiceDomainTest {
                         List.of(), List.of(), 0.6, List.of(), List.of(), List.of(), "m", false, false, false,
                         List.of(), 2, 3, 5),
                 List.of(), List.of(), List.of(), Map.of(), List.of(), 1, 1, List.of(), 5);
-        return new DomainTurnResult(blocks, runtime, trace);
+        return new DomainTurnResult(blocks, blocks, Set.of(), Set.of(), Set.of(), Map.of(), List.of(), Map.of(),
+                List.of(), true, 17000, 2000, trace);
     }
 
     private void prepareCommon(ReactAgent agent, ArgumentCaptor<RunnableConfig> configCaptor) throws Exception {
@@ -108,9 +109,7 @@ class MainAgentServiceDomainTest {
         when(saver.get(any(RunnableConfig.class))).thenReturn(Optional.of(checkpoint));
         var traceMapper = mock(AiAgentTraceMapper.class);
         var domainService = mock(DomainKnowledgeService.class);
-        var runtime = domainTurn(Map.of(301L, block(301, "新领域知识"))).runtime();
-        var turn = new DomainTurnResult(Map.of(301L, block(301, "新领域知识")), runtime,
-                domainTurn(Map.of(301L, block(301, "新领域知识"))).trace());
+        var turn = domainTurn(Map.of(301L, block(301, "新领域知识")));
         when(domainService.prepareTurn(eq("仓库为什么积压"), anyList(), eq(existing), eq("user_turn"), eq(false)))
                 .thenReturn(turn);
         var service = new MainAgentService(agent, saver, conversations, users, locks,
@@ -119,7 +118,9 @@ class MainAgentServiceDomainTest {
         service.streamForUser(1, 101, "仓库为什么积压").blockLast();
         verify(domainService).prepareTurn(eq("仓库为什么积压"), anyList(), eq(existing), eq("user_turn"),
                 eq(false));
-        assertThat(configCaptor.getValue().metadata(DomainKnowledgeRuntime.METADATA_KEY)).contains(runtime);
+        DomainKnowledgeRuntime usedDomain = (DomainKnowledgeRuntime)
+                configCaptor.getValue().metadata(DomainKnowledgeRuntime.METADATA_KEY).orElseThrow();
+        assertThat(usedDomain.rendered().text()).contains("新领域知识");
         ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
         verify(traceMapper).insert(eq(1L), eq(101L), anyString(), eq("MAIN"), eq("DOMAIN_RETRIEVAL"),
                 content.capture());
@@ -155,14 +156,17 @@ class MainAgentServiceDomainTest {
         var metricService = mock(MetricKnowledgeService.class);
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));
         when(metricService.prepareTurn(anyLong(), anyLong(), anyList(), anyString(), anyList(), any(),
-                any(MetricDeadline.class))).thenReturn(new MetricTurnResult(Map.of(1005L, definition),
-                metricRuntime, metricTrace));
+                any(MetricDeadline.class))).thenReturn(new MetricTurnResult(Map.of(), Map.of(1005L, definition),
+                Set.of(), List.of(), true, com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(),
+                12000, 0, false, null, metricTrace));
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null,
                 metricService, domainService);
         service.streamForUser(1, 101, "查指标").blockLast();
         RunnableConfig used = configCaptor.getValue();
-        assertThat(used.metadata(MetricKnowledgeRuntime.METADATA_KEY)).contains(metricRuntime);
+        MetricKnowledgeRuntime usedMetric = (MetricKnowledgeRuntime)
+                used.metadata(MetricKnowledgeRuntime.METADATA_KEY).orElseThrow();
+        assertThat(usedMetric.rendered().text()).contains("库存金额");
         DomainKnowledgeRuntime degraded = (DomainKnowledgeRuntime)
                 used.metadata(DomainKnowledgeRuntime.METADATA_KEY).orElseThrow();
         assertThat(degraded.stateReplace()).isFalse();
@@ -193,8 +197,8 @@ class MainAgentServiceDomainTest {
         when(saver.get(any(RunnableConfig.class))).thenReturn(Optional.of(checkpoint));
         var traceMapper = mock(AiAgentTraceMapper.class);
         var domainService = mock(DomainKnowledgeService.class);
-        var revalidated = new DomainTurnResult(existing,
-                new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, existing, 17000), null);
+        var revalidated = new DomainTurnResult(existing, existing, Set.of(), Set.of(), Set.of(), Map.of(),
+                List.of(), Map.of(), List.of(), true, 17000, 2000, null);
         when(domainService.revalidateOnly(eq(existing))).thenReturn(revalidated);
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null, null,
@@ -202,8 +206,9 @@ class MainAgentServiceDomainTest {
         service.resumeAfterConfirmation(1L, 101L, "run-1", mock(ConfirmationApplier.class)).blockLast();
         verify(domainService).revalidateOnly(eq(existing));
         verify(domainService, never()).prepareTurn(anyString(), anyList(), any(), anyString(), anyBoolean());
-        assertThat(configCaptor.getValue().metadata(DomainKnowledgeRuntime.METADATA_KEY))
-                .contains(revalidated.runtime());
+        DomainKnowledgeRuntime revalidatedRuntime = (DomainKnowledgeRuntime)
+                configCaptor.getValue().metadata(DomainKnowledgeRuntime.METADATA_KEY).orElseThrow();
+        assertThat(revalidatedRuntime.rendered().text()).contains("已有领域知识");
         verify(traceMapper, never()).insert(anyLong(), anyLong(), anyString(), eq("MAIN"),
                 eq("DOMAIN_RETRIEVAL"), anyString());
     }

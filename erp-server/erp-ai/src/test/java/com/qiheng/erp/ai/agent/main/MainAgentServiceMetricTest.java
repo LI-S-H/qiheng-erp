@@ -13,7 +13,7 @@ import com.qiheng.erp.ai.business.conversation.ConversationExecutionLock;
 import com.qiheng.erp.ai.business.conversation.ConversationMessageStore;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricDeadline;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricExtraction;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricRetrievalTrace;
 import com.qiheng.erp.ai.capability.knowledge.metric.MetricTurnResult;
@@ -30,6 +30,7 @@ import org.redisson.misc.CompletableFutureWrapper;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.Optional;
 
@@ -92,7 +93,8 @@ class MainAgentServiceMetricTest {
         var trace = new MetricRetrievalTrace("查询库存金额", MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), 0.7, false, false, null, 0, 0, 1,
                 List.of(1005L), List.of());
-        var turn = new MetricTurnResult(Map.of(1005L, definition), runtime, trace);
+        var turn = new MetricTurnResult(Map.of(), Map.of(1005L, definition), Set.of(), List.of(), true,
+                com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 12000, 0, false, null, trace);
         var metricService = mock(MetricKnowledgeService.class);
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));
         when(metricService.prepareTurn(eq(1L), eq(101L), anyList(), eq("查询库存金额"), anyList(), any(),
@@ -106,7 +108,9 @@ class MainAgentServiceMetricTest {
         verify(metricService).prepareTurn(eq(1L), eq(101L), anyList(), eq("查询库存金额"), anyList(), any(),
                 any(MetricDeadline.class));
         RunnableConfig used = configCaptor.getValue();
-        assertThat(used.metadata(MetricKnowledgeRuntime.METADATA_KEY)).contains(runtime);
+        MetricKnowledgeRuntime usedRuntime = (MetricKnowledgeRuntime)
+                used.metadata(MetricKnowledgeRuntime.METADATA_KEY).orElseThrow();
+        assertThat(usedRuntime.rendered().text()).contains("库存金额");
         ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
         verify(traceMapper).insert(eq(1L), eq(101L), anyString(), eq("MAIN"), eq("METRIC_RETRIEVAL"),
                 content.capture());
@@ -198,7 +202,8 @@ class MainAgentServiceMetricTest {
         Map<Long, MetricDefinition> existing = Map.of(1005L, definition);
         var runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN,
                 existing, null, 12000);
-        var turn = new MetricTurnResult(existing, runtime, null);
+        var turn = new MetricTurnResult(existing, existing, Set.of(), List.of(), true,
+                com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot.empty(), 12000, 0, false, null, null);
         var metricService = mock(MetricKnowledgeService.class);
         when(metricService.startDeadline()).thenReturn(MetricDeadline.start(5000));
         when(metricService.revalidateOnly(anyList(), eq(existing), any(MetricDeadline.class))).thenReturn(turn);
@@ -232,6 +237,8 @@ class MainAgentServiceMetricTest {
         verify(metricService).revalidateOnly(anyList(), eq(existing), any(MetricDeadline.class));
         verify(metricService, never()).prepareTurn(anyLong(), anyLong(), anyList(), anyString(),
                 anyList(), any(), any(MetricDeadline.class));
-        assertThat(configCaptor.getValue().metadata(MetricKnowledgeRuntime.METADATA_KEY)).contains(runtime);
+        MetricKnowledgeRuntime resumed = (MetricKnowledgeRuntime)
+                configCaptor.getValue().metadata(MetricKnowledgeRuntime.METADATA_KEY).orElseThrow();
+        assertThat(resumed.rendered().text()).contains("库存金额");
     }
 }

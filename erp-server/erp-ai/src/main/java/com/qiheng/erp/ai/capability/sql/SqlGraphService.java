@@ -4,7 +4,7 @@ import cn.hutool.core.util.IdUtil;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
 import com.qiheng.erp.ai.capability.dataset.DatasetManager;
 import com.qiheng.erp.ai.capability.dataset.DatasetReadLimitException;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.security.context.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

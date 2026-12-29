@@ -1,5 +1,11 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+
+
+
+import com.qiheng.erp.ai.agent.knowledge.interceptor.MetricKnowledgeInterceptor;
+import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelResponse;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;

@@ -36,8 +36,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import com.qiheng.erp.ai.capability.experience.ExperienceTaskService;
 import com.qiheng.erp.ai.business.forecast.tool.ForecastAnalysisTool;
-import com.qiheng.erp.ai.capability.knowledge.domain.ReadDomainKnowledgeTool;
-import com.qiheng.erp.ai.capability.knowledge.domain.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
 
 import com.qiheng.erp.ai.infrastructure.config.condition.AiModelEnabledCondition;
 import com.qiheng.erp.ai.capability.knowledge.BusinessGraphProvider;

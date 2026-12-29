@@ -1,5 +1,7 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiDomainChunk;
@@ -89,7 +91,6 @@ class DomainKnowledgeServiceTest {
                 }
                 return result;
             });
-            when(rewriter.completedTurns(any(), anyString(), anyInt())).thenReturn(List.of());
             service = new DomainKnowledgeService(properties(), documentMapper, chunkMapper, rewriter, retrieval,
                     MAPPER);
         }
@@ -163,35 +164,35 @@ class DomainKnowledgeServiceTest {
                                 KnowledgeTextUtils.sha256("新命中301")))));
         var result = f.service.prepareTurn("为什么积压", List.of(), existing, "user_turn", false);
         assertThat(result.domainContext().keySet()).containsExactly(202L, 601L, 201L, 501L);
-        assertThat(result.runtime().blocks().get(202L).searchable()).isFalse();
-        assertThat(result.runtime().blocks().get(202L).content()).isEqualTo("父块202完整正文");
+        assertThat(DomainKnowledgeRuntime.from(result).blocks().get(202L).searchable()).isFalse();
+        assertThat(DomainKnowledgeRuntime.from(result).blocks().get(202L).content()).isEqualTo("父块202完整正文");
         assertThat(result.domainContext()).doesNotContainKeys(401L, 402L, 403L);
         assertThat(result.trace().coverageByParent().get(202L)).isCloseTo(850.0 / 1100.0,
                 org.assertj.core.data.Offset.offset(1e-9));
         assertThat(result.trace().addedIds()).containsExactly(601L);
         assertThat(result.trace().upgradedIds()).containsExactly(202L);
         assertThat(result.trace().rehitIds()).containsExactly(301L, 401L, 501L);
-        assertThat(result.runtime().stateReplace()).isTrue();
-        String rendered = result.runtime().rendered().text();
+        assertThat(DomainKnowledgeRuntime.from(result).stateReplace()).isTrue();
+        String rendered = DomainKnowledgeRuntime.from(result).rendered().text();
         assertThat(rendered).contains("父块202完整正文", "独立601", "父块201正文", "独立501")
                 .doesNotContain("子块403", "子块401");
         // read_domain_knowledge 可按升级映射从子块 403 读取完整父 202
-        var read = f.service.readBlocks(List.of(403L), result.domainContext(), result.runtime());
+        var read = f.service.readBlocks(List.of(403L), result.domainContext(), DomainKnowledgeRuntime.from(result).references(), DomainKnowledgeRuntime.from(result).upgradedMappings());
         assertThat(read.error()).isNull();
         assertThat(read.blocks()).singleElement().extracting(DomainKnowledgeBlock::id).isEqualTo(202L);
         // 跨轮/恢复后无内存映射时，通过 MySQL parent_id 仍能把旧子块 ID 映射到会话完整父块。
         var readWithoutMapping = f.service.readBlocks(List.of(403L), result.domainContext(),
-                new DomainKnowledgeRuntime("MAIN", result.domainContext(), 17000));
+                Map.of(), Map.of());
         assertThat(readWithoutMapping.error()).isNull();
         assertThat(readWithoutMapping.blocks()).singleElement().extracting(DomainKnowledgeBlock::id)
                 .isEqualTo(202L);
-        var unrelated = f.service.readBlocks(List.of(9999L), result.domainContext(), result.runtime());
+        var unrelated = f.service.readBlocks(List.of(9999L), result.domainContext(), DomainKnowledgeRuntime.from(result).references(), DomainKnowledgeRuntime.from(result).upgradedMappings());
         assertThat(unrelated.blocks()).isEmpty();
         assertThat(unrelated.invalidIds()).containsExactly(9999L);
         assertThat(unrelated.error()).contains("不在当前会话");
         assertThat(f.service.readBlocks(List.of(1L, 2L, 3L, 4L, 5L, 6L), result.domainContext(),
-                result.runtime()).error()).contains("最多");
-        assertThat(f.service.readBlocks(List.of(1L, 1L), result.domainContext(), result.runtime()).error())
+                Map.of(), Map.of()).error()).contains("最多");
+        assertThat(f.service.readBlocks(List.of(1L, 1L), result.domainContext(), DomainKnowledgeRuntime.from(result).references(), DomainKnowledgeRuntime.from(result).upgradedMappings()).error())
                 .contains("重复");
     }
 
@@ -220,7 +221,7 @@ class DomainKnowledgeServiceTest {
         assertThat(result.domainContext().keySet()).containsExactlyInAnyOrder(201L, 401L, 402L, 403L, 501L, 601L);
         assertThat(result.trace().upgradedIds()).isEmpty();
         assertThat(result.trace().warnings()).anyMatch(warning -> warning.contains("停止升级"));
-        assertThat(result.runtime().blocks().keySet()).containsAll(Set.of(401L, 402L, 403L, 501L, 601L));
+        assertThat(DomainKnowledgeRuntime.from(result).blocks().keySet()).containsAll(Set.of(401L, 402L, 403L, 501L, 601L));
     }
 
     @Test
@@ -302,8 +303,8 @@ class DomainKnowledgeServiceTest {
         var history = f.service.prepareTurn("重复问题", List.of(), Map.of(501L, stored(f.rows.get(501L), 1)),
                 "user_turn", false);
         assertThat(history.domainContext()).containsOnlyKeys(501L);
-        assertThat(history.runtime().notices()).contains("本轮未新增领域知识。");
-        assertThat(history.runtime().rendered().text()).contains("本轮未新增领域知识");
+        assertThat(DomainKnowledgeRuntime.from(history).notices()).contains("本轮未新增领域知识。");
+        assertThat(DomainKnowledgeRuntime.from(history).rendered().text()).contains("本轮未新增领域知识");
 
         // 过期版本：复核剔除，不遮挡新内容
         var f2 = new Fixture();
@@ -327,11 +328,11 @@ class DomainKnowledgeServiceTest {
         decision(f3, false);
         var unavailable = f3.service.prepareTurn("查销售额", List.of(), Map.of(501L, stored(f.rows.get(501L), 1)),
                 "user_turn", false);
-        assertThat(unavailable.runtime().stateReplace()).isFalse();
+        assertThat(DomainKnowledgeRuntime.from(unavailable).stateReplace()).isFalse();
         assertThat(unavailable.domainContext()).isEmpty();
-        assertThat(unavailable.runtime().notices()).anyMatch(notice -> notice.contains("暂时无法核实"));
+        assertThat(DomainKnowledgeRuntime.from(unavailable).notices()).anyMatch(notice -> notice.contains("暂时无法核实"));
         var revalidate = f3.service.revalidateOnly(Map.of(501L, stored(f.rows.get(501L), 1)));
-        assertThat(revalidate.runtime().stateReplace()).isFalse();
+        assertThat(DomainKnowledgeRuntime.from(revalidate).stateReplace()).isFalse();
 
         // readBlocks 数据库异常返回可重试提示，不调用 ES/评分
         var f4 = new Fixture();
@@ -339,7 +340,7 @@ class DomainKnowledgeServiceTest {
         f4.row(501, 1, null, true, 200, "独立501", "独立501", "文档 > 独立501", 1);
         f4.dbDown.set(true);
         var readError = f4.service.readBlocks(List.of(501L), Map.of(501L, stored(f4.rows.get(501L), 1)),
-                new DomainKnowledgeRuntime("MAIN", Map.of(), 17000));
+                Map.of(), Map.of());
         assertThat(readError.blocks()).isEmpty();
         assertThat(readError.error()).contains("暂时无法核实");
     }
@@ -359,10 +360,10 @@ class DomainKnowledgeServiceTest {
         main.recordUpgradeMapping(Map.of(402L, 202L));
         main.rememberToolResults(result.resultBlocks());
         assertThat(main.blocks()).isEmpty();
-        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main).blocks()).hasSize(1);
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main.references(), main.upgradedMappings()).blocks()).hasSize(1);
         var child = main.forAgent(DomainKnowledgeRuntime.AGENT_ANALYSIS);
-        assertThat(f.service.readBlocks(List.of(402L), Map.of(), child).blocks()).isEmpty();
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), child.references(), child.upgradedMappings()).blocks()).isEmpty();
         f.doc(1, 2);
-        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main).blocks()).isEmpty();
+        assertThat(f.service.readBlocks(List.of(402L), Map.of(), main.references(), main.upgradedMappings()).blocks()).isEmpty();
     }
 }

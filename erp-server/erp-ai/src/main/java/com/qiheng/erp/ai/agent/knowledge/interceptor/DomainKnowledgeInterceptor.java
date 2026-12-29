@@ -1,5 +1,6 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.interceptor;
 
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelInterceptor;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelRequest;

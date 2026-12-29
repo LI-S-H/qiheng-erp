@@ -9,8 +9,9 @@ import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainQueryRewriter;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRerankService;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainRetrievalService;
-import com.qiheng.erp.ai.capability.knowledge.domain.ReadDomainKnowledgeTool;
-import com.qiheng.erp.ai.capability.knowledge.domain.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.config.KnowledgeToolConfiguration;
+import com.qiheng.erp.ai.agent.knowledge.tool.ReadDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
 import com.qiheng.erp.ai.infrastructure.config.AiPropertiesConfiguration;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAgentTraceMapper;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiDomainChunkMapper;
@@ -33,7 +34,7 @@ class DomainConfigurationAssemblyTest {
 
     private ApplicationContextRunner runner(boolean enabled) {
         ApplicationContextRunner runner = new ApplicationContextRunner()
-                .withUserConfiguration(AiPropertiesConfiguration.class, DomainConfiguration.class)
+                .withUserConfiguration(AiPropertiesConfiguration.class, DomainConfiguration.class, KnowledgeToolConfiguration.class)
                 .withPropertyValues("erp.ai.enabled=true", "erp.ai.api-key=test-key",
                         "erp.ai.domain-knowledge.enabled=" + enabled)
                 .withBean(ObjectMapper.class, ObjectMapper::new)

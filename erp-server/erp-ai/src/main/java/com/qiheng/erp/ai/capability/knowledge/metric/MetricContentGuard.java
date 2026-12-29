@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * <p>所有输出到模型的描述、公式、要求、依赖名称与取数说明都经过这里，按可见表和可见列组合判断，
  * 无法证明归属的裸列或物理标识按受限处理，避免通过标题、公式或提示文本泄露隐藏字段。</p>
  */
-final class MetricContentGuard {
+public final class MetricContentGuard {
 
     private static final Pattern QUALIFIED = Pattern.compile(
             "`?([A-Za-z_][A-Za-z0-9_]*)`?\\s*\\.\\s*`?([A-Za-z_][A-Za-z0-9_]*)`?");
@@ -71,29 +71,24 @@ final class MetricContentGuard {
         this.allVisibleColumns = Set.copyOf(all);
     }
 
-    /** 构建仅按表授权的守卫，调用方须先核对指标的依赖声明。 */
-    static MetricContentGuard forTables(Set<String> authorizedTables) {
+    /** 构建仅按表授权的守卫，调用方须先核对指标的依赖声明。 */ public static MetricContentGuard forTables(Set<String> authorizedTables) {
         return forTables(authorizedTables, Map.of());
     }
-
-    static MetricContentGuard forTables(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns) {
+ public static MetricContentGuard forTables(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns) {
         MetricContentGuard guard = from(authorizedTables, authorizedColumns);
         return new MetricContentGuard(guard.visibleTables, guard.visibleColumns, true);
     }
 
-    /** 全目录仅用于内容归属校验，用户权限仍由 authorizedTables 决定。 */
-    static MetricContentGuard forTables(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns,
+    /** 全目录仅用于内容归属校验，用户权限仍由 authorizedTables 决定。 */ public static MetricContentGuard forTables(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns,
                                         Set<String> catalogTables, Set<String> catalogColumns) {
         MetricContentGuard guard = from(authorizedTables, authorizedColumns);
         return new MetricContentGuard(guard.visibleTables, guard.visibleColumns, true,
                 catalogTables, catalogColumns, true);
     }
-
-    boolean tableOnly() {
+ public boolean tableOnly() {
         return tableOnly;
     }
-
-    static MetricContentGuard from(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns) {
+ public static MetricContentGuard from(Set<String> authorizedTables, Map<String, Set<String>> authorizedColumns) {
         Set<String> tables = new LinkedHashSet<>();
         if (authorizedTables != null) {
             for (String table : authorizedTables) {
@@ -126,8 +121,7 @@ final class MetricContentGuard {
         // null/空列映射按 fail-closed 处理，不因缺少列配置放开字段。
         return new MetricContentGuard(Set.copyOf(tables), Map.copyOf(columns));
     }
-
-    static MetricContentGuard from(AuthorizedSchemaSnapshot snapshot) {
+ public static MetricContentGuard from(AuthorizedSchemaSnapshot snapshot) {
         if (snapshot == null) {
             return from(Set.of(), Map.of());
         }
@@ -143,12 +137,10 @@ final class MetricContentGuard {
         }
         return from(snapshot.tableNames(), columns);
     }
-
-    boolean hasVisibleTable(String table) {
+ public boolean hasVisibleTable(String table) {
         return table != null && visibleTables.contains(normalize(table));
     }
-
-    boolean hasVisibleColumn(String table, String column) {
+ public boolean hasVisibleColumn(String table, String column) {
         if (table == null || column == null) {
             return false;
         }
@@ -160,8 +152,7 @@ final class MetricContentGuard {
      *
      * @param declaredTables 该片段声明依赖的表；公式、描述、要求使用指标全部声明表
      * @return 校验结果
-     */
-    CheckedText checkText(String text, Collection<String> declaredTables) {
+     */ public CheckedText checkText(String text, Collection<String> declaredTables) {
         if (text == null || text.isBlank()) {
             return new CheckedText(text == null ? "" : text, true, false);
         }
@@ -277,8 +268,7 @@ final class MetricContentGuard {
         return new CheckedText(text, true, false);
     }
 
-    /** 判断文本是否仍包含授权表名、列名或限定名，供 MAIN 业务视图去除物理标识。 */
-    boolean containsPhysicalReference(String text) {
+    /** 判断文本是否仍包含授权表名、列名或限定名，供 MAIN 业务视图去除物理标识。 */ public boolean containsPhysicalReference(String text) {
         if (text == null || text.isBlank()) {
             return false;
         }
@@ -295,8 +285,7 @@ final class MetricContentGuard {
         }
         return false;
     }
-
-    boolean canUseDependency(MetricDependency dependency) {
+ public boolean canUseDependency(MetricDependency dependency) {
         if (dependency == null) {
             return false;
         }
@@ -313,8 +302,7 @@ final class MetricContentGuard {
         return checkText(dependency.name(), tables).safe()
                 && checkText(dependency.acquisition(), tables).safe();
     }
-
-    String safeLabel(String text, Collection<String> declaredTables, String fallback) {
+ public String safeLabel(String text, Collection<String> declaredTables, String fallback) {
         CheckedText checked = checkText(text, declaredTables);
         if (!checked.safe()) {
             return fallback;
@@ -349,8 +337,7 @@ final class MetricContentGuard {
     private static String normalize(String value) {
         return value.trim().toLowerCase(Locale.ROOT);
     }
-
-    record CheckedText(String text, boolean safe, boolean restricted) {
+ public record CheckedText(String text, boolean safe, boolean restricted) {
         static CheckedText restricted(String original) {
             return new CheckedText(original, false, true);
         }

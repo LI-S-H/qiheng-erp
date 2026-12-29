@@ -1,5 +1,11 @@
 package com.qiheng.erp.ai.capability.knowledge.domain;
 
+
+
+
+import com.qiheng.erp.ai.agent.knowledge.tool.SearchDomainKnowledgeTool;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainInjectionTrace;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextConstants;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;

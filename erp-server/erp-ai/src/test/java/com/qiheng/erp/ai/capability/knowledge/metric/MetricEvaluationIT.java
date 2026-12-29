@@ -1,5 +1,5 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
-
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
@@ -140,7 +140,7 @@ class MetricEvaluationIT {
                 if (injectedIds.equals(testCase.expected())) {
                     exactSets++;
                 }
-                int tokenCount = turn.runtime().rendered().tokens();
+                int tokenCount = MetricKnowledgeRuntime.from(turn).rendered().tokens();
                 extractionTimes.add((double) turn.trace().extractionMillis());
                 esTimes.add((double) turn.trace().esMillis());
                 rerankTimes.add((double) turn.trace().rerankMillis());

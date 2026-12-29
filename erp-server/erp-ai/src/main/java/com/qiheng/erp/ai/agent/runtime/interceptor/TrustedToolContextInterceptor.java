@@ -7,8 +7,8 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
 import com.qiheng.erp.ai.agent.analysis.AnalysisTaskContext;
 import com.qiheng.erp.ai.capability.python.AnalysisResultTool;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 
 import java.util.HashMap;
 

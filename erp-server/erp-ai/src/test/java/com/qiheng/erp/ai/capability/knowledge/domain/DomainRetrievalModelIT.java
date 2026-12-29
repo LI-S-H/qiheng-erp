@@ -157,8 +157,8 @@ class DomainRetrievalModelIT {
         assertThat(forced.rewrittenQuery()).isNotBlank();
 
         var followUp = rewriter.rewrite("那供应商这边呢？",
-                List.of(new org.springframework.ai.chat.messages.UserMessage("为什么仓库里这么多货一直卖不掉？"),
-                        new org.springframework.ai.chat.messages.AssistantMessage("可以从需求和采购两端检查积压。")),
+                List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                        "为什么仓库里这么多货一直卖不掉？", "可以从需求和采购两端检查积压。")),
                 List.of("库存积压的形成原因"), false);
         assertThat(followUp.needRetrieval()).isTrue();
         assertThat(followUp.rewrittenQuery()).containsAnyOf("供应商", "库存", "积压");

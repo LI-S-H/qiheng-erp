@@ -1,7 +1,8 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.qiheng.erp.ai.agent.runtime.context.ContextCompressionHook;
+import com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.sql.DataScope;
 import com.qiheng.erp.ai.capability.sql.SchemaProvider;
@@ -25,9 +26,6 @@ import com.qiheng.erp.search.rerank.RerankService;
 import com.qiheng.erp.search.fusion.RrfFusion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -101,22 +99,22 @@ public final class MetricKnowledgeService implements AutoCloseable {
      * @param conversationId 会话 ID
      * @param permissions    当前权限码
      * @param question       用户原始问题
-     * @param recentMessages 检查点中的最近对话消息
+     * @param recentTurns    已完成的最近对话轮次（不含工具消息、系统知识和摘要）
      * @param existingRaw    State 中原始 metricContext 值
-     * @return 本轮合并后的指标 Map、运行时上下文与检索轨迹
+     * @return 本轮准备结果（权威数据、版本信息和检索轨迹，不含智能体运行时对象）
      */
     public MetricTurnResult prepareTurn(long userId, long conversationId, List<String> permissions,
-                                        String question, List<Message> recentMessages, Object existingRaw) {
-        return prepareTurn(userId, conversationId, permissions, question, recentMessages, existingRaw,
+                                        String question, List<ConversationTurn> recentTurns, Object existingRaw) {
+        return prepareTurn(userId, conversationId, permissions, question, recentTurns, existingRaw,
                 startDeadline());
     }
 
     /** 使用调用方建立的统一截止点准备指标；总等待不超过剩余预算。 */
     public MetricTurnResult prepareTurn(long userId, long conversationId, List<String> permissions,
-                                        String question, List<Message> recentMessages, Object existingRaw,
+                                        String question, List<ConversationTurn> recentTurns, Object existingRaw,
                                         MetricDeadline deadline) {
         CompletableFuture<MetricTurnResult> future = CompletableFuture.supplyAsync(
-                () -> prepareTurnInternal(userId, conversationId, permissions, question, recentMessages,
+                () -> prepareTurnInternal(userId, conversationId, permissions, question, recentTurns,
                         existingRaw, deadline), executor);
         try {
             long wait = deadline.remainingMillis();
@@ -140,7 +138,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
     }
 
     private MetricTurnResult prepareTurnInternal(long userId, long conversationId, List<String> permissions,
-                                                 String question, List<Message> recentMessages, Object existingRaw,
+                                                 String question, List<ConversationTurn> recentTurns, Object existingRaw,
                                                  MetricDeadline deadline) {
         List<String> warnings = new ArrayList<>();
         List<String> notices = new ArrayList<>();
@@ -151,10 +149,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
                     List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, 0, 0, 0, trace);
-            MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                    MetricKnowledgeRuntime.AGENT_MAIN, notices);
-            runtime.rendered();
-            return new MetricTurnResult(Map.of(), runtime, trace);
+            return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
         }
         AuthorizedSchemaSnapshot authorizedSchema = schemaOutcome.snapshot();
         Map<Long, MetricDefinition> existing = MetricContextState.read(existingRaw, objectMapper);
@@ -165,13 +160,11 @@ public final class MetricKnowledgeService implements AutoCloseable {
                     List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, existing.size(), 0, 0, trace);
-            MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                    MetricKnowledgeRuntime.AGENT_MAIN, notices);
-            runtime.rendered();
-            return new MetricTurnResult(Map.of(), runtime, trace);
+            return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
         }
         Map<Long, MetricDefinition> current = revalidation.current();
-        String history = followUpHistory(recentMessages, question);
+        Map<Long, MetricDefinition> existingContext = new LinkedHashMap<>(current);
+        String history = followUpHistory(recentTurns, question);
         if (scope.isEmpty()) {
             warnings.add("当前用户无数据模块授权，跳过指标检索且不返回全量结果");
             notices.add("当前用户权限不支持完成这项查询，无法读取业务数据。");
@@ -179,11 +172,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
                     List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, existing.size(), 0, 0, trace);
-            // 无业务模块权限时 current 已清空，仅渲染权限提示，不需全表目录。
-            MetricKnowledgeRuntime runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN, current,
-                    authorizedSchema, properties.contextMaxTokens(), properties.contextOverflowTokens(), notices, true);
-            runtime.rendered();
-            return new MetricTurnResult(MetricKnowledgeRuntime.sorted(current), runtime, trace);
+            return metricResult(existingContext, current, Set.of(), notices, true, schemaOutcome, trace);
         }
         if (deadline.expired()) {
             notices.add("本轮指标知识准备超时，未核实可用指标口径；如需计算请说明限制或重试。");
@@ -191,10 +180,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
             MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
                     List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
-            MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                    MetricKnowledgeRuntime.AGENT_MAIN, notices);
-            runtime.rendered();
-            return new MetricTurnResult(Map.of(), runtime, trace);
+            return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
         }
         SearchScope searchScope = SearchScope.forModules("moduleCode", scope.modules(), scope.admin());
         RawAndExtraction retrieved = retrieveParallel(question, history, scope, searchScope, current, deadline,
@@ -209,7 +195,6 @@ public final class MetricKnowledgeService implements AutoCloseable {
                 .toList();
         InjectionOutcome injection = scoreAndInject(question, history, scope, current, toScore, routes, deadline, warnings);
         MetricExtraction extracted = retrieved.extraction().extraction();
-        Map<Long, MetricDefinition> finalContext = MetricKnowledgeRuntime.sorted(current);
         boolean serviceFailure = retrieved.raw().error() != null || !retrieved.extraction().succeeded()
                 || injection.rerankError() != null
                 || expansion.routes().stream().anyMatch(MetricRetrievalTrace.RouteTrace::failed);
@@ -223,12 +208,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         if (injection.injectedIds().isEmpty() && serviceFailure) {
             addNoticeIfAbsent(notices, "本轮未能核实所需指标口径，无法可靠计算该项。");
         }
-        addConflictWarnings(finalContext, warnings);
-        MetricKnowledgeRuntime runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN, finalContext,
-                authorizedSchema, properties.contextMaxTokens(), properties.contextOverflowTokens(), notices, true,
-                Set.copyOf(injection.injectedIds()), properties.tableOnlyAuthorization(), schemaOutcome.catalog());
-        // 5 秒预算覆盖首次主视图渲染；这里提前渲染并缓存，后续 ReAct 循环复用同一文本。
-        runtime.rendered();
+        addConflictWarnings(current, warnings);
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, extracted,
                 retrieved.extraction().succeeded(), retrieved.extraction().elapsedMillis(), routes,
                 candidateTraces(merged.values()), injection.scores(), properties.fusion().enabled()
@@ -237,7 +217,20 @@ public final class MetricKnowledgeService implements AutoCloseable {
                 injection.rerankMillis(), retrieved.raw().elapsedMillis() + expansion.elapsedMillis(),
                 deadline.elapsedMillis(), injection.injectedIds(), warnings);
         logSummary(userId, conversationId, existing.size(), merged.size(), injection.injectedIds().size(), trace);
-        return new MetricTurnResult(finalContext, runtime, trace);
+        return metricResult(existingContext, current, Set.copyOf(injection.injectedIds()), notices, true,
+                schemaOutcome, trace);
+    }
+
+    private MetricTurnResult metricResult(Map<Long, MetricDefinition> existingContext,
+                                          Map<Long, MetricDefinition> context, Set<Long> addedIds,
+                                          List<String> notices, boolean stateReplace, SchemaOutcome schemaOutcome,
+                                          MetricRetrievalTrace trace) {
+        boolean tableOnly = properties.tableOnlyAuthorization() && schemaOutcome != null
+                && schemaOutcome.catalog() != null;
+        return new MetricTurnResult(existingContext, context, addedIds, notices, stateReplace,
+                schemaOutcome == null ? AuthorizedSchemaSnapshot.empty() : schemaOutcome.snapshot(),
+                properties.contextMaxTokens(), properties.contextOverflowTokens(),
+                tableOnly, schemaOutcome == null ? null : schemaOutcome.catalog(), trace);
     }
 
     /**
@@ -283,10 +276,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
             MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
                     List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
-            MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                    MetricKnowledgeRuntime.AGENT_MAIN, notices);
-            runtime.rendered();
-            return new MetricTurnResult(Map.of(), runtime, trace);
+            return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
         }
         Map<Long, MetricDefinition> existing = MetricContextState.read(existingRaw, objectMapper);
         RevalidationOutcome revalidation = revalidate(existing, scope, warnings, notices);
@@ -299,21 +289,11 @@ public final class MetricKnowledgeService implements AutoCloseable {
             addNoticeIfAbsent(notices, "当前用户权限不支持完成这项查询，无法读取业务数据。");
         }
         addConflictWarnings(current, warnings);
-        MetricKnowledgeRuntime runtime;
-        if (revalidation.failed()) {
-            runtime = MetricKnowledgeRuntime.unavailable(MetricKnowledgeRuntime.AGENT_MAIN, notices);
-        } else if (scope.isEmpty()) {
-            runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN, current, schemaOutcome.snapshot(),
-                    properties.contextMaxTokens(), properties.contextOverflowTokens(), notices, true);
-        } else {
-            runtime = runtime(MetricKnowledgeRuntime.AGENT_MAIN, current, schemaOutcome.snapshot(),
-                    schemaOutcome.catalog(), notices, true);
-        }
-        runtime.rendered();
         MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
-        return new MetricTurnResult(current, runtime, trace);
+        return metricResult(revalidation.failed() ? Map.of() : current, revalidation.failed() ? Map.of() : current,
+                Set.of(), notices, !revalidation.failed(), schemaOutcome, trace);
     }
 
     private MetricTurnResult revalidateTimeoutTurn(MetricDeadline deadline) {
@@ -323,12 +303,9 @@ public final class MetricKnowledgeService implements AutoCloseable {
         MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
-        MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                MetricKnowledgeRuntime.AGENT_MAIN, notices);
-        runtime.rendered();
         log.warn("指标会话状态复核超时 timeoutMs={} elapsedMs={}", properties.prepareTimeoutMs(),
                 deadline.elapsedMillis());
-        return new MetricTurnResult(Map.of(), runtime, trace);
+        return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
     }
 
     private MetricTurnResult timeoutTurn(String question, MetricDeadline deadline) {
@@ -338,12 +315,9 @@ public final class MetricKnowledgeService implements AutoCloseable {
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
-        MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                MetricKnowledgeRuntime.AGENT_MAIN, notices);
-        runtime.rendered();
         log.warn("指标知识准备超时 timeoutMs={} elapsedMs={}", properties.prepareTimeoutMs(),
                 deadline.elapsedMillis());
-        return new MetricTurnResult(Map.of(), runtime, trace);
+        return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
     }
 
     private MetricTurnResult unavailableTurn(String question, MetricDeadline deadline, String warning) {
@@ -352,10 +326,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
                 List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
-        MetricKnowledgeRuntime runtime = MetricKnowledgeRuntime.unavailable(
-                MetricKnowledgeRuntime.AGENT_MAIN, notices);
-        runtime.rendered();
-        return new MetricTurnResult(Map.of(), runtime, trace);
+        return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
     }
 
     private RawAndExtraction retrieveParallel(String question, String history, DataScope scope,
@@ -1003,15 +974,6 @@ public final class MetricKnowledgeService implements AutoCloseable {
         }
     }
 
-    private MetricKnowledgeRuntime runtime(String agentType, Map<Long, MetricDefinition> definitions,
-                                           AuthorizedSchemaSnapshot authorizedSchema, AuthorizedSchemaSnapshot catalog,
-                                           List<String> notices,
-                                           boolean stateReplace) {
-        return new MetricKnowledgeRuntime(agentType, definitions, authorizedSchema,
-                properties.contextMaxTokens(), properties.contextOverflowTokens(), notices, stateReplace, Set.of(),
-                properties.tableOnlyAuthorization(), catalog);
-    }
-
     /** 同一名称存在不同公式/单位时在轨迹中提示口径冲突，渲染区还会要求模型向用户澄清。 */
     private void addConflictWarnings(Map<Long, MetricDefinition> definitions, List<String> warnings) {
         Map<String, List<MetricDefinition>> byName = new LinkedHashMap<>();
@@ -1038,27 +1000,19 @@ public final class MetricKnowledgeService implements AutoCloseable {
     /**
      * 仅追问、代词指代或省略对象时带最近用户消息，不把旧助手公式/工具输出送给提取或评分模型。
      */
-    private String followUpHistory(List<Message> messages, String question) {
-        if (messages == null || messages.isEmpty() || question == null
+    private String followUpHistory(List<ConversationTurn> turns, String question) {
+        if (turns == null || turns.isEmpty() || question == null
                 || !FOLLOW_UP_CUE.matcher(question).find()) {
             return "";
         }
-        int maxMessages = Math.max(1, properties.historyTurns());
+        int maxTurns = Math.max(1, properties.historyTurns());
         List<String> lines = new ArrayList<>();
-        for (int index = messages.size() - 1; index >= 0 && lines.size() < maxMessages; index--) {
-            Message message = messages.get(index);
-            if (message instanceof UserMessage user) {
-                String text = user.getText();
-                if (text == null || text.isBlank()) {
-                    continue;
-                }
-                String stripped = text.strip();
-                if (stripped.startsWith(ContextCompressionHook.SUMMARY_PREFIX)) {
-                    // 压缩摘要之前的历史不应再作为追问上下文送给提取或评分模型。
-                    break;
-                }
-                lines.add("用户：" + clip(stripped, 300));
+        for (int index = turns.size() - 1; index >= 0 && lines.size() < maxTurns; index--) {
+            String text = turns.get(index) == null ? null : turns.get(index).user();
+            if (text == null || text.isBlank()) {
+                continue;
             }
+            lines.add("用户：" + clip(text.strip(), 300));
         }
         Collections.reverse(lines);
         return String.join("\n", lines);

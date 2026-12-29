@@ -1,5 +1,6 @@
-package com.qiheng.erp.ai.capability.knowledge.metric;
+package com.qiheng.erp.ai.agent.knowledge.hook;
 
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.KeyStrategy;
 import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.RunnableConfig;

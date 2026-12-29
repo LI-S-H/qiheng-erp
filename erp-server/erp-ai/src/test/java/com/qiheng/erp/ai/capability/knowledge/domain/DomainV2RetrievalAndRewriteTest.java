@@ -190,15 +190,19 @@ class DomainV2RetrievalAndRewriteTest {
             responses.add("{\"needRetrieval\":false,\"rewrittenQuery\":null}");
             responses.add("{\"needRetrieval\":false,\"rewrittenQuery\":null}");
             var oneTurnLeft = rewriter.rewrite("当前问题",
-                    List.of(new UserMessage("旧".repeat(2500)), new AssistantMessage("答".repeat(2500)),
-                            new UserMessage("旧二".repeat(1250)), new AssistantMessage("答二".repeat(1250))),
+                    List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                                    "旧".repeat(2500), "答".repeat(2500)),
+                            new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                                    "旧二".repeat(1250), "答二".repeat(1250))),
                     List.of(), false);
             assertThat(oneTurnLeft.degraded()).isFalse();
             JsonNode first = MAPPER.readTree(requests.get(1).get("prompt").asText());
             assertThat(first.get("history")).hasSize(1);
             var zeroTurnsLeft = rewriter.rewrite("当前问题",
-                    List.of(new UserMessage("旧".repeat(4000)), new AssistantMessage("答".repeat(4000)),
-                            new UserMessage("旧二".repeat(2000)), new AssistantMessage("答二".repeat(2000))),
+                    List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                                    "旧".repeat(4000), "答".repeat(4000)),
+                            new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                                    "旧二".repeat(2000), "答二".repeat(2000))),
                     List.of(), false);
             assertThat(zeroTurnsLeft.degraded()).isFalse();
             JsonNode second = MAPPER.readTree(requests.get(2).get("prompt").asText());

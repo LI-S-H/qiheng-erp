@@ -1,5 +1,10 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.tool;
 
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainReadResult;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainContextState;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.alibaba.cloud.ai.graph.agent.tools.ToolContextHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiDomainKnowledgeProperties;
@@ -16,42 +21,40 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 领域知识主动搜索工具：只接受自然语言 query，强制走领域判断/改写、四路召回和评分，
- * 已展示知识仅用于去重，不回写会话；不接收 userId、权限、会话 ID 或索引名。
+ * 按 ID 补读当前会话已有或提示的领域知识块；批量复核 MySQL 当前版本，不调用 ES、向量化或评分。
  */
-public final class SearchDomainKnowledgeTool {
+public final class ReadDomainKnowledgeTool {
 
-    public static final String TOOL_NAME = "search_domain_knowledge";
-    private static final int MAX_QUERY_CHARS = 4000;
+    public static final String TOOL_NAME = "read_domain_knowledge";
+    private static final int MAX_IDS = 5;
 
     private final DomainKnowledgeService service;
     private final AiDomainKnowledgeProperties properties;
     private final ObjectMapper mapper;
     private final AiAgentTraceMapper traceMapper;
 
-    public SearchDomainKnowledgeTool(DomainKnowledgeService service, AiDomainKnowledgeProperties properties,
-                                     ObjectMapper mapper, AiAgentTraceMapper traceMapper) {
+    public ReadDomainKnowledgeTool(DomainKnowledgeService service, AiDomainKnowledgeProperties properties,
+                                   ObjectMapper mapper, AiAgentTraceMapper traceMapper) {
         this.service = service;
         this.properties = properties;
         this.mapper = mapper;
         this.traceMapper = traceMapper;
     }
 
-    @Tool(name = TOOL_NAME, description = "当已有领域知识不足以回答业务概念、机制、原因、影响、风险、管理原则、"
-            + "优化建议或跨业务关系问题时，用一句自然语言检索更多 ERP 领域业务知识。只返回检索到的业务知识正文，"
-            + "不执行取数；仅返回尚未展示的知识。不得用于取数、创建或修改单据。")
-    public String search(
-            @ToolParam(description = "非空的自然语言业务问题或检索语句，保留业务对象、方向、条件和分析目的；"
-                    + "不要传 userId、会话 ID、索引名或 SQL") String query,
+    @Tool(name = TOOL_NAME, description = "读取当前会话已经检索到并提示但尚未展示正文的领域知识块。"
+            + "只接受当前会话已有或补充提示中列出的块 ID；无关或失效 ID 会被拒绝，应改用 search_domain_knowledge 重新搜索。"
+            + "本工具不检索 ES、不重新向量化或评分。")
+    public String read(
+            @ToolParam(description = "非空且唯一的正整数块 ID 数组，初始最多 5 个；只能来自当前会话已有知识或领域知识补充提示")
+            List<Long> blockIds,
             ToolContext toolContext) {
         AgentToolContext identity = ToolContextHelper.getMetadata(toolContext, AgentToolContext.CONTEXT_KEY,
                 AgentToolContext.class).orElseThrow(() -> new IllegalStateException("缺少可信服务端会话上下文"));
-        if (query == null || query.isBlank()) {
-            return errorJson(toolContext, "query 不能为空，请传入一句自然语言业务问题");
+        if (blockIds == null || blockIds.isEmpty()) {
+            return errorJson(toolContext, "blockIds 不能为空，请传入当前会话提示的知识 ID");
         }
-        String normalized = query.strip();
-        if (normalized.length() > MAX_QUERY_CHARS) {
-            return errorJson(toolContext, "query 过长，请缩小到 " + MAX_QUERY_CHARS + " 字符以内");
+        if (blockIds.size() > MAX_IDS) {
+            return errorJson(toolContext, "blockIds 一次最多 " + MAX_IDS + " 个");
         }
         DomainKnowledgeRuntime runtime = toolRuntime(toolContext);
         Map<Long, DomainKnowledgeBlock> current = toolSessionMap(toolContext, runtime);
@@ -60,25 +63,36 @@ public final class SearchDomainKnowledgeTool {
                     properties.context().maxTokens(), properties.context().overflowTokens(), List.of(), false,
                     Set.of(), Set.of(), Set.of());
         }
-        DomainToolOutcome outcome = service.searchForTool(normalized, runtime.visibleIds());
-        var formatted = DomainToolFormatter.formatSearch(normalized, outcome,
+        long started = System.nanoTime();
+        DomainReadResult result = service.readBlocks(blockIds, current, runtime.references(),
+                runtime.upgradedMappings());
+        runtime.recordUpgradeMapping(result.resolvedUpgradeMappings());
+        var formatted = DomainToolFormatter.formatRead(result,
                 properties.context().toolMaxTokens(), runtime.availableTokens());
-        runtime.rememberToolResults(outcome.resultBlocks().stream()
-                .filter(block -> formatted.displayedIds().contains(block.id())
-                        || formatted.omittedIds().contains(block.id())).toList());
         runtime.markToolShown(formatted.displayedIds());
-        recordRetrievalTrace(toolContext, identity, runtime, outcome.trace());
+        recordReadTrace(toolContext, identity, runtime, blockIds, result, formatted, elapsed(started));
         return formatted.payload();
     }
 
-    private void recordRetrievalTrace(ToolContext toolContext, AgentToolContext identity,
-                                      DomainKnowledgeRuntime runtime, DomainTurnTrace trace) {
-        if (traceMapper == null || trace == null) {
+    private void recordReadTrace(ToolContext toolContext, AgentToolContext identity,
+                                 DomainKnowledgeRuntime runtime, List<Long> requestedIds,
+                                 DomainReadResult result, DomainToolFormatter.Formatted formatted,
+                                 long elapsedMillis) {
+        if (traceMapper == null) {
             return;
         }
         Object runId = toolContext.getContext() == null ? null
                 : toolContext.getContext().get(AgentToolContext.CURRENT_RUN_ID);
         String taskId = runId == null ? "unknown" : String.valueOf(runId);
+        Map<String, Object> trace = new LinkedHashMap<>();
+        trace.put("trigger", "read_tool");
+        trace.put("requestedIds", requestedIds);
+        trace.put("readIds", formatted.displayedIds());
+        trace.put("omittedIds", formatted.omittedIds());
+        trace.put("invalidIds", result.invalidIds());
+        trace.put("error", result.error());
+        trace.put("renderedTokens", formatted.tokens());
+        trace.put("elapsedMillis", elapsedMillis);
         new AiAgentTraceRecorder(traceMapper, mapper,
                 new AiAgentTraceRecorder.Scope(identity.userId(), identity.conversationId(), taskId,
                         runtime.agentType())).record("DOMAIN_RETRIEVAL", trace);
@@ -105,10 +119,14 @@ public final class SearchDomainKnowledgeTool {
     }
 
 
+    private long elapsed(long started) {
+        return (System.nanoTime() - started) / 1_000_000;
+    }
+
     private String errorJson(ToolContext toolContext, String message) {
         Map<String, Object> error = new LinkedHashMap<>();
         error.put("status", "ERROR");
-        error.put("trigger", "tool");
+        error.put("trigger", "read_tool");
         error.put("error", message);
         try {
             return DomainToolFormatter.limitError(mapper.writeValueAsString(error), toolRuntime(toolContext));

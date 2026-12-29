@@ -1,5 +1,6 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDependency;
@@ -13,7 +14,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 会话 State 中 metricContext 的读取与恢复兼容；写入由 {@link MetricStateHook} 负责。
+ * 会话 State 中 metricContext 的读取与恢复兼容；写入由 State Hook 负责。
  *
  * <p>Checkpoint 反序列化后 Map 的 key 可能是字符串、value 可能是 Map；这里按字段白名单
  * 兼容读取并转为 Map&lt;Long, MetricDefinition&gt;，不依赖默认类型信息。</p>

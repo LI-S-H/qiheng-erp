@@ -22,8 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.shared.text.CompressionTranscript;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 /**

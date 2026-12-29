@@ -1,5 +1,6 @@
-package com.qiheng.erp.ai.capability.knowledge.domain;
+package com.qiheng.erp.ai.agent.knowledge.renderer;
 
+import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 
 import java.util.ArrayList;

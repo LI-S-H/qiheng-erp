@@ -3,7 +3,7 @@ package com.qiheng.erp.ai.agent.runtime.context;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.hook.messages.AgentCommand;
 import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeBlock;
-import com.qiheng.erp.ai.capability.knowledge.domain.DomainKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.context.DomainKnowledgeRuntime;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiContextProperties;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;
 import org.junit.jupiter.api.Test;

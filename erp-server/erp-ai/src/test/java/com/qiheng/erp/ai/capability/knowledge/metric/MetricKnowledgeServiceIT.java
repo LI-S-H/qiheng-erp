@@ -1,5 +1,6 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
-
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.capability.sql.SchemaProvider;
@@ -86,10 +87,10 @@ class MetricKnowledgeServiceIT {
         });
         assertThat(turn.trace().esMillis()).isGreaterThanOrEqualTo(0);
         assertThat(turn.trace().totalMillis()).isGreaterThanOrEqualTo(turn.trace().esMillis());
-        assertThat(turn.runtime().rendered().text()).contains(MetricKnowledgeRenderer.MARKER);
+        assertThat(MetricKnowledgeRuntime.from(turn).rendered().text()).contains(MetricKnowledgeRenderer.MARKER);
         assertThat(turn.metricContext().keySet())
                 .containsAnyOf(1005L, 1006L, 1007L, 1009L);
-        var rendered = turn.runtime().rendered();
+        var rendered = MetricKnowledgeRuntime.from(turn).rendered();
         assertThat(rendered.tokens()).isLessThanOrEqualTo(properties.contextMaxTokens());
         saveTrace("standard-question", turn.trace());
     }

@@ -1,5 +1,5 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
-
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.qiheng.erp.ai.capability.sql.SchemaProvider;
@@ -106,8 +106,8 @@ class MetricEvaluationV14ReadOnlyIT {
                     record.put("permissions", permissions);
                     record.put("trace", result.trace());
                     record.put("selectedIds", result.metricContext().keySet());
-                    record.put("notices", result.runtime().notices());
-                    record.put("restrictedIds", result.runtime().rendered().restrictedIds());
+                    record.put("notices", MetricKnowledgeRuntime.from(result).notices());
+                    record.put("restrictedIds", MetricKnowledgeRuntime.from(result).rendered().restrictedIds());
                     records.add(record);
                 }
                 Path target = Path.of(System.getenv().getOrDefault("ERP_METRIC_V14_REPORT", "metric-v14-readonly.json"));

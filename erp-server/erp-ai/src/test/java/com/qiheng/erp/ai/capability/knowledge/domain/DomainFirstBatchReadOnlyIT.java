@@ -279,8 +279,8 @@ class DomainFirstBatchReadOnlyIT {
                     recordQuestion(evidence, "仓库还压着很多货，为什么采购还一直补", rewriter,
                             retrieval, docsById, List.of(), true);
                     recordQuestion(evidence, "供应商这边呢？", rewriter, retrieval, docsById,
-                            List.of(new UserMessage("为什么仓库里这么多货一直卖不掉？"),
-                                    new AssistantMessage("可以从需求和采购两端检查积压。")), true);
+                            List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                                    "为什么仓库里这么多货一直卖不掉？", "可以从需求和采购两端检查积压。")), true);
                     recordQuestion(evidence, "给供货商退的货怎么还占库存", rewriter, retrieval, docsById,
                             List.of(), false);
                     var skip = rewriter.rewrite("查昨天销售额", List.of(), List.of(), false);
@@ -299,7 +299,8 @@ class DomainFirstBatchReadOnlyIT {
 
     private void recordQuestion(StringBuilder evidence, String question, DomainQueryRewriter rewriter,
                                 DomainRetrievalService retrieval, Map<Long, Map<String, Object>> docsById,
-                                List<org.springframework.ai.chat.messages.Message> history, boolean force) {
+                                List<com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn> history,
+                                boolean force) {
         var decision = rewriter.rewrite(question, history, List.of(), force);
         evidence.append("- 问题：").append(question).append("；needRetrieval=").append(decision.needRetrieval())
                 .append("；degraded=").append(decision.degraded()).append("；rewrittenQuery=")

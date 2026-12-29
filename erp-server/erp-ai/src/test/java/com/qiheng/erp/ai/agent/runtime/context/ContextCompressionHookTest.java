@@ -2,8 +2,8 @@ package com.qiheng.erp.ai.agent.runtime.context;
 
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.hook.messages.AgentCommand;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRenderer;
-import com.qiheng.erp.ai.capability.knowledge.metric.MetricKnowledgeRuntime;
+import com.qiheng.erp.ai.agent.knowledge.renderer.MetricKnowledgeRenderer;
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiContextProperties;
 import com.qiheng.erp.ai.shared.text.TokenEstimator;

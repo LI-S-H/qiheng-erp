@@ -1,5 +1,5 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
-
+import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -295,7 +295,7 @@ class MetricEvaluationV13IT {
             int hitCandidates = (int) testCase.expected().stream().filter(candidateIds::contains).count();
             int hitInjected = (int) testCase.expected().stream().filter(injected::contains).count();
             boolean timedOut = turn.trace().warnings().stream().anyMatch(w -> w.contains("超时"))
-                    || turn.runtime().notices().stream().anyMatch(w -> w.contains("超时"));
+                    || MetricKnowledgeRuntime.from(turn).notices().stream().anyMatch(w -> w.contains("超时"));
             if (timedOut) {
                 timeoutCount++;
             }
@@ -344,18 +344,19 @@ class MetricEvaluationV13IT {
             row.put("rerankSucceeded", turn.trace().rerankSucceeded());
             row.put("scores", turn.trace().scores());
             row.put("warnings", turn.trace().warnings());
-            row.put("notices", turn.runtime().notices());
+            row.put("notices", MetricKnowledgeRuntime.from(turn).notices());
             row.put("timedOut", timedOut);
-            row.put("renderedTokens", turn.runtime().rendered().tokens());
-            row.put("includedIds", turn.runtime().rendered().includedIds());
-            row.put("restrictedIds", turn.runtime().rendered().restrictedIds());
+            row.put("renderedTokens", MetricKnowledgeRuntime.from(turn).rendered().tokens());
+            row.put("includedIds", MetricKnowledgeRuntime.from(turn).rendered().includedIds());
+            row.put("restrictedIds", MetricKnowledgeRuntime.from(turn).rendered().restrictedIds());
             rows.add(row);
         }
         // 多轮累积：第二轮复用 1005，只新增 1006，不重复评分已有指标。
         MetricTurnResult first = service.prepareTurn(1L, 990001L, List.of("*"), "查询库存金额", List.of(), null);
         MetricTurnResult second = service.prepareTurn(1L, 990001L, List.of("*"),
                 "其中呆滞的商品占用了多少库存资金？",
-                List.of(new UserMessage("查询库存金额"), new AssistantMessage("库存金额为参考价估算")),
+                List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
+                        "查询库存金额", "库存金额为参考价估算")),
                 first.metricContext());
         // 权限：低权限查询只允许销售模块指标，供应商指标不能进入上下文。
         MetricTurnResult lowPermission = service.prepareTurn(1L, 990002L, List.of("sales:query"),
@@ -395,7 +396,7 @@ class MetricEvaluationV13IT {
         multiTurn.put("firstIds", first.metricContext().keySet());
         multiTurn.put("secondIds", second.metricContext().keySet());
         multiTurn.put("secondSelectedIds", second.trace().selectedIds());
-        multiTurn.put("secondNotices", second.runtime().notices());
+        multiTurn.put("secondNotices", MetricKnowledgeRuntime.from(second).notices());
         multiTurn.put("secondRerankCalled", second.trace().rerankCalled());
         Map<String, Object> permission = new LinkedHashMap<>();
         permission.put("question", "供应商综合分是多少？");
@@ -405,7 +406,7 @@ class MetricEvaluationV13IT {
                 .map(MetricDefinition::moduleCode).distinct().toList());
         permission.put("onlySales", lowPermissionOnlySales);
         permission.put("noSupplier", lowPermissionNoSupplier);
-        permission.put("notices", lowPermission.runtime().notices());
+        permission.put("notices", MetricKnowledgeRuntime.from(lowPermission).notices());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("summary", summary);
         result.put("cases", rows);

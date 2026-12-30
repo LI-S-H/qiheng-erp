@@ -199,6 +199,7 @@ erp:
       query:
         history-turns: ${ERP_AI_PROCESS_QUERY_HISTORY_TURNS:2}
         history-tokens: ${ERP_AI_PROCESS_QUERY_HISTORY_TOKENS:1500}
+        prepare-timeout-ms: ${ERP_AI_PROCESS_QUERY_PREPARE_TIMEOUT_MS:5000}
       retrieval:
         top-k-per-route: ${ERP_AI_PROCESS_RETRIEVAL_TOP_K:15}
         num-candidates: ${ERP_AI_PROCESS_RETRIEVAL_NUM_CANDIDATES:100}

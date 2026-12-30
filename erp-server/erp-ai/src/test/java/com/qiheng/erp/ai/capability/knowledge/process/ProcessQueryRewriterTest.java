@@ -202,6 +202,33 @@ class ProcessQueryRewriterTest {
         }
     }
 
+    @Test
+    void expiredOverallBudgetFallsBackToRawQuestionWithoutCallingModel() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        HttpServer server = server(exchange -> {
+            calls.incrementAndGet();
+            respond(exchange, "{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],"
+                    + "\"rewrittenQuery\":null}");
+        });
+        try {
+            var rewriter = new ProcessQueryRewriter(properties(server.getAddress().getPort(), 1500, 10240,
+                    1500), MAPPER);
+            ProcessPrepareDeadline deadline = ProcessPrepareDeadline.start(1);
+            long spinUntil = System.nanoTime() + 5_000_000L;
+            while (System.nanoTime() < spinUntil) {
+                // 等待 1ms 预算耗尽
+            }
+            var decision = rewriter.rewrite("采购订单怎么取消", List.of(), false, deadline);
+
+            assertThat(decision.degraded()).isTrue();
+            assertThat(decision.needRetrieval()).isTrue();
+            assertThat(decision.rewrittenQuery()).isEqualTo("采购订单怎么取消");
+            assertThat(calls.get()).isZero();
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private interface Handler {
         void handle(HttpExchange exchange) throws IOException;
     }

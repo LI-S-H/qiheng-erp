@@ -761,12 +761,14 @@ public final class MainAgentService implements AgentRunResumePort {
             return null;
         }
         try {
+            // 整体预算在进入流程准备前建立，覆盖排队、模型、检索、回查与会话状态复核。
+            var deadline = processKnowledge.startDeadline();
             Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
                     ? Map.of() : checkpoint.getState();
             Object existing = state.get(ProcessKnowledgeRuntime.STATE_KEY);
             return processKnowledge.prepareTurn(input,
                     KnowledgeConversationHistory.completedTurns(messagesOf(state), input), existing,
-                    "user_turn", false);
+                    "user_turn", false, deadline);
         } catch (RuntimeException error) {
             log.warn("操作流程知识准备异常，降级为不注入流程知识 conversationId={} errorType={}",
                     conversationId, error.getClass().getSimpleName());
@@ -780,10 +782,11 @@ public final class MainAgentService implements AgentRunResumePort {
             return null;
         }
         try {
+            var deadline = processKnowledge.startDeadline();
             Map<String, Object> state = checkpoint == null || checkpoint.getState() == null
                     ? Map.of() : checkpoint.getState();
             Object existing = state.get(ProcessKnowledgeRuntime.STATE_KEY);
-            return processKnowledge.revalidateOnly(existing);
+            return processKnowledge.revalidateOnly(existing, deadline);
         } catch (RuntimeException error) {
             log.warn("操作流程知识恢复复核异常，暂停使用已有流程知识 errorType={}",
                     error.getClass().getSimpleName());

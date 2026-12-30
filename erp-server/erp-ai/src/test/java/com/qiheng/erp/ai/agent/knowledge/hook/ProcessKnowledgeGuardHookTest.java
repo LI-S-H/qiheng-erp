@@ -111,9 +111,15 @@ class ProcessKnowledgeGuardHookTest {
                 "旧正文", 1, 1));
         var state = new OverAllState(Map.of("messages", List.of(assistant(List.of(
                 call("c1", "cancel_purchase_order", "{\"orderId\":\"1001\"}"))))));
-        Map<String, Object> update = hook.afterModel(state, config(degraded)).join();
+        var omission = com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState.empty()
+                .withPrompted(com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState.PROCESS, 3001L, 1);
+        var cfg = RunnableConfig.builder(config(degraded))
+                .addMetadata(com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState.METADATA_KEY, omission)
+                .build();
+        Map<String, Object> update = hook.afterModel(state, cfg).join();
         assertThat(update).containsKey("messages")
-                .doesNotContainKeys(ProcessKnowledgeRuntime.STATE_KEY, ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY);
+                .doesNotContainKeys(ProcessKnowledgeRuntime.STATE_KEY, ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY,
+                        com.qiheng.erp.ai.agent.knowledge.context.KnowledgeOmissionState.STATE_KEY);
         assertThat(oldContext).containsKey(3001L);
     }
 

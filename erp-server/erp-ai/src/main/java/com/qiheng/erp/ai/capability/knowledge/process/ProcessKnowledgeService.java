@@ -16,6 +16,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 操作流程知识主要业务服务：前置判断/改写、五路检索、MySQL 权威回查和版本复核、会话 Map 合并。
@@ -28,12 +34,14 @@ public final class ProcessKnowledgeService {
     private static final String NOTICE_NO_NEW = "本轮未新增操作流程知识。";
     private static final String NOTICE_UNAVAILABLE = "操作流程知识检索服务暂不可用，未能补充操作流程知识，请稍后重试。";
     private static final String NOTICE_STORE_UNAVAILABLE = "暂时无法核实会话中的操作流程知识，本轮未使用历史知识。";
+    private static final String NOTICE_PREPARE_TIMEOUT = "本轮操作流程知识准备超时，未使用未核验知识，已保留会话原有流程知识。";
 
     private final AiProcessKnowledgeProperties properties;
     private final AiProcessKnowledgeMapper mapper;
     private final ProcessQueryRewriter rewriter;
     private final ProcessRetrievalService retrievalService;
     private final ObjectMapper objectMapper;
+    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public ProcessKnowledgeService(AiProcessKnowledgeProperties properties, AiProcessKnowledgeMapper mapper,
                                    ProcessQueryRewriter rewriter, ProcessRetrievalService retrievalService,
@@ -45,55 +53,125 @@ public final class ProcessKnowledgeService {
         this.objectMapper = objectMapper;
     }
 
+    /** 创建流程前置增强的整体预算截止点（默认 5000ms，可由配置覆盖）。 */
+    public ProcessPrepareDeadline startDeadline() {
+        return ProcessPrepareDeadline.start(properties.query().prepareTimeoutMs());
+    }
+
     /**
      * 新用户轮进入 Planner 前准备操作流程知识。
      */
     public ProcessTurnResult prepareTurn(String question, List<ConversationTurn> recentTurns, Object existingRaw,
                                          String trigger, boolean forceSearch) {
+        return prepareTurn(question, recentTurns, existingRaw, trigger, forceSearch, startDeadline());
+    }
+
+    /** 在统一整体预算内准备流程知识；排队、模型、检索、回查及收尾任一阶段超时均降级且不替换有效会话状态。 */
+    public ProcessTurnResult prepareTurn(String question, List<ConversationTurn> recentTurns, Object existingRaw,
+                                         String trigger, boolean forceSearch, ProcessPrepareDeadline deadline) {
+        ProcessPrepareDeadline effective = deadline == null ? startDeadline() : deadline;
+        // 使用可中断的 Future：超时/取消时 interrupt 后台虚拟线程，及时释放 HTTP、ES 与 GPU 许可。
+        Future<ProcessTurnResult> future = executor.submit(
+                () -> prepareTurnInternal(question, recentTurns, existingRaw, trigger, forceSearch, effective));
+        try {
+            long wait = effective.remainingMillis();
+            if (wait <= 0) {
+                future.cancel(true);
+                return timeoutTurn(trigger, effective);
+            }
+            return future.get(wait, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException error) {
+            future.cancel(true);
+            return timeoutTurn(trigger, effective);
+        } catch (InterruptedException error) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return timeoutTurn(trigger, effective);
+        } catch (java.util.concurrent.CancellationException error) {
+            return timeoutTurn(trigger, effective);
+        } catch (ExecutionException error) {
+            log.warn("流程知识准备内部异常 errorType={}", error.getCause() == null
+                    ? error.getClass().getSimpleName() : error.getCause().getClass().getSimpleName());
+            ProcessTurnTrace trace = new ProcessTurnTrace(trigger, null, null, List.of(), List.of(), List.of(),
+                    List.of(NOTICE_STORE_UNAVAILABLE), effective.elapsedMillis(), new ProcessTurnTrace.StageTiming(0, 0));
+            return result(Map.of(), Map.of(), Set.of(), Set.of(), List.of(NOTICE_STORE_UNAVAILABLE), false, trace);
+        }
+    }
+
+    private ProcessTurnResult prepareTurnInternal(String question, List<ConversationTurn> recentTurns,
+                                                  Object existingRaw, String trigger, boolean forceSearch,
+                                                  ProcessPrepareDeadline deadline) {
         long started = System.nanoTime();
+        long recheckMillis = 0;
+        long loadMillis = 0;
         Map<Long, ProcessKnowledge> existing = ProcessContextState.read(existingRaw, objectMapper);
         List<String> warnings = new ArrayList<>();
         List<String> notices = new ArrayList<>();
         Revalidation revalidation;
+        long recheckStarted = System.nanoTime();
         try {
             revalidation = revalidate(existing);
         } catch (RuntimeException error) {
             log.warn("流程知识会话状态复核不可用 errorType={}", error.getClass().getSimpleName());
             ProcessTurnTrace trace = new ProcessTurnTrace(trigger, null, null, List.of(), List.of(), List.of(),
-                    List.of(NOTICE_STORE_UNAVAILABLE), elapsed(started));
+                    List.of(NOTICE_STORE_UNAVAILABLE), elapsed(started),
+                    new ProcessTurnTrace.StageTiming(elapsed(recheckStarted), 0));
             return result(Map.of(), Map.of(), Set.of(), Set.of(), List.of(NOTICE_STORE_UNAVAILABLE), false, trace);
         }
+        recheckMillis = elapsed(recheckStarted);
         Map<Long, ProcessKnowledge> current = revalidation.current();
         Map<Long, ProcessKnowledge> existingContext = new LinkedHashMap<>(current);
         if (revalidation.removed() > 0) {
             warnings.add("会话操作流程知识有 " + revalidation.removed() + " 条因失效版本、停用或删除被剔除");
         }
+        if (deadline.expired()) {
+            return timeoutWithCurrent(trigger, null, null, existingContext, current, warnings, notices,
+                    elapsed(started), recheckMillis, loadMillis);
+        }
         ProcessQueryDecision decision = rewriter.rewrite(question, recentTurns == null ? List.of() : recentTurns,
-                forceSearch);
+                forceSearch, deadline);
+        if (deadline.expired()) {
+            return timeoutWithCurrent(trigger, decision, null, existingContext, current, warnings, notices,
+                    elapsed(started), recheckMillis, loadMillis);
+        }
         ProcessRetrievalResult retrieval = retrievalService.retrieve(decision, question, trigger,
-                visibleVersions(current));
+                visibleVersions(current), deadline);
+        if (deadline.expired()) {
+            warnings.addAll(retrieval.warnings());
+            return timeoutWithCurrent(trigger, decision, retrieval.trace(), existingContext, current, warnings, notices,
+                    elapsed(started), recheckMillis, loadMillis);
+        }
         if (!decision.needRetrieval()) {
             ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval.trace(), List.of(), List.of(),
-                    List.of(), warnings, elapsed(started));
+                    List.of(), warnings, elapsed(started),
+                    new ProcessTurnTrace.StageTiming(recheckMillis, loadMillis));
             return result(existingContext, current, Set.of(), Set.of(), List.of(), true, trace);
         }
         if (retrieval.unavailable()) {
             warnings.addAll(retrieval.warnings());
             notices.add(NOTICE_UNAVAILABLE);
             ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval.trace(), List.of(),
-                    retrieval.rehitIds(), List.of(), warnings, elapsed(started));
+                    retrieval.rehitIds(), List.of(), warnings, elapsed(started),
+                    new ProcessTurnTrace.StageTiming(recheckMillis, loadMillis));
             return result(existingContext, current, Set.of(), Set.of(), notices, true, trace);
         }
         warnings.addAll(retrieval.warnings());
         LoadOutcome load;
+        long loadStarted = System.nanoTime();
         try {
             load = loadPassed(retrieval.passed(), current, warnings);
         } catch (RuntimeException error) {
             warnings.add("流程知识正文回查失败");
             notices.add(NOTICE_STORE_UNAVAILABLE);
             ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval.trace(), List.of(),
-                    retrieval.rehitIds(), List.of(), warnings, elapsed(started));
+                    retrieval.rehitIds(), List.of(), warnings, elapsed(started),
+                    new ProcessTurnTrace.StageTiming(recheckMillis, elapsed(loadStarted)));
             return result(existingContext, current, Set.of(), Set.of(), notices, true, trace);
+        }
+        loadMillis = elapsed(loadStarted);
+        if (deadline.expired()) {
+            return timeoutWithCurrent(trigger, decision, retrieval.trace(), existingContext, current, warnings, notices,
+                    elapsed(started), recheckMillis, loadMillis);
         }
         if (load.added().isEmpty() && !load.invalidIds().isEmpty()) {
             warnings.add("流程检索有 " + load.invalidIds().size() + " 个候选未通过 MySQL 版本或状态核实");
@@ -114,9 +192,30 @@ public final class ProcessKnowledgeService {
         }
         List<Long> addedIds = load.added().stream().map(ProcessKnowledge::id).toList();
         ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval.trace(), addedIds,
-                retrieval.rehitIds(), load.invalidIds(), warnings, elapsed(started));
+                retrieval.rehitIds(), load.invalidIds(), warnings, elapsed(started),
+                new ProcessTurnTrace.StageTiming(recheckMillis, loadMillis));
         return result(existingContext, merged, new LinkedHashSet<>(addedIds), Set.copyOf(load.invalidIds()), notices,
                 true, trace);
+    }
+
+    private ProcessTurnResult timeoutTurn(String trigger, ProcessPrepareDeadline deadline) {
+        List<String> notices = List.of(NOTICE_PREPARE_TIMEOUT);
+        ProcessTurnTrace trace = new ProcessTurnTrace(trigger, null, null, List.of(), List.of(), List.of(), notices,
+                deadline == null ? 0 : deadline.elapsedMillis(), ProcessTurnTrace.StageTiming.EMPTY);
+        return result(Map.of(), Map.of(), Set.of(), Set.of(), notices, false, trace);
+    }
+
+    private ProcessTurnResult timeoutWithCurrent(String trigger, ProcessQueryDecision decision,
+                                                 ProcessRetrievalTrace retrieval, Map<Long, ProcessKnowledge> existingContext,
+                                                 Map<Long, ProcessKnowledge> current, List<String> warnings,
+                                                 List<String> notices, long elapsedMillis, long recheckMillis,
+                                                 long loadMillis) {
+        List<String> timeoutNotices = new ArrayList<>(notices);
+        timeoutNotices.add(NOTICE_PREPARE_TIMEOUT);
+        ProcessTurnTrace trace = new ProcessTurnTrace(trigger, decision, retrieval, List.of(), List.of(), List.of(),
+                warnings, elapsedMillis, new ProcessTurnTrace.StageTiming(recheckMillis, loadMillis));
+        // 整体预算超时降级：保留本轮已复核的有效知识视图，但禁止替换会话 Checkpoint，避免把超时结果写回覆盖有效状态。
+        return result(existingContext, current, Set.of(), Set.of(), timeoutNotices, false, trace);
     }
 
     /**
@@ -277,18 +376,59 @@ public final class ProcessKnowledgeService {
 
     /** 恢复运行或人工确认继续时只复核会话已有流程知识，不重新判断或检索。 */
     public ProcessTurnResult revalidateOnly(Object existingRaw) {
+        return revalidateOnly(existingRaw, startDeadline());
+    }
+
+    /** 在整体预算内恢复复核；超时/异常保持 stateReplace=false，不覆盖已有有效 Checkpoint。 */
+    public ProcessTurnResult revalidateOnly(Object existingRaw, ProcessPrepareDeadline deadline) {
+        ProcessPrepareDeadline effective = deadline == null ? startDeadline() : deadline;
+        Future<ProcessTurnResult> future = executor.submit(
+                () -> revalidateOnlyInternal(existingRaw, effective));
+        try {
+            long wait = effective.remainingMillis();
+            if (wait <= 0) {
+                future.cancel(true);
+                return timeoutTurn("revalidate", effective);
+            }
+            return future.get(wait, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException error) {
+            future.cancel(true);
+            return timeoutTurn("revalidate", effective);
+        } catch (InterruptedException error) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            return timeoutTurn("revalidate", effective);
+        } catch (java.util.concurrent.CancellationException error) {
+            return timeoutTurn("revalidate", effective);
+        } catch (ExecutionException error) {
+            log.warn("流程知识恢复复核内部异常 errorType={}", error.getCause() == null
+                    ? error.getClass().getSimpleName() : error.getCause().getClass().getSimpleName());
+            ProcessTurnTrace trace = new ProcessTurnTrace("revalidate", null, null, List.of(), List.of(),
+                    List.of(), List.of(NOTICE_STORE_UNAVAILABLE), effective.elapsedMillis(),
+                    ProcessTurnTrace.StageTiming.EMPTY);
+            return result(Map.of(), Map.of(), Set.of(), Set.of(), List.of(NOTICE_STORE_UNAVAILABLE), false, trace);
+        }
+    }
+
+    private ProcessTurnResult revalidateOnlyInternal(Object existingRaw, ProcessPrepareDeadline deadline) {
         long started = System.nanoTime();
         Map<Long, ProcessKnowledge> existing = ProcessContextState.read(existingRaw, objectMapper);
+        long recheckStarted = System.nanoTime();
         try {
             Revalidation revalidation = revalidate(existing);
+            long recheckMillis = elapsed(recheckStarted);
             Map<Long, ProcessKnowledge> current = revalidation.current();
+            if (deadline.expired()) {
+                return timeoutWithCurrent("revalidate", null, null, current, current, List.of(), List.of(),
+                        elapsed(started), recheckMillis, 0);
+            }
             ProcessTurnTrace trace = new ProcessTurnTrace("revalidate", null, null, List.of(), List.of(),
-                    List.of(), List.of(), elapsed(started));
+                    List.of(), List.of(), elapsed(started), new ProcessTurnTrace.StageTiming(recheckMillis, 0));
             return result(current, current, Set.of(), Set.of(), List.of(), true, trace);
         } catch (RuntimeException error) {
             log.warn("流程知识恢复复核不可用 errorType={}", error.getClass().getSimpleName());
             ProcessTurnTrace trace = new ProcessTurnTrace("revalidate", null, null, List.of(), List.of(),
-                    List.of(), List.of(NOTICE_STORE_UNAVAILABLE), elapsed(started));
+                    List.of(), List.of(NOTICE_STORE_UNAVAILABLE), elapsed(started), ProcessTurnTrace.StageTiming.EMPTY);
             return result(Map.of(), Map.of(), Set.of(), Set.of(), List.of(NOTICE_STORE_UNAVAILABLE), false, trace);
         }
     }

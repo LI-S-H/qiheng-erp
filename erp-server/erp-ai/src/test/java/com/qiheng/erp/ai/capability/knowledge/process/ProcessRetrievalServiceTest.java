@@ -59,6 +59,25 @@ class ProcessRetrievalServiceTest {
     }
 
     @Test
+    void expiredOverallBudgetSkipsSearchAndEmbeddingAndReturnsUnavailable() {
+        var decision = ProcessQueryDecision.retrieve("修改采购订单的数量", List.of("采购订单"),
+                List.of("修改采购订单"), false, null, "qwen3.5:2b-erp-10k", 10, 1);
+        ProcessPrepareDeadline deadline = ProcessPrepareDeadline.start(1);
+        long spinUntil = System.nanoTime() + 5_000_000L;
+        while (System.nanoTime() < spinUntil) {
+            // 等待 1ms 预算耗尽
+        }
+        var outcome = service.retrieve(decision, "采购订单数量怎么改", "user_turn", Map.of(), deadline);
+
+        assertThat(outcome.unavailable()).isTrue();
+        assertThat(outcome.passed()).isEmpty();
+        assertThat(outcome.trace().unavailable()).isTrue();
+        assertThat(outcome.warnings()).anyMatch(warning -> warning.contains("预算") || warning.contains("超时"));
+        verify(searchService, org.mockito.Mockito.never()).multiSearch(anyList(), any(), any());
+        verify(embeddingService, org.mockito.Mockito.never()).embed(anyList());
+    }
+
+    @Test
     void requestsAllFiveRoutesFusesWeightedRrfAndDeduplicatesExactName() {
         Map<String, Object> order = doc(1, "PROCESS", "采购订单", List.of("采购单"), "采购订单从草稿到入库完成。", 2);
         Map<String, Object> op = doc(2, "OPERATION", "修改采购订单", List.of(), "仅草稿状态可修改商品数量。", 1);

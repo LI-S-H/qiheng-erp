@@ -83,7 +83,8 @@ public final class ProcessKnowledgeGuardHook extends ModelHook {
         List<Long> admittedIds = results.values().stream()
                 .flatMap(result -> result.admittedRules().stream())
                 .map(com.qiheng.erp.ai.capability.knowledge.process.model.ProcessKnowledge::id).toList();
-        if (!admittedIds.isEmpty() && config != null) {
+        // 降级/复核失败时不会持久化准入规则，也不能提前清理省略记录，否则会与 Checkpoint 状态不一致。
+        if (persistState && !admittedIds.isEmpty() && config != null) {
             Object rawOmission = config.metadata(KnowledgeOmissionState.METADATA_KEY).orElse(null);
             if (rawOmission instanceof KnowledgeOmissionState omission) {
                 KnowledgeOmissionState updated = omission;

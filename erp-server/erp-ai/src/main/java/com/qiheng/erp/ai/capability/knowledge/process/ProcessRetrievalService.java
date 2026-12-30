@@ -26,6 +26,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * 流程知识五路召回：原文 BM25、改写 BM25、原文向量、改写向量、名称/别名精确匹配，
@@ -65,8 +71,25 @@ public final class ProcessRetrievalService {
      */
     public ProcessRetrievalResult retrieve(ProcessQueryDecision decision, String question, String trigger,
                                            Map<Long, Integer> visibleVersions) {
+        return retrieve(decision, question, trigger, visibleVersions, null);
+    }
+
+    /** 在整体准备预算内执行检索；超时后所有剩余阶段快速降级，不再发起新的 ES/模型调用。 */
+    public ProcessRetrievalResult retrieve(ProcessQueryDecision decision, String question, String trigger,
+                                           Map<Long, Integer> visibleVersions, ProcessPrepareDeadline deadline) {
         long started = System.nanoTime();
         String rawQuery = question == null ? "" : question.strip();
+        if (deadline != null && deadline.expired()) {
+            List<String> timeoutWarnings = List.of("流程检索整体预算已耗尽");
+            ProcessRetrievalTrace trace = new ProcessRetrievalTrace(trigger, rawQuery,
+                    decision == null ? null : decision.rewrittenQuery(), true,
+                    decision != null && decision.degraded(), "准备整体预算已耗尽",
+                    decision == null ? 0 : decision.historyTurns(),
+                    decision == null ? List.of() : decision.processNames(),
+                    decision == null ? List.of() : decision.operationNames(), List.of(), List.of(), List.of(),
+                    List.of(), timeoutWarnings, 0, elapsed(started), true);
+            return new ProcessRetrievalResult(List.of(), List.of(), timeoutWarnings, true, trace);
+        }
         if (decision == null || !decision.needRetrieval()) {
             ProcessRetrievalTrace trace = new ProcessRetrievalTrace(trigger, rawQuery,
                     decision == null ? null : decision.rewrittenQuery(), false,
@@ -99,8 +122,9 @@ public final class ProcessRetrievalService {
         if (hasExact) {
             requested.add(EXACT_NAME);
         }
-        retrievalKeywordRoutes(rawQuery, rewriteQuery, hasRewrite, exactNames, hasExact, outcomes, warnings);
-        retrievalVectorRoutes(rawQuery, rewriteQuery, hasRewrite, outcomes, warnings);
+        retrievalKeywordRoutes(rawQuery, rewriteQuery, hasRewrite, exactNames, hasExact, outcomes, warnings,
+                deadline);
+        retrievalVectorRoutes(rawQuery, rewriteQuery, hasRewrite, outcomes, warnings, deadline);
         long retrievalMillis = elapsed(started);
 
         Map<String, Double> weights = new LinkedHashMap<>();
@@ -179,13 +203,15 @@ public final class ProcessRetrievalService {
 
     private void retrievalKeywordRoutes(String rawQuery, String rewriteQuery, boolean hasRewrite,
                                         List<String> exactNames, boolean hasExact,
-                                        Map<String, RouteOutcome> outcomes, List<String> warnings) {
+                                        Map<String, RouteOutcome> outcomes, List<String> warnings,
+                                        ProcessPrepareDeadline deadline) {
         List<SearchRequestSpec> requests = new ArrayList<>();
         List<String> sources = new ArrayList<>();
-        requests.add(bm25Request(rawQuery));
+        long routeTimeout = routeTimeoutMillis(deadline);
+        requests.add(bm25Request(rawQuery, routeTimeout));
         sources.add(RAW_BM25);
         if (hasRewrite) {
-            requests.add(bm25Request(rewriteQuery.strip()));
+            requests.add(bm25Request(rewriteQuery.strip(), routeTimeout));
             sources.add(REWRITE_BM25);
         }
         if (hasExact) {
@@ -193,8 +219,14 @@ public final class ProcessRetrievalService {
                     .fields("name.keyword", "aliases.keyword").values(exactNames)
                     .filter(SearchFilters.eq("status", 1)).sourceFields(SOURCE_FIELDS)
                     .topK(properties.retrieval().topKPerRoute())
-                    .timeoutMillis((long) properties.retrieval().timeoutMs()).build());
+                    .timeoutMillis(routeTimeout).build());
             sources.add(EXACT_NAME);
+        }
+        if (deadline != null && deadline.expired()) {
+            for (String source : sources) {
+                outcomes.put(source, RouteOutcome.failed(source, "TIMEOUT: 准备整体预算已耗尽", 0));
+            }
+            return;
         }
         try {
             MultiSearchResult<Map> batch = searchService.multiSearch(requests, SearchScope.unrestricted(),
@@ -223,7 +255,8 @@ public final class ProcessRetrievalService {
     }
 
     private void retrievalVectorRoutes(String rawQuery, String rewriteQuery, boolean hasRewrite,
-                                       Map<String, RouteOutcome> outcomes, List<String> warnings) {
+                                       Map<String, RouteOutcome> outcomes, List<String> warnings,
+                                       ProcessPrepareDeadline deadline) {
         List<String> queries = new ArrayList<>();
         queries.add(rawQuery);
         if (hasRewrite) {
@@ -231,14 +264,18 @@ public final class ProcessRetrievalService {
         }
         List<float[]> encoded = null;
         String embeddingError = null;
-        try {
-            encoded = embeddingService.embed(queries);
-            if (encoded == null || encoded.size() != queries.size()) {
-                embeddingError = "向量条数不一致";
-                encoded = null;
+        if (deadline != null && deadline.expired()) {
+            embeddingError = "TIMEOUT: 准备整体预算已耗尽";
+        } else {
+            try {
+                encoded = embedWithinDeadline(queries, deadline);
+                if (encoded == null || encoded.size() != queries.size()) {
+                    embeddingError = "向量条数不一致";
+                    encoded = null;
+                }
+            } catch (RuntimeException error) {
+                embeddingError = error.getClass().getSimpleName() + ": " + safeMessage(error);
             }
-        } catch (RuntimeException error) {
-            embeddingError = error.getClass().getSimpleName() + ": " + safeMessage(error);
         }
         for (int index = 0; index < queries.size(); index++) {
             String source = index == 0 ? RAW_VECTOR : REWRITE_VECTOR;
@@ -246,14 +283,18 @@ public final class ProcessRetrievalService {
                 outcomes.put(source, RouteOutcome.failed(source, embeddingError, 0));
                 continue;
             }
+            if (deadline != null && deadline.expired()) {
+                outcomes.put(source, RouteOutcome.failed(source, "TIMEOUT: 准备整体预算已耗尽", 0));
+                continue;
+            }
+            long routeTimeout = routeTimeoutMillis(deadline);
             long routeStarted = System.nanoTime();
             try {
                 List<Float> vector = toFloats(encoded.get(index));
                 SearchResult<Map> result = vectorSearchService.vectorSearch(new VectorSearchRequest(
                         properties.indexName(), vector, properties.retrieval().topKPerRoute(),
                         properties.retrieval().numCandidates(), List.of(SearchFilters.eq("status", 1)),
-                        SOURCE_FIELDS, (long) properties.retrieval().timeoutMs()), SearchScope.unrestricted(),
-                        Map.class);
+                        SOURCE_FIELDS, routeTimeout), SearchScope.unrestricted(), Map.class);
                 outcomes.put(source, parseRoute(source, result, elapsed(routeStarted), warnings));
             } catch (RuntimeException error) {
                 outcomes.put(source, RouteOutcome.failed(source,
@@ -262,12 +303,51 @@ public final class ProcessRetrievalService {
         }
     }
 
-    private KeywordSearchRequest bm25Request(String query) {
+    /** 向量编码在剩余整体预算内执行；超时或中断立即取消并释放本地 GPU 排队/许可。 */
+    private List<float[]> embedWithinDeadline(List<String> queries, ProcessPrepareDeadline deadline) {
+        if (deadline == null) {
+            return embeddingService.embed(queries);
+        }
+        long remainingNanos = deadline.remainingNanos();
+        if (remainingNanos <= 0) {
+            throw new IllegalStateException("TIMEOUT: 准备整体预算已耗尽");
+        }
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        Future<List<float[]>> future = executor.submit(() -> embeddingService.embed(queries));
+        try {
+            return future.get(remainingNanos, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException error) {
+            future.cancel(true);
+            throw new IllegalStateException("TIMEOUT: 准备整体预算已耗尽", error);
+        } catch (InterruptedException error) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("向量调用被中断", error);
+        } catch (ExecutionException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            throw new IllegalStateException(cause == null ? "向量调用失败" : cause.getMessage(), cause);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private long routeTimeoutMillis(ProcessPrepareDeadline deadline) {
+        long configured = properties.retrieval().timeoutMs();
+        if (deadline == null) {
+            return configured;
+        }
+        return Math.max(1L, Math.min(configured, deadline.remainingMillis()));
+    }
+
+    private KeywordSearchRequest bm25Request(String query, long timeoutMillis) {
         var builder = KeywordSearchRequest.builder().index(properties.indexName())
                 .query(query == null ? "" : query.strip())
                 .filter(SearchFilters.eq("status", 1))
                 .sourceFields(SOURCE_FIELDS).topK(properties.retrieval().topKPerRoute())
-                .timeoutMillis((long) properties.retrieval().timeoutMs());
+                .timeoutMillis(timeoutMillis);
         if (properties.retrieval().nameWeight() > 0) {
             builder.field("name", properties.retrieval().nameWeight());
         }

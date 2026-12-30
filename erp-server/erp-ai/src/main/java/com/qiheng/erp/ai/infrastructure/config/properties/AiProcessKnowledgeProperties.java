@@ -51,12 +51,21 @@ public record AiProcessKnowledgeProperties(
     }
 
     public record Query(@DefaultValue("2") int historyTurns,
-                        @DefaultValue("1500") int historyTokens) {
-        static final Query DEFAULTS = new Query(2, 1500);
+                        @DefaultValue("1500") int historyTokens,
+                        @DefaultValue("5000") int prepareTimeoutMs) {
+        static final Query DEFAULTS = new Query(2, 1500, 5000);
+
+        /** 兼容旧构造：整体准备预算使用默认 5000ms。 */
+        public Query(int historyTurns, int historyTokens) {
+            this(historyTurns, historyTokens, 5000);
+        }
 
         public Query {
             if (historyTurns < 0 || historyTurns > 10 || historyTokens < 1) {
                 throw new IllegalArgumentException("无效的操作流程查询历史预算配置");
+            }
+            if (prepareTimeoutMs < 1) {
+                throw new IllegalArgumentException("无效的操作流程前置增强整体预算配置");
             }
         }
     }

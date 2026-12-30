@@ -11,6 +11,7 @@ import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.business.conversation.ConversationExecutionLock;
 import com.qiheng.erp.ai.business.conversation.ConversationMessageStore;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessKnowledgeService;
+import com.qiheng.erp.ai.capability.knowledge.process.ProcessPrepareDeadline;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessQueryDecision;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessRetrievalTrace;
 import com.qiheng.erp.ai.capability.knowledge.process.ProcessTurnResult;
@@ -102,8 +103,9 @@ class MainAgentServiceProcessTest {
         var processService = mock(ProcessKnowledgeService.class);
         var merged = Map.of(3001L, knowledge(3001, "采购订单流程", "旧正文"),
                 3002L, knowledge(3002, "取消采购订单", "新流程正文"));
+        when(processService.startDeadline()).thenReturn(ProcessPrepareDeadline.start(5000));
         when(processService.prepareTurn(eq("采购订单怎么取消"), anyList(), eq(existing), eq("user_turn"),
-                eq(false))).thenReturn(processTurn(existing, merged, Set.of(3002L)));
+                eq(false), any())).thenReturn(processTurn(existing, merged, Set.of(3002L)));
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null, null, null,
                 processService);
@@ -139,7 +141,8 @@ class MainAgentServiceProcessTest {
         when(saver.get(any(RunnableConfig.class))).thenReturn(Optional.empty());
         var traceMapper = mock(AiAgentTraceMapper.class);
         var processService = mock(ProcessKnowledgeService.class);
-        when(processService.prepareTurn(anyString(), anyList(), any(), anyString(), anyBoolean()))
+        when(processService.startDeadline()).thenReturn(ProcessPrepareDeadline.start(5000));
+        when(processService.prepareTurn(anyString(), anyList(), any(), anyString(), anyBoolean(), any()))
                 .thenThrow(new IllegalStateException("process boom"));
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null, null, null,
@@ -173,14 +176,16 @@ class MainAgentServiceProcessTest {
         var processService = mock(ProcessKnowledgeService.class);
         var revalidated = new ProcessTurnResult(existing, existing, Set.of(), Set.of(), List.of(), true, 10000,
                 2000, null);
-        when(processService.revalidateOnly(eq(existing))).thenReturn(revalidated);
+        when(processService.startDeadline()).thenReturn(ProcessPrepareDeadline.start(5000));
+        when(processService.revalidateOnly(eq(existing), any())).thenReturn(revalidated);
         var service = new MainAgentService(agent, saver, conversations, users, locks,
                 mock(ConversationMessageStore.class), new ObjectMapper(), traceMapper, null, null, null, null, null,
                 processService);
         service.resumeAfterConfirmation(1L, 101L, "run-1", mock(ConfirmationApplier.class)).blockLast();
 
-        verify(processService).revalidateOnly(eq(existing));
-        verify(processService, never()).prepareTurn(anyString(), anyList(), any(), anyString(), anyBoolean());
+        verify(processService).revalidateOnly(eq(existing), any());
+        verify(processService, never()).prepareTurn(anyString(), anyList(), any(), anyString(), anyBoolean(),
+                any());
         ProcessKnowledgeRuntime runtime = (ProcessKnowledgeRuntime)
                 configCaptor.getValue().metadata(ProcessKnowledgeRuntime.METADATA_KEY).orElseThrow();
         assertThat(runtime.rendered().text()).contains("已有流程正文");

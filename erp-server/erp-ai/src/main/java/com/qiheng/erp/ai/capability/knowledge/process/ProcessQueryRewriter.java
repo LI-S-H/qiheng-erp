@@ -54,6 +54,12 @@ public final class ProcessQueryRewriter {
      * @return 结构化判断；需要检索时包含流程名、操作名和改写查询
      */
     public ProcessQueryDecision rewrite(String question, List<ConversationTurn> recentTurns, boolean forceSearch) {
+        return rewrite(question, recentTurns, forceSearch, null);
+    }
+
+    /** 在流程前置增强的整体预算内判断并改写；排队与模型请求只使用剩余时间，耗尽时降级原句检索。 */
+    public ProcessQueryDecision rewrite(String question, List<ConversationTurn> recentTurns, boolean forceSearch,
+                                        ProcessPrepareDeadline deadline) {
         long started = System.nanoTime();
         String normalized = normalizeQuestion(question);
         if (normalized.isEmpty()) {
@@ -61,6 +67,9 @@ public final class ProcessQueryRewriter {
         }
         if (normalized.length() > MAX_QUERY_INPUT_CHARS) {
             return fallback(normalized, "问题过长超过改写安全长度", 0, started);
+        }
+        if (deadline != null && deadline.expired()) {
+            return fallback(normalized, "准备整体预算已耗尽", 0, started);
         }
         if (!forceSearch && FORMAT_ONLY.matcher(normalized).matches()) {
             return ProcessQueryDecision.noRetrieval(properties.llm().model(), elapsed(started), 0);
@@ -81,8 +90,15 @@ public final class ProcessQueryRewriter {
             return fallback(normalized, "改写输入超过 2B 模型窗口", turns.size(), started);
         }
         try {
+            long llmTimeout = properties.llm().timeoutMs();
+            if (deadline != null) {
+                if (deadline.expired()) {
+                    return fallback(normalized, "准备整体预算已耗尽", turns.size(), started);
+                }
+                llmTimeout = Math.min(llmTimeout, Math.max(1L, deadline.remainingMillis()));
+            }
             String response = client.generate(ProcessQueryPrompt.SYSTEM_PROMPT, data, outputSchema(),
-                    QUERY_OUTPUT_RESERVE, Duration.ofMillis(properties.llm().timeoutMs()));
+                    QUERY_OUTPUT_RESERVE, Duration.ofMillis(llmTimeout));
             JsonNode root = ProcessJsonSupport.parseObject(strictMapper, response, "流程判断改写");
             if (root.size() != 4 || !root.has("needRetrieval") || !root.has("processNames")
                     || !root.has("operationNames") || !root.has("rewrittenQuery")) {

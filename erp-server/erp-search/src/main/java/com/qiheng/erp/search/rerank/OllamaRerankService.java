@@ -1,5 +1,6 @@
 package com.qiheng.erp.search.rerank;
 
+import com.qiheng.erp.search.gpu.LocalGpuConcurrency;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -87,26 +88,44 @@ public final class OllamaRerankService implements RerankService {
     public RerankResult rerank(RerankRequest request, Duration timeout) {
         validateRequest(request, timeout);
         long timeoutMs = remainingMillis(timeout);
+        long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
         ObjectNode body = buildBody(request);
-        HttpRequest httpRequest;
+        LocalGpuConcurrency.Lease lease;
         try {
-            httpRequest = HttpRequest.newBuilder(URI.create(url + "/api/generate"))
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body), StandardCharsets.UTF_8))
-                    .build();
-        } catch (IOException | IllegalArgumentException error) {
-            throw new RerankException("重排请求构造失败", error);
+            lease = LocalGpuConcurrency.shared().acquire(timeoutMs);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new RerankException("重排服务排队被中断", error);
+        }
+        if (lease == null) {
+            throw new RerankException("重排服务排队超时");
         }
         long started = System.nanoTime();
         HttpResponse<String> response;
         try {
+            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+            if (remainingMs <= 0) {
+                throw new RerankException("重排服务总超时");
+            }
+            long sendTimeout = Math.max(1L, Math.min(timeoutMs, remainingMs));
+            HttpRequest httpRequest;
+            try {
+                httpRequest = HttpRequest.newBuilder(URI.create(url + "/api/generate"))
+                        .timeout(Duration.ofMillis(sendTimeout))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                        .build();
+            } catch (IOException | IllegalArgumentException error) {
+                throw new RerankException("重排请求构造失败", error);
+            }
             response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException error) {
             throw new RerankException("重排服务调用失败：" + error.getClass().getSimpleName(), error);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new RerankException("重排服务调用被中断", error);
+        } finally {
+            lease.close();
         }
         long elapsed = (System.nanoTime() - started) / 1_000_000;
         if (response.statusCode() < 200 || response.statusCode() >= 300) {

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.qiheng.erp.search.gpu.LocalGpuConcurrency;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -19,7 +20,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -30,8 +30,8 @@ import java.util.concurrent.TimeUnit;
  */
 public final class OllamaEmbeddingModel implements EmbeddingModel {
 
-    /** 同机本地向量模型调用限制并发，避免与 2B 生成争抢 GPU。 */
-    private static final Semaphore GPU_SLOTS = new Semaphore(1, true);
+    /** 统一本地 GPU 并发闸门，与 2B 生成/评分共用许可。 */
+    private static final LocalGpuConcurrency GPU_GATE = LocalGpuConcurrency.shared();
 
     private final String url;
     private final String model;
@@ -81,36 +81,44 @@ public final class OllamaEmbeddingModel implements EmbeddingModel {
         body.put("model", model);
         ArrayNode inputNode = body.putArray("input");
         inputs.forEach(inputNode::add);
-        HttpRequest httpRequest;
-        try {
-            httpRequest = HttpRequest.newBuilder(URI.create(url + "/api/embed"))
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body), StandardCharsets.UTF_8))
-                    .build();
-        } catch (IOException | IllegalArgumentException error) {
-            throw new EmbeddingException("向量请求构造失败：" + error.getClass().getSimpleName(), error);
-        }
+        long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
         HttpResponse<String> response;
-        boolean acquired;
+        LocalGpuConcurrency.Lease lease;
         try {
-            acquired = GPU_SLOTS.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS);
+            lease = GPU_GATE.acquire(timeoutMs);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new EmbeddingException("向量服务排队被中断", error);
         }
-        if (!acquired) {
+        if (lease == null) {
             throw new EmbeddingException("向量服务排队超时");
         }
         try {
-            response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (IOException error) {
-            throw new EmbeddingException("向量服务不可用：" + error.getClass().getSimpleName(), error);
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            throw new EmbeddingException("向量服务调用被中断", error);
+            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+            if (remainingMs <= 0) {
+                throw new EmbeddingException("向量服务总超时");
+            }
+            HttpRequest httpRequest;
+            try {
+                httpRequest = HttpRequest.newBuilder(URI.create(url + "/api/embed"))
+                        .timeout(Duration.ofMillis(remainingMs))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),
+                                StandardCharsets.UTF_8))
+                        .build();
+            } catch (IOException | IllegalArgumentException error) {
+                throw new EmbeddingException("向量请求构造失败：" + error.getClass().getSimpleName(), error);
+            }
+            try {
+                response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } catch (IOException error) {
+                throw new EmbeddingException("向量服务不可用：" + error.getClass().getSimpleName(), error);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new EmbeddingException("向量服务调用被中断", error);
+            }
         } finally {
-            GPU_SLOTS.release();
+            lease.close();
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new EmbeddingException("向量服务返回状态 " + response.statusCode());

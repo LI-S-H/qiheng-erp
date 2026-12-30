@@ -1,5 +1,6 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 
+import com.qiheng.erp.search.gpu.LocalGpuConcurrency;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -93,24 +94,44 @@ public final class OllamaMetricExtractor {
         body.set("format", outputSchema());
         ObjectNode options = body.putObject("options");
         options.put("temperature", 0);
-        HttpRequest request;
-        try {
-            request = HttpRequest.newBuilder(URI.create(trimSlash(properties.url()) + "/api/generate"))
-                    .timeout(Duration.ofMillis(timeoutMs))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body), StandardCharsets.UTF_8))
-                    .build();
-        } catch (IOException | IllegalArgumentException error) {
-            throw new MetricExtractionException("指标提取请求构造失败", error);
-        }
+        long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
         HttpResponse<String> response;
+        LocalGpuConcurrency.Lease lease;
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (IOException error) {
-            throw new MetricExtractionException("指标提取服务不可用：" + error.getClass().getSimpleName(), error);
+            lease = LocalGpuConcurrency.shared().acquire(timeoutMs);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            throw new MetricExtractionException("指标提取调用被中断", error);
+            throw new MetricExtractionException("指标提取排队被中断", error);
+        }
+        if (lease == null) {
+            throw new MetricExtractionException("指标提取服务排队超时");
+        }
+        try {
+            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+            if (remainingMs <= 0) {
+                throw new MetricExtractionException("指标提取总超时");
+            }
+            HttpRequest request;
+            try {
+                request = HttpRequest.newBuilder(URI.create(trimSlash(properties.url()) + "/api/generate"))
+                        .timeout(Duration.ofMillis(remainingMs))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body),
+                                StandardCharsets.UTF_8))
+                        .build();
+            } catch (IOException | IllegalArgumentException error) {
+                throw new MetricExtractionException("指标提取请求构造失败", error);
+            }
+            try {
+                response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            } catch (IOException error) {
+                throw new MetricExtractionException("指标提取服务不可用：" + error.getClass().getSimpleName(), error);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new MetricExtractionException("指标提取调用被中断", error);
+            }
+        } finally {
+            lease.close();
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             log.warn("指标提取服务返回非成功状态 status={}", response.statusCode());

@@ -65,32 +65,44 @@ public final class DomainKnowledgeAssembler {
             }
             omitted.add(id);
         }
-        List<KnowledgeOmissionHint> hints = hintsFor(omitted, merged, state);
+        // 以实际 Renderer 渲染结果为准：权威 Map 只保留真正展示正文的块，新候选、父块升级结果
+        // 以及 MySQL 刷新后的已有块都重新核算预算；父块放不下时自动回退到仍存在的原子块。
+        Map<Long, DomainKnowledgeBlock> finalMap;
+        List<KnowledgeOmissionHint> candidateHints;
+        DomainKnowledgeRuntime probeRuntime;
         while (true) {
-            List<DomainKnowledgeBlock> blocks = orderedBlocks(existing, merged, accepted, childrenByParent);
-            int tokens = tokens(result, blocks, hints);
-            if (tokens <= policy.hardLimit()) {
+            finalMap = new LinkedHashMap<>();
+            for (DomainKnowledgeBlock block : orderedBlocks(existing, merged, accepted, childrenByParent)) {
+                finalMap.put(block.id(), block);
+            }
+            candidateHints = new ArrayList<>();
+            for (KnowledgeOmissionHint hint : hintsFor(omitted, merged, state)) {
+                if (merged.containsKey(hint.id())) {
+                    candidateHints.add(hint);
+                }
+            }
+            probeRuntime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, finalMap,
+                    result.maxTokens(), result.overflowTokens(), result.notices(), true, Set.of(), Set.of(),
+                    Set.of()).withPromptOmitted(candidateHints);
+            Set<Long> included = new LinkedHashSet<>(probeRuntime.rendered().includedIds());
+            List<Long> missing = new ArrayList<>();
+            for (Long id : finalMap.keySet()) {
+                if (!included.contains(id)) {
+                    missing.add(id);
+                }
+            }
+            if (missing.isEmpty()) {
                 break;
             }
-            if (!hints.isEmpty()) {
-                KnowledgeOmissionHint removedHint = hints.removeLast();
-                omitted.remove(Long.valueOf(removedHint.id()));
-                continue;
-            }
-            if (!accepted.isEmpty()) {
-                List<Long> ordered = new ArrayList<>(accepted.keySet());
-                Long removed = ordered.getLast();
+            Long removed = missing.getLast();
+            if (accepted.containsKey(removed)) {
                 accepted.remove(removed);
-                omitted.add(0, removed);
-                hints = hintsFor(omitted, merged, state);
-                continue;
+            } else {
+                existing.remove(removed);
             }
-            break;
-        }
-        List<DomainKnowledgeBlock> finalBlocks = orderedBlocks(existing, merged, accepted, childrenByParent);
-        Map<Long, DomainKnowledgeBlock> finalMap = new LinkedHashMap<>();
-        for (DomainKnowledgeBlock block : finalBlocks) {
-            finalMap.put(block.id(), block);
+            if (!omitted.contains(removed)) {
+                omitted.add(0, removed);
+            }
         }
         Set<Long> acceptedIds = new LinkedHashSet<>();
         Set<Long> acceptedUpgrades = new LinkedHashSet<>();
@@ -106,20 +118,19 @@ public final class DomainKnowledgeAssembler {
             }
         }
         KnowledgeOmissionState updated = state;
-        for (Long id : accepted.keySet()) {
+        for (Long id : finalMap.keySet()) {
             updated = updated.without(KnowledgeOmissionState.DOMAIN, id);
         }
         for (Long invalid : result.invalidCandidateIds()) {
             updated = updated.without(KnowledgeOmissionState.DOMAIN, invalid);
         }
+        Set<Long> listedHintIds = new LinkedHashSet<>(probeRuntime.rendered().listedHintIds());
         List<KnowledgeOmissionHint> shownHints = new ArrayList<>();
-        for (KnowledgeOmissionHint hint : hints) {
-            DomainKnowledgeBlock block = merged.get(hint.id());
-            if (block == null) {
-                continue;
+        for (KnowledgeOmissionHint hint : candidateHints) {
+            if (listedHintIds.contains(hint.id())) {
+                shownHints.add(hint);
+                updated = updated.withPrompted(KnowledgeOmissionState.DOMAIN, hint.id(), hint.version());
             }
-            shownHints.add(hint);
-            updated = updated.withPrompted(KnowledgeOmissionState.DOMAIN, hint.id(), hint.version());
         }
         DomainKnowledgeRuntime runtime = new DomainKnowledgeRuntime(DomainKnowledgeRuntime.AGENT_MAIN, finalMap,
                 result.maxTokens(), result.overflowTokens(), result.notices(), true, acceptedIds, acceptedUpgrades,
@@ -136,14 +147,17 @@ public final class DomainKnowledgeAssembler {
         return new KnowledgeAdmissionOutcome<>(runtime, updated);
     }
 
-    /** 恢复复核时仅构建运行时，不执行新准入与省略更新。 */
+    /** 恢复复核时同样对刷新后的完整块/父块重新核算预算，避免失效版本或超限正文驻留权威 Map。 */
     public KnowledgeAdmissionOutcome<DomainKnowledgeRuntime> revalidate(DomainTurnResult result,
                                                                         KnowledgeOmissionState currentState) {
         KnowledgeOmissionState state = currentState == null ? KnowledgeOmissionState.empty() : currentState;
         if (result == null) {
             return new KnowledgeAdmissionOutcome<>(null, state);
         }
-        return new KnowledgeAdmissionOutcome<>(DomainKnowledgeRuntime.from(result), state);
+        if (!result.stateReplace()) {
+            return new KnowledgeAdmissionOutcome<>(DomainKnowledgeRuntime.from(result), state);
+        }
+        return assemble(result, state);
     }
 
     private List<Long> candidateOrder(DomainTurnResult result, Map<Long, DomainKnowledgeBlock> existing,

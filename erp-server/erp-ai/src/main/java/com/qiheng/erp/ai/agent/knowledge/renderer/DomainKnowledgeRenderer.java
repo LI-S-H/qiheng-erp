@@ -45,15 +45,22 @@ public final class DomainKnowledgeRenderer {
      * @param overflowUsed 是否使用最后一块跨线额度
      */
     public record Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds,
-                           boolean overflowUsed) {
+                           boolean overflowUsed, List<Long> listedHintIds) {
         public Rendered {
             text = text == null ? "" : text;
             includedIds = includedIds == null ? List.of() : List.copyOf(includedIds);
             omittedIds = omittedIds == null ? List.of() : List.copyOf(omittedIds);
+            listedHintIds = listedHintIds == null ? List.of() : List.copyOf(listedHintIds);
+        }
+
+        /** 兼容旧构造方的五字段版本。 */
+        public Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds,
+                        boolean overflowUsed) {
+            this(text, tokens, includedIds, omittedIds, overflowUsed, List.of());
         }
 
         public static Rendered empty() {
-            return new Rendered("", 0, List.of(), List.of(), false);
+            return new Rendered("", 0, List.of(), List.of(), false, List.of());
         }
     }
 
@@ -143,7 +150,8 @@ public final class DomainKnowledgeRenderer {
         for (KnowledgeOmissionHint hint : hints) {
             omittedIds.add(hint.id());
         }
-        return new Rendered(finalText, finalTokens, includedIds(included), omittedIds, overflowUsed);
+        return new Rendered(finalText, finalTokens, includedIds(included), omittedIds, overflowUsed,
+                hints.stream().map(KnowledgeOmissionHint::id).toList());
     }
 
     /** 便捷重载：未指定主模型剩余容量时按 17000/19000 默认预算渲染。 */
@@ -180,14 +188,19 @@ public final class DomainKnowledgeRenderer {
             candidates.add(compose(HEADER, empty, omitted, notices, hints, true));
             candidates.add(compactHint(omitted, hints));
             candidates.add(SHORT_HINT);
-            for (String candidate : candidates) {
+            for (int index = 0; index < candidates.size(); index++) {
+                String candidate = candidates.get(index);
                 int tokens = TokenEstimator.estimate(candidate);
                 if (tokens <= hardLimit) {
                     List<Long> ids = new ArrayList<>(omittedIds(omitted));
-                    for (KnowledgeOmissionHint hint : hints) {
-                        ids.add(hint.id());
+                    List<Long> listed = new ArrayList<>();
+                    if (index < 2) {
+                        for (KnowledgeOmissionHint hint : hints) {
+                            ids.add(hint.id());
+                            listed.add(hint.id());
+                        }
                     }
-                    return new Rendered(candidate, tokens, List.of(), ids, false);
+                    return new Rendered(candidate, tokens, List.of(), ids, false, listed);
                 }
             }
         }

@@ -25,8 +25,14 @@ public final class KnowledgeOmissionStateHook extends AgentHook {
         if (!(raw instanceof KnowledgeOmissionState omission)) {
             return CompletableFuture.completedFuture(Map.of());
         }
-        return CompletableFuture.completedFuture(Map.of(KnowledgeOmissionState.STATE_KEY,
-                omission.asStateMap()));
+        Object next = omission.asStateMap();
+        Object existing = state == null ? null : state.data().get(KnowledgeOmissionState.STATE_KEY);
+        // 先按 KnowledgeOmissionState 读取归一化（兼容真实 Redis/JSON 反序列化后的字符串内层键），
+        // 复核失败/降级或未产生新提示时与 Checkpoint 一致就不再写状态，避免推进 Checkpoint 版本。
+        if (KnowledgeOmissionState.read(existing).asStateMap().equals(next)) {
+            return CompletableFuture.completedFuture(Map.of());
+        }
+        return CompletableFuture.completedFuture(Map.of(KnowledgeOmissionState.STATE_KEY, next));
     }
 
     @Override

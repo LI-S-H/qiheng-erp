@@ -27,17 +27,24 @@ public final class MetricKnowledgeRenderer {
 
     /** 渲染结果及预算使用情况。 */
     public record Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds,
-                           List<Long> restrictedIds, boolean overflowUsed) {
+                           List<Long> restrictedIds, boolean overflowUsed, List<Long> listedHintIds) {
         public Rendered {
             text = text == null ? "" : text;
             includedIds = includedIds == null ? List.of() : List.copyOf(includedIds);
             omittedIds = omittedIds == null ? List.of() : List.copyOf(omittedIds);
             restrictedIds = restrictedIds == null ? List.of() : List.copyOf(restrictedIds);
+            listedHintIds = listedHintIds == null ? List.of() : List.copyOf(listedHintIds);
         }
 
         /** 兼容旧构造方的四字段版本。 */
         public Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds) {
-            this(text, tokens, includedIds, omittedIds, List.of(), false);
+            this(text, tokens, includedIds, omittedIds, List.of(), false, List.of());
+        }
+
+        /** 兼容旧构造方的六字段版本。 */
+        public Rendered(String text, int tokens, List<Long> includedIds, List<Long> omittedIds,
+                        List<Long> restrictedIds, boolean overflowUsed) {
+            this(text, tokens, includedIds, omittedIds, restrictedIds, overflowUsed, List.of());
         }
     }
 
@@ -200,6 +207,7 @@ public final class MetricKnowledgeRenderer {
             resultTokens = TokenEstimator.estimate(result);
         }
         overflowUsed = resultTokens > budget;
+        List<Long> listedHintIds = hints.stream().map(KnowledgeOmissionHint::id).toList();
         if (resultTokens > hardLimit) {
             // 不输出任何未验证公式；提示本身也超限时逐步丢弃提示，仍放不下则停止输出知识区。
             List<String> retainedNotices = new ArrayList<>(effectiveNotices);
@@ -223,14 +231,16 @@ public final class MetricKnowledgeRenderer {
             if (tokens > hardLimit) {
                 result = "";
                 resultTokens = 0;
+                listedHintIds = List.of();
             } else {
                 result = candidate;
                 resultTokens = tokens;
+                listedHintIds = retainedHints.stream().map(KnowledgeOmissionHint::id).toList();
             }
             overflowUsed = resultTokens > budget;
         }
         return new Rendered(result, resultTokens, List.copyOf(included), List.copyOf(omitted),
-                List.copyOf(restrictedIds), overflowUsed);
+                List.copyOf(restrictedIds), overflowUsed, listedHintIds);
     }
 
     private static List<String> textBlocks(List<Block> blocks) {

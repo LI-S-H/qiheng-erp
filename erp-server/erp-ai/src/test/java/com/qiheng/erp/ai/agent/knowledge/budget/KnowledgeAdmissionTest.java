@@ -73,11 +73,20 @@ class KnowledgeAdmissionTest {
 
         // 最后一条进入宽限后停止，后续候选不再加入
         int normal = metricTokens(subMap(merged, 1L), Set.of(1L), List.of());
+        int tokensABWithHint = MetricKnowledgeRenderer.render(MetricKnowledgeRuntime.AGENT_MAIN,
+                subMap(merged, 1L, 2L), Set.of(), Map.of(), 1_000_000, 0, List.of(), Set.of(1L, 2L), false,
+                null, null, List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint(
+                        3L, "指标丙", 1, false))).tokens();
         var overflowOutcome = new MetricKnowledgeAssembler().assemble(
-                metricResult(Map.of(), merged, List.of(1L, 2L, 3L), normal, tokensAB - normal + 100, List.of()),
-                KnowledgeOmissionState.empty());
-        assertThat(overflowOutcome.runtime().definitions()).containsOnlyKeys(1L, 2L);
-        assertThat(overflowOutcome.runtime().rendered().text()).contains("ID 3：指标丙");
+                metricResult(Map.of(), merged, List.of(1L, 2L, 3L), normal, tokensABWithHint - normal + 5,
+                        List.of()), KnowledgeOmissionState.empty());
+        // 提示与正文合计预算核算：第 1 条已占满正常预算，剩余候选转为补读提示而不是把未渲染正文留在 Map。
+        assertThat(overflowOutcome.runtime().definitions()).containsOnlyKeys(1L);
+        assertThat(overflowOutcome.runtime().rendered().includedIds()).containsExactly(1L);
+        assertThat(overflowOutcome.runtime().rendered().text()).contains("ID 2：指标乙", "ID 3：指标丙");
+        assertThat(overflowOutcome.runtime().rendered().overflowUsed()).isTrue();
+        assertThat(overflowOutcome.omissionState().version(KnowledgeOmissionState.METRIC, 2L).orElse(-1))
+                .isEqualTo(1);
         assertThat(overflowOutcome.omissionState().version(KnowledgeOmissionState.METRIC, 3L).orElse(-1))
                 .isEqualTo(1);
 
@@ -160,6 +169,95 @@ class KnowledgeAdmissionTest {
         assertThat(outcome.runtime().stateReplace()).isFalse();
         assertThat(outcome.omissionState().version(KnowledgeOmissionState.METRIC, 7L).orElse(-1)).isEqualTo(3);
         assertThat(outcome.runtime().rendered().text()).contains("暂时无法核实");
+    }
+
+    @Test
+    void metricRefreshedExistingRecomputesBudgetVersionDedupRestoreAndRelease() {
+        MetricDefinition hugeV2 = new MetricDefinition(1L, "刷新后指标", "说明".repeat(80), "公式".repeat(80),
+                List.of(), List.of("要求".repeat(80)), "元", "warehouse", 1, 2);
+        var assembler = new MetricKnowledgeAssembler();
+        var first = assembler.assemble(metricResult(Map.of(1L, hugeV2), Map.of(1L, hugeV2), List.of(), 300, 0,
+                List.of()), KnowledgeOmissionState.empty());
+        assertThat(first.runtime().definitions()).isEmpty();
+        assertThat(first.runtime().stateReplace()).isTrue();
+        assertThat(first.runtime().omittedHints()).extracting(h -> h.id()).containsExactly(1L);
+        assertThat(first.omissionState().version(KnowledgeOmissionState.METRIC, 1L)).hasValue(2);
+
+        // 同版本再次命中不重复提示也不改记录；新版本重新提示并懒更新
+        var repeat = assembler.assemble(metricResult(Map.of(1L, hugeV2), Map.of(1L, hugeV2), List.of(), 300, 0,
+                List.of()), first.omissionState());
+        assertThat(repeat.runtime().omittedHints()).isEmpty();
+        assertThat(repeat.omissionState().version(KnowledgeOmissionState.METRIC, 1L)).hasValue(2);
+        MetricDefinition hugeV3 = new MetricDefinition(1L, "刷新后指标", hugeV2.description(), hugeV2.formula(),
+                List.of(), hugeV2.requirements(), "元", "warehouse", 1, 3);
+        var upgraded = assembler.assemble(metricResult(Map.of(1L, hugeV3), Map.of(1L, hugeV3), List.of(), 300, 0,
+                List.of()), repeat.omissionState());
+        assertThat(upgraded.runtime().omittedHints()).singleElement()
+                .satisfies(h -> assertThat(h.updated()).isTrue());
+        assertThat(upgraded.omissionState().version(KnowledgeOmissionState.METRIC, 1L)).hasValue(3);
+
+        // 跨轮恢复复核同样裁剪超限刷新知识并返回新省略状态
+        var restored = assembler.revalidate(metricResult(Map.of(1L, hugeV3), Map.of(1L, hugeV3), List.of(), 300, 0,
+                List.of()), KnowledgeOmissionState.empty());
+        assertThat(restored.runtime().definitions()).isEmpty();
+        assertThat(restored.omissionState().version(KnowledgeOmissionState.METRIC, 1L)).hasValue(3);
+
+        // 预算释放后重新准入并清理省略记录
+        int enough = metricTokens(Map.of(1L, hugeV3), Set.of(1L), List.of());
+        var released = assembler.assemble(metricResult(Map.of(1L, hugeV3), Map.of(1L, hugeV3), List.of(1L),
+                enough, 0, List.of()), upgraded.omissionState());
+        assertThat(released.runtime().definitions()).containsOnlyKeys(1L);
+        assertThat(released.runtime().definitions().get(1L).version()).isEqualTo(3);
+        assertThat(released.omissionState().version(KnowledgeOmissionState.METRIC, 1L)).isEmpty();
+    }
+
+    @Test
+    void domainRefreshedExistingParentUpgradeSingleOversizeRestoreAndRelease() {
+        DomainKnowledgeBlock hugeExisting = domainBlock(501, 0, true, 2, "刷新正文".repeat(300));
+        var assembler = new DomainKnowledgeAssembler();
+        var trimmed = assembler.assemble(domainResult(Map.of(501L, hugeExisting), Map.of(501L, hugeExisting),
+                Set.of(), Set.of(), Map.of(), 80, 0, List.of()), KnowledgeOmissionState.empty());
+        assertThat(trimmed.runtime().blocks()).isEmpty();
+        assertThat(trimmed.runtime().promptOmitted()).extracting(h -> h.id()).containsExactly(501L);
+        assertThat(trimmed.omissionState().version(KnowledgeOmissionState.DOMAIN, 501L)).hasValue(2);
+
+        // 恢复复核同样裁剪，预算释放后重新准入并清理记录
+        var restored = assembler.revalidate(domainResult(Map.of(501L, hugeExisting), Map.of(501L, hugeExisting),
+                Set.of(), Set.of(), Map.of(), 80, 0, List.of()), KnowledgeOmissionState.empty());
+        assertThat(restored.runtime().blocks()).isEmpty();
+        assertThat(restored.omissionState().version(KnowledgeOmissionState.DOMAIN, 501L)).hasValue(2);
+        int enough = domainTokens(List.of(hugeExisting), 1_000_000, 0, List.of());
+        var released = assembler.assemble(domainResult(Map.of(501L, hugeExisting), Map.of(501L, hugeExisting),
+                Set.of(), Set.of(), Map.of(), enough, 0, List.of()), trimmed.omissionState());
+        assertThat(released.runtime().blocks()).containsOnlyKeys(501L);
+        assertThat(released.omissionState().version(KnowledgeOmissionState.DOMAIN, 501L)).isEmpty();
+
+        // 父块升级后预算不足：删除新父块并回退保留原子块，父块提示与可信引用可见
+        DomainKnowledgeBlock child1 = domainBlock(601, 202, true, 1, "子块601原文");
+        DomainKnowledgeBlock child2 = domainBlock(602, 202, true, 1, "子块602原文");
+        DomainKnowledgeBlock parent = domainBlock(202, 0, false, 1, "父块202正文".repeat(200));
+        Map<Long, DomainKnowledgeBlock> existing = new LinkedHashMap<>();
+        existing.put(601L, child1);
+        existing.put(602L, child2);
+        Map<Long, DomainKnowledgeBlock> merged = new LinkedHashMap<>(existing);
+        merged.put(202L, parent);
+        int childrenWithHint = domainTokens(List.of(child1, child2), 1_000_000, 0,
+                List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.KnowledgeOmissionHint(
+                        202L, "标题202", 1, false))) + 5;
+        var fallback = assembler.assemble(domainResult(existing, merged, Set.of(), Set.of(202L),
+                Map.of(601L, 202L, 602L, 202L), childrenWithHint, 0, List.of()), KnowledgeOmissionState.empty());
+        assertThat(fallback.runtime().blocks()).containsOnlyKeys(601L, 602L);
+        assertThat(fallback.runtime().upgradedIds()).isEmpty();
+        assertThat(fallback.runtime().promptOmitted()).extracting(h -> h.id()).contains(202L);
+        assertThat(fallback.runtime().references()).containsKey(202L);
+        assertThat(fallback.omissionState().version(KnowledgeOmissionState.DOMAIN, 202L)).hasValue(1);
+
+        // 极小预算连提示也放不下时，不将未展示 ID 记为已提示
+        DomainKnowledgeBlock tiny = domainBlock(701, 0, true, 1, "正文".repeat(100));
+        var noRoom = assembler.assemble(domainResult(Map.of(701L, tiny), Map.of(701L, tiny), Set.of(), Set.of(),
+                Map.of(), 1, 0, List.of()), KnowledgeOmissionState.empty());
+        assertThat(noRoom.runtime().blocks()).isEmpty();
+        assertThat(noRoom.omissionState().version(KnowledgeOmissionState.DOMAIN, 701L)).isEmpty();
     }
 
     private DomainKnowledgeBlock domainBlock(long id, long parentId, boolean searchable, int version,
@@ -248,5 +346,15 @@ class KnowledgeAdmissionTest {
         assertThat(update).containsKey(KnowledgeOmissionState.STATE_KEY);
         assertThat(KnowledgeOmissionState.read(update.get(KnowledgeOmissionState.STATE_KEY))
                 .version(KnowledgeOmissionState.METRIC, 1001L).orElse(-1)).isEqualTo(2);
+        // 复核失败/降级后与 Checkpoint 内容一致时不重复写状态，避免推进 Checkpoint 版本
+        var unchangedState = new com.alibaba.cloud.ai.graph.OverAllState(
+                Map.of(KnowledgeOmissionState.STATE_KEY, state.asStateMap()));
+        assertThat(new KnowledgeOmissionStateHook().beforeAgent(unchangedState, config).join()).isEmpty();
+        // 真实 Redis/JSON 反序列化后内层 key 为字符串，也必须识别为内容未变化
+        var legacyStringKeys = new com.alibaba.cloud.ai.graph.OverAllState(Map.of(
+                KnowledgeOmissionState.STATE_KEY, Map.of(
+                        KnowledgeOmissionState.METRIC, Map.of("1001", 2),
+                        KnowledgeOmissionState.DOMAIN, Map.of("2001", 1))));
+        assertThat(new KnowledgeOmissionStateHook().beforeAgent(legacyStringKeys, config).join()).isEmpty();
     }
 }

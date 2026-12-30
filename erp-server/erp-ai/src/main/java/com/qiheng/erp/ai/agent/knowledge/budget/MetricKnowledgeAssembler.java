@@ -67,55 +67,77 @@ public final class MetricKnowledgeAssembler {
             }
             omitted.add(id);
         }
-        List<KnowledgeOmissionHint> hints = hintsFor(omitted, merged, state);
-        Set<Long> acceptedIds = new LinkedHashSet<>(accepted.keySet());
-        tokensCheck:
+        // 以实际 Renderer 渲染结果为准：权威 Map 只保留真正出现在 System 正文中的定义，
+        // 新检索候选和 MySQL 刷新后的已有定义都重新核算预算；放不下时不得保留失效旧版。
+        MetricKnowledgeRuntime runtime;
+        Set<Long> acceptedIds;
+        List<KnowledgeOmissionHint> candidateHints;
         while (true) {
-            int tokens = tokens(result, buildMap(existing, accepted, null, null), acceptedIds, hints);
-            if (tokens <= policy.hardLimit()) {
+            Map<Long, MetricDefinition> finalMap = buildMap(existing, accepted, null, null);
+            candidateHints = new ArrayList<>();
+            for (KnowledgeOmissionHint hint : hintsFor(omitted, merged, state)) {
+                if (merged.containsKey(hint.id())) {
+                    candidateHints.add(hint);
+                }
+            }
+            acceptedIds = new LinkedHashSet<>(accepted.keySet());
+            runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN, finalMap,
+                    result.authorizedSchema(), result.maxContextTokens(), result.overflowTokens(), result.notices(),
+                    true, acceptedIds, result.tableOnlyAuthorization(), result.catalog(), candidateHints);
+            Set<Long> included = new LinkedHashSet<>(runtime.rendered().includedIds());
+            List<Long> missing = new ArrayList<>();
+            for (Long id : finalMap.keySet()) {
+                if (!included.contains(id)) {
+                    missing.add(id);
+                }
+            }
+            if (missing.isEmpty()) {
                 break;
             }
-            if (!hints.isEmpty()) {
-                KnowledgeOmissionHint removed = hints.removeLast();
-                omitted.remove(Long.valueOf(removed.id()));
-                continue;
-            }
-            if (!acceptedIds.isEmpty()) {
-                List<Long> ordered = new ArrayList<>(acceptedIds);
-                Long removed = ordered.getLast();
-                acceptedIds.remove(removed);
+            Long removed = missing.getLast();
+            if (accepted.containsKey(removed)) {
                 accepted.remove(removed);
-                omitted.add(0, removed);
-                hints = hintsFor(omitted, merged, state);
-                continue;
+            } else {
+                existing.remove(removed);
             }
-            break tokensCheck;
+            if (!omitted.contains(removed)) {
+                omitted.add(0, removed);
+            }
         }
         Map<Long, MetricDefinition> finalMap = buildMap(existing, accepted, null, null);
         KnowledgeOmissionState updated = state;
-        for (Long id : acceptedIds) {
+        for (Long id : finalMap.keySet()) {
             updated = updated.without(KnowledgeOmissionState.METRIC, id);
         }
         for (Long invalid : result.invalidIds()) {
             updated = updated.without(KnowledgeOmissionState.METRIC, invalid);
         }
-        for (KnowledgeOmissionHint hint : hints) {
-            updated = updated.withPrompted(KnowledgeOmissionState.METRIC, hint.id(), hint.version());
+        // 只有 Renderer 结构化返回的真实展示提示 ID 才写入省略记录。
+        Set<Long> listedHintIds = new LinkedHashSet<>(runtime.rendered().listedHintIds());
+        List<KnowledgeOmissionHint> shownHints = new ArrayList<>();
+        for (KnowledgeOmissionHint hint : candidateHints) {
+            if (listedHintIds.contains(hint.id())) {
+                shownHints.add(hint);
+                updated = updated.withPrompted(KnowledgeOmissionState.METRIC, hint.id(), hint.version());
+            }
         }
-        MetricKnowledgeRuntime runtime = new MetricKnowledgeRuntime(MetricKnowledgeRuntime.AGENT_MAIN,
-                finalMap, result.authorizedSchema(), result.maxContextTokens(), result.overflowTokens(),
-                result.notices(), true, acceptedIds, result.tableOnlyAuthorization(), result.catalog(), hints);
+        if (shownHints.size() != candidateHints.size()) {
+            runtime = runtime.withOmittedHints(shownHints);
+        }
         return new KnowledgeAdmissionOutcome<>(runtime, updated);
     }
 
-    /** 重放/复核时保持原 Map 并重新构建运行时，不做新预算准入。 */
+    /** 重放/复核时同样对刷新后的完整定义重新核算预算，避免超限正文驻留权威 Map。 */
     public KnowledgeAdmissionOutcome<MetricKnowledgeRuntime> revalidate(MetricTurnResult result,
                                                                         KnowledgeOmissionState currentState) {
         KnowledgeOmissionState state = currentState == null ? KnowledgeOmissionState.empty() : currentState;
         if (result == null) {
             return new KnowledgeAdmissionOutcome<>(null, state);
         }
-        return new KnowledgeAdmissionOutcome<>(MetricKnowledgeRuntime.from(result), state);
+        if (!result.stateReplace()) {
+            return new KnowledgeAdmissionOutcome<>(MetricKnowledgeRuntime.from(result), state);
+        }
+        return assemble(result, state);
     }
 
     private List<Long> candidateOrder(MetricTurnResult result, Map<Long, MetricDefinition> existing,

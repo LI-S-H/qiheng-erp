@@ -203,6 +203,10 @@ public final class MetricKnowledgeRuntime {
         return authorizedColumns;
     }
 
+    public List<KnowledgeOmissionHint> omittedHints() {
+        return omittedHints;
+    }
+
     public int maxContextTokens() {
         return maxContextTokens;
     }

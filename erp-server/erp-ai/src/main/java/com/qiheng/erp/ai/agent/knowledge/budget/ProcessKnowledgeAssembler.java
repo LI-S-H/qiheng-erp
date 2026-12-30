@@ -108,7 +108,7 @@ public final class ProcessKnowledgeAssembler {
             }
         }
         KnowledgeOmissionState updated = state;
-        for (Long id : accepted.keySet()) {
+        for (Long id : finalMap.keySet()) {
             updated = updated.without(KnowledgeOmissionState.PROCESS, id);
         }
         for (Long invalid : result.invalidIds()) {

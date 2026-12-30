@@ -106,6 +106,14 @@ class ProcessKnowledgeEvaluationIT {
                                    boolean salesReturnQuery, boolean purchaseReturnQuery) {
     }
 
+    /** 同一请求最终管线各阶段耗时；全部取自同一次 prepareTurn + 预算准入与最终渲染调用。 */
+    private record TimingSample(long rewrite, long retrieval, long recheck, long load, long admission,
+                                long render, long total) {
+    }
+
+    private record FinalRun(ProcessTurnResult turn, ProcessKnowledgeRuntime runtime, TimingSample sample) {
+    }
+
     @BeforeAll
     void setUp() throws Exception {
         serverUrl = System.getenv("ERP_PROCESS_IT_URL");
@@ -280,10 +288,13 @@ class ProcessKnowledgeEvaluationIT {
             metricRows.put(strategy, new ArrayList<>());
         }
         List<Map<String, Object>> perQueryJson = new ArrayList<>();
-        List<Long> totalFinalLatency = new ArrayList<>();
-        List<Long> retrievalLatency = new ArrayList<>();
-        List<Long> rewriteLatency = new ArrayList<>();
+        List<TimingSample> coldSamples = new ArrayList<>();
+        List<TimingSample> warmSamples = new ArrayList<>();
+        List<Long> independentRewriteLatency = new ArrayList<>();
+        List<Long> independentRetrievalLatency = new ArrayList<>();
         List<Integer> renderedTokens = new ArrayList<>();
+        // 真正的冷启动样本：在任何独立对照/改写调用之前先运行首个最终管线请求。
+        coldSamples.add(runFinalPipeline(knowledgeService, assembler, queries.getFirst().question()).sample());
         int finalAddedTotal = 0;
         int finalAddedRelevant = 0;
         int mustTotal = 0;
@@ -294,12 +305,17 @@ class ProcessKnowledgeEvaluationIT {
         Map<String, Integer> decisionSkips = new LinkedHashMap<>();
 
         for (EvalQuery eval : queries) {
+            // 独立检索策略对照调用：单独计时，不混入最终管线阶段耗时
             long rewriteStarted = System.nanoTime();
             ProcessQueryDecision decision = rewriter.rewrite(eval.question(), List.of(), false);
-            rewriteLatency.add((System.nanoTime() - rewriteStarted) / 1_000_000);
+            long independentRewriteMillis = (System.nanoTime() - rewriteStarted) / 1_000_000;
+            independentRewriteLatency.add(independentRewriteMillis);
             assertThat(decision.needRetrieval()).as(eval.id() + " decision degraded=" + decision.degraded()
                     + " error=" + decision.error()).isTrue();
+            long routeStarted = System.nanoTime();
             Map<String, List<Long>> routes = executeRoutes(properties, decision, eval.question());
+            long independentRetrievalMillis = elapsedMillis(routeStarted);
+            independentRetrievalLatency.add(independentRetrievalMillis);
             Map<String, Long> must = idsOf(eval.mustKeys());
             Map<String, Long> can = idsOf(eval.canKeys());
             Map<String, Object> queryJson = new LinkedHashMap<>();
@@ -308,7 +324,8 @@ class ProcessKnowledgeEvaluationIT {
             queryJson.put("rewrittenQuery", decision.rewrittenQuery());
             queryJson.put("processNames", decision.processNames());
             queryJson.put("operationNames", decision.operationNames());
-            queryJson.put("rewriteMillis", rewriteLatency.getLast());
+            queryJson.put("comparisonRewriteMillis", independentRewriteMillis);
+            queryJson.put("comparisonRetrievalMillis", independentRetrievalMillis);
             queryJson.put("degraded", decision.degraded());
             for (String strategy : strategies) {
                 List<Long> ranked = rankStrategy(strategy, routes, decision, properties);
@@ -316,18 +333,37 @@ class ProcessKnowledgeEvaluationIT {
                         eval.directionSalesReturn(), eval.directionPurchaseReturn()));
                 queryJson.put(strategy, ranked);
             }
-            // 最终真实管线（ProcessKnowledgeService -> 预算准入）
-            ProcessTurnResult turn = knowledgeService.prepareTurn(eval.question(), List.of(), Map.of(),
-                    "user_turn", false);
-            KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> outcome = assembler.assemble(turn,
-                    KnowledgeOmissionState.empty());
-            ProcessKnowledgeRuntime runtime = outcome.runtime();
+            // 最终真实管线（ProcessKnowledgeService -> 预算准入与渲染）：同一次调用窗口内采集全部阶段耗时
+            FinalRun finalRun = runFinalPipeline(knowledgeService, assembler, eval.question());
+            ProcessTurnResult turn = finalRun.turn();
+            ProcessKnowledgeRuntime runtime = finalRun.runtime();
+            TimingSample sample = finalRun.sample();
+            warmSamples.add(sample);
             renderedTokens.add(runtime == null ? 0 : runtime.rendered().tokens());
-            if (turn.trace() != null) {
-                totalFinalLatency.add(turn.trace().elapsedMillis());
-                if (turn.trace().retrieval() != null) {
-                    retrievalLatency.add(turn.trace().retrieval().retrievalMillis());
-                }
+            ProcessTurnTrace trace = turn.trace();
+            ProcessQueryDecision finalDecision = trace == null ? null : trace.decision();
+            ProcessRetrievalTrace finalRetrieval = trace == null ? null : trace.retrieval();
+            long finalRewriteMillis = sample.rewrite();
+            long finalRetrievalMillis = sample.retrieval();
+            long finalRouteMillis = finalRetrieval == null ? 0 : finalRetrieval.retrievalMillis();
+            long finalRecheckMillis = sample.recheck();
+            long finalLoadMillis = sample.load();
+            long finalAdmissionMillis = sample.admission();
+            long finalRenderMillis = sample.render();
+            long roundMillis = sample.total();
+            queryJson.put("sampleScope", "warm");
+            queryJson.put("finalRewriteMillis", finalRewriteMillis);
+            queryJson.put("finalRetrievalMillis", finalRetrievalMillis);
+            queryJson.put("finalRetrievalRouteMillis", finalRouteMillis);
+            queryJson.put("finalRecheckMillis", finalRecheckMillis);
+            queryJson.put("finalLoadMillis", finalLoadMillis);
+            queryJson.put("finalAdmissionMillis", finalAdmissionMillis);
+            queryJson.put("finalRenderMillis", finalRenderMillis);
+            queryJson.put("finalAdmissionRenderMillis", finalAdmissionMillis + finalRenderMillis);
+            queryJson.put("finalPrepareMillis", trace == null ? 0 : trace.elapsedMillis());
+            queryJson.put("finalTotalMillis", roundMillis);
+            if (finalDecision != null) {
+                queryJson.put("rewrittenQuery", finalDecision.rewrittenQuery());
             }
             List<Long> finalAdded = runtime == null ? List.of() : runtime.contextMap().keySet().stream().toList();
             Set<Long> relevantIds = new LinkedHashSet<>();
@@ -467,7 +503,8 @@ class ProcessKnowledgeEvaluationIT {
                 finalDirectionQueries == 0 ? 0.0 : (double) finalDirectionTop1Confused / finalDirectionQueries);
         summary.put("finalDirectionAnyConfusionRate",
                 finalDirectionQueries == 0 ? 0.0 : (double) finalDirectionAnyConfused / finalDirectionQueries);
-        summary.put("latency", latencySummary(rewriteLatency, retrievalLatency, totalFinalLatency));
+        summary.put("latency", latencySummary(coldSamples, warmSamples, independentRewriteLatency,
+                independentRetrievalLatency));
         summary.put("renderedTokens", tokenSummary(renderedTokens));
         summary.put("nonRetrieval", nonRetrieval);
         summary.put("multiTurn", multiTurn);
@@ -477,12 +514,14 @@ class ProcessKnowledgeEvaluationIT {
         summary.put("perQuery", perQueryJson);
         summary.put("experimentF", "第一版方案明确不使用独立模型评分，F 不实施；最终管线等价 E 策略 + 相关性过滤。");
 
-        Path evidenceDir = Path.of("..", "..", "docs", "testing", "evidence", "2026-12-30-process-knowledge-v1");
+        // 第二轮独立证据目录，不覆盖原 P10 证据
+        Path evidenceDir = Path.of("..", "..", "docs", "testing", "evidence",
+                "2026-12-30-process-knowledge-v1-round2");
         Files.createDirectories(evidenceDir);
-        Files.writeString(evidenceDir.resolve("p10-evaluation.json"),
+        Files.writeString(evidenceDir.resolve("process-evaluation.json"),
                 MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(summary), StandardCharsets.UTF_8);
-        Files.writeString(evidenceDir.resolve("p10-evaluation.md"), renderMarkdown(summary, metricRows, queries),
-                StandardCharsets.UTF_8);
+        Files.writeString(evidenceDir.resolve("process-evaluation.md"),
+                renderMarkdown(summary, metricRows, queries), StandardCharsets.UTF_8);
 
         assertThat(finalAddedTotal).isPositive();
         assertThat((Double) summary.get("finalMustHitRate")).isGreaterThan(0.8);
@@ -683,15 +722,78 @@ class ProcessKnowledgeEvaluationIT {
         return null;
     }
 
-    private Map<String, Object> latencySummary(List<Long> rewrite, List<Long> retrieval, List<Long> total) {
+    private Map<String, Object> latencySummary(List<TimingSample> coldSamples, List<TimingSample> warmSamples,
+                                               List<Long> independentRewriteLatency,
+                                               List<Long> independentRetrievalLatency) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("rewriteP50", percentile(rewrite, 50));
-        result.put("rewriteP95", percentile(rewrite, 95));
-        result.put("retrievalP50", percentile(retrieval, 50));
-        result.put("retrievalP95", percentile(retrieval, 95));
-        result.put("totalP50", percentile(total, 50));
-        result.put("totalP95", percentile(total, 95));
+        result.put("finalPipelineCold", stageLatencySummary(coldSamples));
+        result.put("finalPipelineWarm", stageLatencySummary(warmSamples));
+        List<TimingSample> all = new ArrayList<>();
+        all.addAll(coldSamples);
+        all.addAll(warmSamples);
+        result.put("finalPipelineAll", stageLatencySummary(all));
+        Map<String, Object> independent = new LinkedHashMap<>();
+        independent.put("rewrite", percentileSummary(independentRewriteLatency));
+        independent.put("retrieval", percentileSummary(independentRetrievalLatency));
+        result.put("independentComparison", independent);
+        result.put("notes", "最终管线耗时全部取自同一次 prepareTurn + 预算准入与最终渲染调用；"
+                + "cold 为任何独立对照调用之前首个最终管线请求，warm 为随后 9 个最终管线请求；"
+                + "A-E 检索对照与独立 rewrite/前置判断调用单独计时，不混入最终管线 P50/P95。");
         return result;
+    }
+
+    private Map<String, Object> stageLatencySummary(List<TimingSample> samples) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("samples", samples.size());
+        result.put("rewrite", percentileSummary(samples.stream().map(TimingSample::rewrite).toList()));
+        result.put("retrieval", percentileSummary(samples.stream().map(TimingSample::retrieval).toList()));
+        result.put("recheck", percentileSummary(samples.stream().map(TimingSample::recheck).toList()));
+        result.put("load", percentileSummary(samples.stream().map(TimingSample::load).toList()));
+        result.put("admission", percentileSummary(samples.stream().map(TimingSample::admission).toList()));
+        result.put("render", percentileSummary(samples.stream().map(TimingSample::render).toList()));
+        result.put("total", percentileSummary(samples.stream().map(TimingSample::total).toList()));
+        return result;
+    }
+
+    private Map<String, Object> percentileSummary(List<Long> values) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("samples", values.size());
+        result.put("p50", percentile(values, 50));
+        result.put("p95", percentile(values, 95));
+        result.put("values", values);
+        return result;
+    }
+
+    private FinalRun runFinalPipeline(ProcessKnowledgeService knowledgeService, ProcessKnowledgeAssembler assembler,
+                                      String question) {
+        long roundStarted = System.nanoTime();
+        ProcessTurnResult turn = knowledgeService.prepareTurn(question, List.of(), Map.of(), "user_turn", false);
+        long admissionStarted = System.nanoTime();
+        KnowledgeAdmissionOutcome<ProcessKnowledgeRuntime> outcome = assembler.assemble(turn,
+                KnowledgeOmissionState.empty());
+        ProcessKnowledgeRuntime runtime = outcome.runtime();
+        // 最终渲染放入同一计时窗口末尾，避免窗口外重渲染污染 render/total 口径。
+        if (runtime != null) {
+            runtime.rendered();
+        }
+        long admissionAndRenderMillis = elapsedMillis(admissionStarted);
+        long roundMillis = elapsedMillis(roundStarted);
+        ProcessTurnTrace trace = turn.trace();
+        ProcessQueryDecision finalDecision = trace == null ? null : trace.decision();
+        ProcessRetrievalTrace finalRetrieval = trace == null ? null : trace.retrieval();
+        long finalRewriteMillis = finalDecision == null ? 0 : finalDecision.elapsedMillis();
+        long finalRetrievalMillis = finalRetrieval == null ? 0 : finalRetrieval.totalMillis();
+        long finalRecheckMillis = trace == null ? 0 : trace.stageTiming().recheckMillis();
+        long finalLoadMillis = trace == null ? 0 : trace.stageTiming().loadMillis();
+        long finalRenderMillis = runtime == null ? 0 : runtime.renderMillis();
+        long finalAdmissionMillis = Math.max(0, admissionAndRenderMillis - finalRenderMillis);
+        TimingSample sample = new TimingSample(finalRewriteMillis, finalRetrievalMillis, finalRecheckMillis,
+                finalLoadMillis, finalAdmissionMillis, finalRenderMillis, roundMillis);
+        return new FinalRun(turn, runtime, sample);
+    }
+
+    private static long elapsedMillis(long startedNanos) {
+        return Math.max(0L, (System.nanoTime() - startedNanos) / 1_000_000L);
     }
 
     private Map<String, Object> tokenSummary(List<Integer> tokens) {
@@ -720,7 +822,7 @@ class ProcessKnowledgeEvaluationIT {
     private String renderMarkdown(Map<String, Object> summary, Map<String, List<StrategyMetrics>> metricRows,
                                   List<EvalQuery> queries) {
         StringBuilder md = new StringBuilder();
-        md.append("# P10 综合评测与检索对照实验\n\n");
+        md.append("# 第二轮流程知识综合评测与检索对照实验\n\n");
         md.append("- 模型：").append(llmModel).append("（num_ctx=").append(llmContext)
                 .append("）；向量模型：qwen3-embedding:0.6b（1024维）\n");
         md.append("- 隔离环境：随机 MySQL 库 + 随机 ES 索引 + 真实 Ollama；文档数 ")
@@ -766,10 +868,27 @@ class ProcessKnowledgeEvaluationIT {
         md.append("- 重复注入率：").append(summary.get("repeatedInjectionRate")).append("\n");
         @SuppressWarnings("unchecked")
         Map<String, Object> latency = (Map<String, Object>) summary.get("latency");
-        md.append("- 耗时(ms)：改写 P50=").append(latency.get("rewriteP50")).append(" P95=")
-                .append(latency.get("rewriteP95")).append("；检索 P50=").append(latency.get("retrievalP50"))
-                .append(" P95=").append(latency.get("retrievalP95")).append("；整轮 P50=")
-                .append(latency.get("totalP50")).append(" P95=").append(latency.get("totalP95")).append("\n");
+        md.append("\n### 最终管线同请求阶段耗时（ms，P50/P95）\n\n");
+        md.append("| 范围 | 样本 | 改写 | 检索 | 复核回查 | 正文回载 | 预算准入 | 渲染 | 整轮 |\n");
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+        for (String scope : List.of("finalPipelineCold", "finalPipelineWarm", "finalPipelineAll")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> stage = (Map<String, Object>) latency.get(scope);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> total = (Map<String, Object>) stage.get("total");
+            md.append("| ").append(scope).append(" | ").append(stage.get("samples")).append(" | ")
+                    .append(p50p95(stage.get("rewrite"))).append(" | ")
+                    .append(p50p95(stage.get("retrieval"))).append(" | ")
+                    .append(p50p95(stage.get("recheck"))).append(" | ")
+                    .append(p50p95(stage.get("load"))).append(" | ")
+                    .append(p50p95(stage.get("admission"))).append(" | ")
+                    .append(p50p95(stage.get("render"))).append(" | ")
+                    .append(total.get("p50")).append("/").append(total.get("p95")).append(" |\n");
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> independent = (Map<String, Object>) latency.get("independentComparison");
+        md.append("\n- 独立对照调用（不混入最终管线）：").append(independent).append("\n");
+        md.append("- 口径说明：").append(latency.get("notes")).append("\n");
         @SuppressWarnings("unchecked")
         Map<String, Object> tokens = (Map<String, Object>) summary.get("renderedTokens");
         md.append("- 流程 System 渲染 Token：平均=").append(tokens.get("avg")).append(" 最大=")
@@ -778,17 +897,24 @@ class ProcessKnowledgeEvaluationIT {
         md.append("- 搜索工具结果：").append(summary.get("toolOutcome")).append("\n");
         md.append("- 门禁结果：").append(summary.get("guardOutcome")).append("\n\n");
         md.append("## 逐题结果\n\n");
-        md.append("| 题目 | 改写 | 最终新增 ID | 最终重命中 | 耗时(ms) | Token |\n|---|---|---|---|---:|---:|\n");
+        md.append("| 题目 | 改写 | 最终新增 ID | 最终重命中 | 整轮(ms) | Token |\n|---|---|---|---|---:|---:|\n");
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> perQuery = (List<Map<String, Object>>) summary.get("perQuery");
         for (var item : perQuery) {
             md.append("| ").append(item.get("question")).append(" | ").append(item.get("rewrittenQuery"))
                     .append(" | ").append(item.get("finalAddedIds")).append(" | ")
-                    .append(item.get("finalRehitIds")).append(" | ").append(item.get("finalElapsedMillis"))
+                    .append(item.get("finalRehitIds")).append(" | ").append(item.get("finalTotalMillis"))
                     .append(" | ").append(item.get("finalRenderedTokens")).append(" |\n");
         }
-        md.append("\n> 完整逐题各策略命中 ID 与轨迹见 `p10-evaluation.json`。\n");
+        md.append("\n> 完整逐题各策略命中 ID 与轨迹见 `process-evaluation.json`。\n");
         return md.toString();
+    }
+
+    private String p50p95(Object summaryValue) {
+        if (!(summaryValue instanceof Map<?, ?> map)) {
+            return "-";
+        }
+        return map.get("p50") + "/" + map.get("p95");
     }
 
     private static String normalize(String text) {

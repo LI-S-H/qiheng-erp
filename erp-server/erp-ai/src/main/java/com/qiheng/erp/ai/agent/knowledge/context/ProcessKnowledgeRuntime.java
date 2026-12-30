@@ -41,6 +41,7 @@ public final class ProcessKnowledgeRuntime {
     private final Map<Long, Integer> toolShownVersions = new LinkedHashMap<>();
     private volatile int availableTokens = -1;
     private volatile ProcessKnowledgeRenderer.Rendered rendered;
+    private volatile long lastRenderMillis;
 
     public ProcessKnowledgeRuntime(String agentType, Map<Long, ProcessKnowledge> knowledge, int maxTokens,
                                    int overflowTokens, List<String> notices, boolean stateReplace,
@@ -90,6 +91,7 @@ public final class ProcessKnowledgeRuntime {
         ProcessKnowledgeRuntime copy = new ProcessKnowledgeRuntime(agentType, knowledge, maxTokens, overflowTokens,
                 notices, stateReplace, addedIds, rehitIds, hints);
         copy.availableTokens = availableTokens;
+        copy.lastRenderMillis = lastRenderMillis;
         copy.toolShownVersions.putAll(toolShownVersions);
         copy.guardTemp.putAll(guardTemp);
         return copy;
@@ -306,10 +308,17 @@ public final class ProcessKnowledgeRuntime {
     public synchronized ProcessKnowledgeRenderer.Rendered rendered() {
         if (rendered == null) {
             List<ProcessKnowledge> ordered = new ArrayList<>(knowledge.values());
+            long started = System.nanoTime();
             rendered = ProcessKnowledgeRenderer.render(ordered, maxTokens, overflowTokens, availableTokens,
                     notices, promptOmitted);
+            lastRenderMillis = Math.max(0L, (System.nanoTime() - started) / 1_000_000L);
         }
         return rendered;
+    }
+
+    /** 最近一次实际执行流程知识渲染的耗时（毫秒）；命中缓存时不重新计时。 */
+    public long renderMillis() {
+        return lastRenderMillis;
     }
 
     public static ProcessKnowledgeRuntime fromConfig(RunnableConfig config) {

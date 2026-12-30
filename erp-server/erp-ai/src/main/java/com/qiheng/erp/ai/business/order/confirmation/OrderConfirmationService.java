@@ -15,10 +15,13 @@ import com.qiheng.erp.ai.business.order.purchase.PurchaseDraftReceipt;
 import com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime;
 import com.qiheng.erp.ai.agent.knowledge.guard.ProcessGuardResult;
 import com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard;
+import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiAgentTraceMapper;
+import com.qiheng.erp.ai.infrastructure.trace.AiAgentTraceRecorder;
 import com.qiheng.erp.ai.shared.agent.AgentRunResumePort;
 import com.qiheng.erp.ai.shared.agent.ConfirmationExpiredException;
 import com.qiheng.erp.ai.shared.agent.ConfirmationLease;
 import com.qiheng.erp.ai.shared.context.AgentToolContext;
+import com.qiheng.erp.ai.shared.text.TokenEstimator;
 import com.qiheng.erp.ai.business.conversation.ConversationMessageStore;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiMessage;
 import com.qiheng.erp.ai.infrastructure.persistence.mapper.AiConversationMapper;
@@ -121,6 +124,7 @@ public final class OrderConfirmationService {
     private final BizOperationReceiptStore operationReceipts;
     private final IPurchaseOrderService purchaseOrders;
     private final ProcessKnowledgeGuard processGuard;
+    private final AiAgentTraceMapper traceMapper;
 
     /**
      * 注入图、检查点与会话校验依赖。
@@ -164,6 +168,18 @@ public final class OrderConfirmationService {
                                     List<OrderConfirmationStrategy> strategies,
                                     BizOperationReceiptStore operationReceipts,
                                     IPurchaseOrderService purchaseOrders, ProcessKnowledgeGuard processGuard) {
+        this(agent, saver, runs, conversations, users, mapper, messages, strategies, operationReceipts,
+                purchaseOrders, processGuard, null);
+    }
+
+    /** 完整构造：注入流程门禁与流水写入通道，用于确认直写/恢复路径记录实际执行结果。 */
+    public OrderConfirmationService(ReactAgent agent, RedisSaver saver, AgentRunResumePort runs,
+                                    AiConversationMapper conversations, LoginUserService users,
+                                    ObjectMapper mapper, ConversationMessageStore messages,
+                                    List<OrderConfirmationStrategy> strategies,
+                                    BizOperationReceiptStore operationReceipts,
+                                    IPurchaseOrderService purchaseOrders, ProcessKnowledgeGuard processGuard,
+                                    AiAgentTraceMapper traceMapper) {
         this.agent = agent;
         this.saver = saver;
         this.runs = runs;
@@ -175,6 +191,7 @@ public final class OrderConfirmationService {
         this.operationReceipts = operationReceipts;
         this.purchaseOrders = purchaseOrders;
         this.processGuard = processGuard;
+        this.traceMapper = traceMapper;
     }
 
     /**
@@ -276,8 +293,11 @@ public final class OrderConfirmationService {
             if (receipt != null) {
                 // 业务已成功但上次 Checkpoint 写入失败：校验本次参数后复用真实回执完成确认。
                 // 恢复已有业务结果不要求用户仍具备采购创建权限，避免撤销权限后会话无法继续。
+                // 预算已满时预检写入的临时凭证在这里按 Checkpoint 恢复并清理，避免成功后仍可直接放行。
+                ProcessKnowledgeRuntime recoveryRuntime = processGuard == null ? null
+                        : processGuard.runtimeFromState(lease.checkpoint().getState(), mapper);
                 return completePurchaseFromReceipt(lease, userId, conversationId, runId, call, draft,
-                        receipt, operationKey, request);
+                        receipt, operationKey, request, null, recoveryRuntime, lease.config(), lease.checkpoint());
             }
             requirePurchaseCreatePermission(userId);
             return approvePurchaseCreate(lease, userId, conversationId, runId, call, draft, operationKey, request);
@@ -440,72 +460,100 @@ public final class OrderConfirmationService {
         PurchaseOrderCreateDto dto = toPurchaseCreateDto(request.params(), operationKey);
         ProcessKnowledgeRuntime guardRuntime = null;
         Map<String, Object> guardArgs = null;
+        ProcessGuardResult guardCheckResult = null;
+        RunnableConfig writeConfig = lease.config();
+        Checkpoint writeCheckpoint = lease.checkpoint();
         if (processGuard != null) {
             guardArgs = parseArguments(call.arguments());
-            guardRuntime = processGuard.runtimeFromState(lease.checkpoint().getState(), mapper);
+            guardRuntime = processGuard.runtimeFromState(writeCheckpoint.getState(), mapper);
             ProcessGuardResult guardResult = processGuard.check(PURCHASE_CREATE_TOOL, guardArgs, guardRuntime, runId);
             if (!guardResult.allowed()) {
-                writeToolResponse(lease.config(), lease.checkpoint(), call, guardResult.toToolResponseJson(),
+                recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardResult,
+                        guardRuntime, true, false, "BLOCKED", null, Map.of());
+                writeToolResponse(writeConfig, writeCheckpoint, call, guardResult.toToolResponseJson(),
                         guardState(guardRuntime));
                 return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
                         OUTCOME_FAILED_REPORTED, CONFIRMATION_RESOLVED, false, null, null, null,
                         guardResult.message()), lease.startRun(), lease::release);
             }
+            guardCheckResult = guardResult;
             // 预检阶段保留临时凭证，实际创建前再次校验通过并初始化/保留状态
-            persistGuardState(lease.config(), lease.checkpoint(), guardRuntime);
+            RunnableConfig persisted = persistGuardState(writeConfig, writeCheckpoint, guardRuntime);
+            if (persisted != null) {
+                writeConfig = persisted;
+                writeCheckpoint = latestCheckpoint(writeConfig, writeCheckpoint);
+            }
         }
         PurchaseOrderDetailVo detail;
         try {
             detail = purchaseOrders.createDraftFromConfirmation(dto);
         } catch (ServiceUnavailableBizException error) {
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, false, "RESULT_UNKNOWN", true, Map.of());
             return purchaseResultUnknown(lease, runId, error.getMessage());
         } catch (BizException error) {
             BizOperationReceipt recovered = findReceipt(userId, operationKey);
             if (recovered != null) {
                 return completePurchaseFromReceipt(lease, userId, conversationId, runId, call, draft,
-                        recovered, operationKey, request);
+                        recovered, operationKey, request, guardCheckResult, guardRuntime, writeConfig, writeCheckpoint);
             }
             if (isRetryableBusinessFailure(error)) {
+                recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                        guardRuntime, guardCheckResult != null, false, "RESULT_UNKNOWN", true, Map.of());
                 return purchaseResultUnknown(lease, runId, error.getMessage());
             }
             String message = error.getMessage() == null ? "采购单创建失败" : error.getMessage();
-            return reportPurchaseFailure(lease, userId, conversationId, runId, call, draft, request, message);
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, false, "FAILED", null, Map.of());
+            return reportPurchaseFailure(lease, userId, conversationId, runId, call, draft, request, message,
+                    writeConfig, writeCheckpoint, guardRuntime == null ? Map.of() : guardState(guardRuntime));
         } catch (IllegalArgumentException error) {
             String message = error.getMessage() == null ? "采购参数不正确" : error.getMessage();
-            return reportPurchaseFailure(lease, userId, conversationId, runId, call, draft, request, message);
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, false, "FAILED", null, Map.of());
+            return reportPurchaseFailure(lease, userId, conversationId, runId, call, draft, request, message,
+                    writeConfig, writeCheckpoint, guardRuntime == null ? Map.of() : guardState(guardRuntime));
         } catch (RuntimeException error) {
             log.error("采购单创建结果未知 conversationId={} callId={}", conversationId, call.id(), error);
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, false, "RESULT_UNKNOWN", true, Map.of());
             return purchaseResultUnknown(lease, runId, "采购单创建结果尚未确认，请重试确认或查询执行结果");
         }
         if (detail == null) {
             BizOperationReceipt recovered = findReceipt(userId, operationKey);
             if (recovered != null) {
                 return completePurchaseFromReceipt(lease, userId, conversationId, runId, call, draft,
-                        recovered, operationKey, request);
+                        recovered, operationKey, request, guardCheckResult, guardRuntime, writeConfig, writeCheckpoint);
             }
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, false, "RESULT_UNKNOWN", true, Map.of());
             return purchaseResultUnknown(lease, runId, "采购单创建结果尚未确认，请重试确认或查询执行结果");
         }
         Map<String, Object> finalParams = finalParamsOfDetail(detail);
+        Map<String, Object> responseGuardState = Map.of();
         if (processGuard != null && guardRuntime != null) {
-            // 业务创建成功后才消费预算满时临时凭证，避免确认前丢失导致重复补规则。
+            // 业务创建成功后才消费预算满时临时凭证，避免确认前丢失导致重复补规则；
+            // 与最终 Tool Response 合并为一次 Checkpoint 更新，避免真实图更新后旧 Checkpoint ID 失效。
             processGuard.consumeTemp(guardRuntime, PURCHASE_CREATE_TOOL, guardArgs);
-            try {
-                persistGuardState(lease.config(), lease.checkpoint(), guardRuntime);
-            } catch (Exception error) {
-                log.warn("采购创建成功后清理流程门禁临时状态失败 conversationId={}", conversationId, error);
-            }
+            responseGuardState = guardState(guardRuntime);
         }
         try {
-            writePurchaseCreatedResult(userId, conversationId, runId, lease.config(), lease.checkpoint(), call,
+            writePurchaseCreatedResult(userId, conversationId, runId, writeConfig, writeCheckpoint, call,
                     draft, String.valueOf(detail.getPurchaseOrderId()), detail.getPurchaseNo(), detail.getStatus(),
-                    finalParams, request.userNote());
+                    finalParams, request.userNote(), responseGuardState);
         } catch (Exception error) {
             log.error("采购单已创建但 AI 确认写入失败 conversationId={} callId={} orderNo={}",
                     conversationId, call.id(), detail.getPurchaseNo(), error);
+            recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                    guardRuntime, guardCheckResult != null, true, "CREATED_CHECKPOINT_FAILED", null,
+                    Map.of("orderNo", String.valueOf(detail.getPurchaseNo())));
             lease.release();
             return purchaseCreatedPendingOutcome(runId, String.valueOf(detail.getPurchaseOrderId()),
                     detail.getPurchaseNo(), detail.getStatus());
         }
+        recordGuardTrace(userId, conversationId, runId, "confirmation_direct", call, guardCheckResult,
+                guardRuntime, guardCheckResult != null, true, "CREATED", null,
+                Map.of("orderNo", String.valueOf(detail.getPurchaseNo())));
         return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
                 OUTCOME_CONFIRMED, CONFIRMATION_RESOLVED, false,
                 String.valueOf(detail.getPurchaseOrderId()), detail.getPurchaseNo(), detail.getStatus(),
@@ -546,21 +594,38 @@ public final class OrderConfirmationService {
                                                               AssistantMessage.ToolCall call,
                                                               Map<String, Object> draft,
                                                               BizOperationReceipt receipt, String operationKey,
-                                                              PurchaseDraftConfirmRequest request)
+                                                              PurchaseDraftConfirmRequest request,
+                                                              ProcessGuardResult guardResult,
+                                                              ProcessKnowledgeRuntime guardRuntime,
+                                                              RunnableConfig writeConfig,
+                                                              Checkpoint writeCheckpoint)
             throws Exception {
         validateReceiptParams(receipt, operationKey, request);
         Map<String, Object> finalParams = resolveFinalParamsOfReceipt(receipt);
+        ProcessGuardResult traceResult = guardResult;
+        boolean guardChecked = guardResult != null;
+        Map<String, Object> traceExtra = Map.of("orderNo", String.valueOf(receipt.getBusinessNo()),
+                "recoveredReceipt", true);
+        if (processGuard != null && guardRuntime != null) {
+            // 业务已成功（无论上次 Checkpoint 是否写成功），恢复确认时清理预算满临时凭证。
+            processGuard.consumeTemp(guardRuntime, PURCHASE_CREATE_TOOL, parseArguments(call.arguments()));
+        }
+        Map<String, Object> responseGuardState = guardRuntime == null ? Map.of() : guardState(guardRuntime);
         try {
-            writePurchaseCreatedResult(userId, conversationId, runId, lease.config(), lease.checkpoint(), call,
+            writePurchaseCreatedResult(userId, conversationId, runId, writeConfig, writeCheckpoint, call,
                     draft, receipt.getBusinessId(), receipt.getBusinessNo(), orderStatusOf(receipt),
-                    finalParams, request.userNote());
+                    finalParams, request.userNote(), responseGuardState);
         } catch (Exception error) {
             log.error("采购单已存在但 AI 确认写入失败 conversationId={} callId={} orderNo={}",
                     conversationId, call.id(), receipt.getBusinessNo(), error);
+            recordGuardTrace(userId, conversationId, runId, "confirmation_recovery", call, traceResult,
+                    guardRuntime, guardChecked, true, "RECOVERED_CHECKPOINT_FAILED", null, traceExtra);
             lease.release();
             return purchaseCreatedPendingOutcome(runId, receipt.getBusinessId(), receipt.getBusinessNo(),
                     orderStatusOf(receipt));
         }
+        recordGuardTrace(userId, conversationId, runId, "confirmation_recovery", call, traceResult,
+                guardRuntime, guardChecked, true, "RECOVERED_RECEIPT", null, traceExtra);
         return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
                 OUTCOME_CONFIRMED, CONFIRMATION_RESOLVED, false,
                 receipt.getBusinessId(), receipt.getBusinessNo(), orderStatusOf(receipt),
@@ -582,7 +647,9 @@ public final class OrderConfirmationService {
                                                          AssistantMessage.ToolCall call,
                                                          Map<String, Object> draft,
                                                          PurchaseDraftConfirmRequest request,
-                                                         String errorMessage) throws Exception {
+                                                         String errorMessage, RunnableConfig writeConfig,
+                                                         Checkpoint writeCheckpoint,
+                                                         Map<String, Object> extraState) throws Exception {
         Map<String, Object> finalParams = null;
         try {
             finalParams = OrderParams.sanitize(request.params(), OrderTypeProfile.PURCHASE);
@@ -591,8 +658,8 @@ public final class OrderConfirmationService {
         }
         PurchaseDraftReceipt receipt = new PurchaseDraftReceipt("failed", null, null, null, errorMessage,
                 finalParams, null, List.of(), null, null);
-        writeDraftConfirmation(userId, conversationId, runId, lease.config(), lease.checkpoint(), call,
-                draft, receipt, ACTION_CREATE);
+        writeDraftConfirmation(userId, conversationId, runId, writeConfig, writeCheckpoint, call,
+                draft, receipt, ACTION_CREATE, extraState);
         return new PurchaseConfirmOutcome(runId, new PurchaseDraftConfirmResponse(
                 OUTCOME_FAILED_REPORTED, CONFIRMATION_RESOLVED, false, null, null, null,
                 errorMessage), lease.startRun(), lease::release);
@@ -603,7 +670,7 @@ public final class OrderConfirmationService {
                                             Checkpoint checkpoint, AssistantMessage.ToolCall call,
                                             Map<String, Object> draft, String orderId, String orderNo,
                                             String orderStatus, Map<String, Object> finalParams,
-                                            String userNote) throws Exception {
+                                            String userNote, Map<String, Object> extraState) throws Exception {
         Map<String, Object> baseline = purchaseBaseline(draft, finalParams);
         Map<String, Object> actual = OrderParams.sanitize(finalParams, OrderTypeProfile.PURCHASE);
         boolean changed = actual != null && (baseline == null
@@ -617,7 +684,7 @@ public final class OrderConfirmationService {
                 edited ? baseline : null);
         writeDraftConfirmation(userId, conversationId, runId, config, checkpoint, call,
                 baseline == null ? draft : baseline, receipt,
-                ACTION_CREATE);
+                ACTION_CREATE, extraState);
     }
 
     /** 统一写 Tool Response 与展示记录。 */
@@ -625,11 +692,19 @@ public final class OrderConfirmationService {
                                         Checkpoint checkpoint, AssistantMessage.ToolCall call,
                                         Map<String, Object> draft, PurchaseDraftReceipt receipt,
                                         String action) throws Exception {
+        writeDraftConfirmation(userId, conversationId, runId, config, checkpoint, call, draft, receipt, action,
+                Map.of());
+    }
+
+    private void writeDraftConfirmation(long userId, long conversationId, String runId, RunnableConfig config,
+                                        Checkpoint checkpoint, AssistantMessage.ToolCall call,
+                                        Map<String, Object> draft, PurchaseDraftReceipt receipt,
+                                        String action, Map<String, Object> extraState) throws Exception {
         OrderConfirmationStrategy strategy = strategyOf(call.name());
         OrderDraftConfirmation confirmation = strategy.draftConfirmation(receipt, action, draft);
         String modelResult = OrderConfirmationTexts.draftText(confirmation, mapper);
         Map<String, Object> displayRecord = OrderConfirmationTexts.draftRecord(confirmation);
-        writeToolResponse(config, checkpoint, call, modelResult);
+        writeToolResponse(config, checkpoint, call, modelResult, extraState);
         recordResult(userId, conversationId, runId, call, displayRecord);
     }
 
@@ -959,6 +1034,11 @@ public final class OrderConfirmationService {
                         ProcessGuardResult guardResult = processGuard.check(call.name(), callArgs, runtime,
                                 resumedRunId);
                         if (!guardResult.allowed()) {
+                            recordGuardTrace(userId, conversationId, resumedRunId, "confirmation_recovery", call,
+                                    guardResult, runtime, true, executedAction,
+                                    guardResult.content() != null && !guardResult.content().isBlank()
+                                            ? "COMPLETED_RULES_UPDATED" : "COMPLETED_RULES_UNAVAILABLE",
+                                    null, Map.of());
                             // 前端已完成业务写入后人工确认恢复：规则版本变化时不能谎报“未执行”，
                             // 保留真实回执并附带最新操作规则，要求模型在后续操作前重新阅读。
                             String combined;
@@ -978,6 +1058,8 @@ public final class OrderConfirmationService {
                         }
                         processGuard.consumeTemp(runtime, call.name(), callArgs);
                         guardState = guardState(runtime);
+                        recordGuardTrace(userId, conversationId, resumedRunId, "confirmation_recovery", call,
+                                guardResult, runtime, true, executedAction, "COMPLETED", null, Map.of());
                     }
                     writeToolResponse(runConfig, lockedCheckpoint, call, modelResult, guardState);
                     recordResult(userId, conversationId, resumedRunId, call, displayRecord);
@@ -985,15 +1067,15 @@ public final class OrderConfirmationService {
         return new ResumedRun(runId, outputs);
     }
 
-    /** 把给模型的结论文本写入检查点。 */
-    private void writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
-                                   AssistantMessage.ToolCall call, String modelResult) throws Exception {
-        writeToolResponse(config, checkpoint, call, modelResult, Map.of());
+    /** 把给模型的结论文本写入检查点，并返回 Latest Checkpoint 标识的新配置。 */
+    private RunnableConfig writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
+                                             AssistantMessage.ToolCall call, String modelResult) throws Exception {
+        return writeToolResponse(config, checkpoint, call, modelResult, Map.of());
     }
 
-    private void writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
-                                   AssistantMessage.ToolCall call, String modelResult,
-                                   Map<String, Object> extraState) throws Exception {
+    private RunnableConfig writeToolResponse(RunnableConfig config, Checkpoint checkpoint,
+                                             AssistantMessage.ToolCall call, String modelResult,
+                                             Map<String, Object> extraState) throws Exception {
         ToolResponseMessage response = ToolResponseMessage.builder()
                 .responses(List.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), modelResult)))
                 .build();
@@ -1002,7 +1084,9 @@ public final class OrderConfirmationService {
         if (extraState != null && !extraState.isEmpty()) {
             update.putAll(extraState);
         }
-        agent.getAndCompileGraph().updateState(
+        // CompiledGraph.updateState 会生成新 Checkpoint ID；返回的新配置供同一确认流程后续写入复用，
+        // 避免仍用旧 ID 更新导致真实 RedisSaver 报 Missing Checkpoint。
+        return agent.getAndCompileGraph().updateState(
                 RunnableConfig.builder(config).checkPointId(checkpoint.getId()).build(), update);
     }
 
@@ -1013,11 +1097,19 @@ public final class OrderConfirmationService {
         return state;
     }
 
-    private void persistGuardState(RunnableConfig config, Checkpoint checkpoint,
-                                   ProcessKnowledgeRuntime runtime) throws Exception {
-        agent.getAndCompileGraph().updateState(
+    private RunnableConfig persistGuardState(RunnableConfig config, Checkpoint checkpoint,
+                                             ProcessKnowledgeRuntime runtime) throws Exception {
+        return agent.getAndCompileGraph().updateState(
                 RunnableConfig.builder(config).checkPointId(checkpoint.getId()).build(),
                 guardState(runtime));
+    }
+
+    /** 按最新配置读取更新后的 Checkpoint；读取失败时退回原快照避免空指针。 */
+    private Checkpoint latestCheckpoint(RunnableConfig updatedConfig, Checkpoint fallback) {
+        if (updatedConfig == null) {
+            return fallback;
+        }
+        return saver.get(updatedConfig).orElse(fallback);
     }
 
     /** 保存一条工具结果，供历史卡片展示；失败不影响已经完成的确认。 */
@@ -1147,5 +1239,61 @@ public final class OrderConfirmationService {
                 .addMetadata(AgentToolContext.TRUSTED_CONTEXT,
                         new AgentToolContext(userId, conversationId, businessDate))
                 .build();
+    }
+
+    /**
+     * 记录确认直写/确认恢复路径的 PROCESS_GUARD Trace。
+     * <p>executed 表示业务实际执行结果而非门禁阶段状态；恢复路径业务已完成时必须为 true，
+     * 不能因门禁规则更新或目录暂不可用而谎报未执行。每次确认只记录一次，避免重复。</p>
+     */
+    private void recordGuardTrace(long userId, long conversationId, String runId, String stage,
+                                  AssistantMessage.ToolCall call, ProcessGuardResult result,
+                                  ProcessKnowledgeRuntime runtime, boolean guardChecked,
+                                  boolean executed, String outcome, Boolean uncertain,
+                                  Map<String, Object> extra) {
+        if (traceMapper == null) {
+            return;
+        }
+        try {
+            Map<String, Object> trace = new LinkedHashMap<>();
+            trace.put("trigger", "confirmation_guard");
+            trace.put("stage", stage);
+            trace.put("toolName", call == null ? null : call.name());
+            trace.put("guardChecked", guardChecked);
+            if (result == null) {
+                trace.put("processCode", null);
+                trace.put("operationCode", null);
+                trace.put("allowed", null);
+                trace.put("status", "NOT_CHECKED");
+                trace.put("temporaryProvided", false);
+                trace.put("admittedIds", List.of());
+                trace.put("contentTokens", 0);
+                trace.put("warnings", List.of());
+            } else {
+                trace.put("processCode", result.processCode());
+                trace.put("operationCode", result.operationCode());
+                trace.put("allowed", result.allowed());
+                trace.put("status", result.status());
+                trace.put("temporaryProvided", result.temporaryProvided());
+                trace.put("admittedIds", result.admittedRules().stream()
+                        .map(com.qiheng.erp.ai.capability.knowledge.process.model.ProcessKnowledge::id).toList());
+                trace.put("contentTokens", TokenEstimator.estimate(result.content()));
+                trace.put("warnings", result.warnings());
+            }
+            trace.put("executed", executed);
+            trace.put("outcome", outcome);
+            if (uncertain != null) {
+                trace.put("uncertain", uncertain);
+            }
+            if (extra != null && !extra.isEmpty()) {
+                trace.putAll(extra);
+            }
+            String agentType = runtime == null ? ProcessKnowledgeRuntime.AGENT_MAIN : runtime.agentType();
+            new AiAgentTraceRecorder(traceMapper, mapper,
+                    new AiAgentTraceRecorder.Scope(userId, conversationId, runId, agentType))
+                    .record("PROCESS_GUARD", trace);
+        } catch (RuntimeException error) {
+            log.warn("确认流程门禁轨迹记录失败 stage={} errorType={}", stage, error.getClass().getSimpleName());
+        }
     }
 }

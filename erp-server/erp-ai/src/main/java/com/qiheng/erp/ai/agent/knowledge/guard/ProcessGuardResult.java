@@ -43,8 +43,13 @@ public final class ProcessGuardResult {
     }
 
     public static ProcessGuardResult allowed(String processCode, String operationCode) {
-        return new ProcessGuardResult(true, STATUS_OK, null, null, List.of(), processCode, operationCode, false,
-                List.of());
+        return allowed(processCode, operationCode, false);
+    }
+
+    /** temporaryProvided=true 表示本次放行依赖预算满时本次任务已提供的临时规则凭证。 */
+    public static ProcessGuardResult allowed(String processCode, String operationCode, boolean temporaryProvided) {
+        return new ProcessGuardResult(true, STATUS_OK, null, null, List.of(), processCode, operationCode,
+                temporaryProvided, List.of());
     }
 
     public static ProcessGuardResult need(String message, String content, List<ProcessKnowledge> admittedRules,

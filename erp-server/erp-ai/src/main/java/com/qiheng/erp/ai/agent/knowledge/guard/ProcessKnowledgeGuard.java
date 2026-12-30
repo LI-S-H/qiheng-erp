@@ -146,7 +146,8 @@ public final class ProcessKnowledgeGuard {
         if (existing != null && sameTask(existing, runId, binding, processVersion, operationVersion)) {
             // 预算已满时的临时凭证在真正执行成功前保留：预检放行后还要经过人工确认/实际写入前复核，
             // 执行成功后由调用方 consumeTemp 清理，避免确认阶段丢失凭证导致重复补规则。
-            return ProcessGuardResult.allowed(binding.processCode(), binding.operationCode());
+            // 预算已满时复用本次任务临时规则凭证放行，Trace 需标记 temporaryProvided=true。
+            return ProcessGuardResult.allowed(binding.processCode(), binding.operationCode(), true);
         }
         int attempts = existing != null && sameRun(existing, runId) ? intValue(existing.get("attempts")) + 1 : 1;
         if (attempts > MAX_TEMP_ATTEMPTS) {

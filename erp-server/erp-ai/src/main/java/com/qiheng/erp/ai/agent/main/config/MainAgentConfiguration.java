@@ -304,11 +304,12 @@ public class MainAgentConfiguration {
                                                             ConversationMessageStore messages,
                                                             BizOperationReceiptStore operationReceipts,
                                                             IPurchaseOrderService purchaseOrders,
-                                                            ObjectProvider<com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard> processGuard) {
+                                                            ObjectProvider<com.qiheng.erp.ai.agent.knowledge.guard.ProcessKnowledgeGuard> processGuard,
+                                                            AiAgentTraceMapper traceMapper) {
         return new OrderConfirmationService(mainAgent, saver, runs, conversations, users, mapper, messages,
                 List.of(new SalesOrderConfirmationStrategy(), new PurchaseOrderConfirmationStrategy(),
                 new ReturnOrderConfirmationStrategy()), operationReceipts, purchaseOrders,
-                processGuard.getIfAvailable());
+                processGuard.getIfAvailable(), traceMapper);
     }
 
     /**

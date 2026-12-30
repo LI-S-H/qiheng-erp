@@ -184,10 +184,15 @@ class PurchaseDraftConfirmServiceTest {
         assertThat(outcome.response().outcome()).isEqualTo("CONFIRMED");
         verify(purchaseOrders).createDraftFromConfirmation(any());
         ArgumentCaptor<Map<String, Object>> states = ArgumentCaptor.forClass(Map.class);
-        verify(graph, org.mockito.Mockito.times(3)).updateState(any(RunnableConfig.class), states.capture());
+        // 预检状态一次更新；业务成功后清扫临时凭证与 Tool Response 合并为同一次更新，避免真实图生成新 Checkpoint ID 后旧 ID 失效
+        verify(graph, org.mockito.Mockito.times(2)).updateState(any(RunnableConfig.class), states.capture());
         assertThat(states.getAllValues())
                 .anySatisfy(state -> assertThat(state).containsKey(
                         com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY));
+        assertThat(states.getAllValues().getLast())
+                .containsKeys("messages",
+                        com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.STATE_KEY,
+                        com.qiheng.erp.ai.agent.knowledge.context.ProcessKnowledgeRuntime.GUARD_TEMP_STATE_KEY);
     }
 
     private void preparePendingCall(String arguments) {

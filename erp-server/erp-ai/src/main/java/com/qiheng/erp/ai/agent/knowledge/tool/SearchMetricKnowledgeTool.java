@@ -42,9 +42,9 @@ public final class SearchMetricKnowledgeTool {
         this.traceMapper = traceMapper;
     }
 
-    @Tool(name = TOOL_NAME, description = "当已有指标口径不足以回答业务指标、计算公式、单位、依赖或数据取数要求时，"
+    @Tool(name = TOOL_NAME, description = "当已有指标口径不足以回答业务指标、计算公式、单位、依赖或取数口径要求时，"
             + "可传入自然语言问题、指标名称或指标 ID 检索企业指标定义。只返回当前上下文尚未展示或版本变化的指标，"
-            + "已在当前上下文存在的知识只提示无需重复查看，不重复返回正文。本工具只读，不执行取数，不修改单据。")
+            + "已在当前上下文存在的指标只提示无需重复查看，不重复返回正文。本工具只读，不执行取数，不修改单据。")
     public String search(
             @ToolParam(description = "非空的自然语言问题、指标名称或指标 ID；不要传 userId、会话 ID、索引名或 SQL")
             String query,

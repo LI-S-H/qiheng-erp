@@ -44,8 +44,9 @@ public final class SearchDomainKnowledgeTool {
     }
 
     @Tool(name = TOOL_NAME, description = "当已有领域知识不足以回答业务概念、机制、原因、影响、风险、管理原则、"
-            + "优化建议或跨业务关系问题时，用一句自然语言检索更多 ERP 领域业务知识。只返回检索到的业务知识正文，"
-            + "不执行取数；仅返回尚未展示的知识。不得用于取数、创建或修改单据。")
+            + "优化建议或跨业务关系问题时，用一句自然语言检索更多 ERP 领域业务知识。返回知识块（含块 ID、标题和正文）"
+            + "及因预算未展开的块 ID；仅返回尚未展示的知识，不执行取数。未展开的块可调用 read_domain_knowledge 按 ID 补读。"
+            + "不得用于取数、创建或修改单据。")
     public String search(
             @ToolParam(description = "非空的自然语言业务问题或检索语句，保留业务对象、方向、条件和分析目的；"
                     + "不要传 userId、会话 ID、索引名或 SQL") String query,

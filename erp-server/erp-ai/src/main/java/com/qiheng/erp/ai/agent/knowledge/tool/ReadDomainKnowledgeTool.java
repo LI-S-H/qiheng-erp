@@ -45,9 +45,9 @@ public final class ReadDomainKnowledgeTool {
 
     @Tool(name = TOOL_NAME, description = "读取当前会话已经检索到并提示但尚未展示正文的领域知识块。"
             + "只接受当前会话已有或补充提示中列出的块 ID；无关或失效 ID 会被拒绝，应改用 search_domain_knowledge 重新搜索。"
-            + "本工具不检索 ES、不重新向量化或评分。")
+            + "本工具只按 ID 回查当前版本，不重新检索。")
     public String read(
-            @ToolParam(description = "非空且唯一的正整数块 ID 数组，初始最多 5 个；只能来自当前会话已有知识或领域知识补充提示")
+            @ToolParam(description = "非空且不重复的正整数块 ID 数组，一次最多 5 个；只能来自当前会话已有知识或领域知识补充提示")
             List<Long> blockIds,
             ToolContext toolContext) {
         AgentToolContext identity = ToolContextHelper.getMetadata(toolContext, AgentToolContext.CONTEXT_KEY,

@@ -47,8 +47,8 @@ public final class SearchProcessKnowledgeTool {
             + "本工具只读，不执行任何业务操作，不修改单据、订单状态或库存，也不判断实际订单是否满足执行条件。")
     public String search(
             @ToolParam(required = false, description = "自然语言问题、流程名称或操作名称；"
-                    + "至少提供 query、processNames/operationNames 或 knowledgeIds 之一。"
-                    + "不要传入 userId、会话 ID、索引名、SQL 或评分") String query,
+                    + "query、processNames、operationNames、knowledgeIds 至少提供一项。"
+                    + "不要传入 userId、会话 ID、索引名或 SQL") String query,
             @ToolParam(required = false, description = "可选：明确识别到的流程名称列表，用于精确召回") List<String> processNames,
             @ToolParam(required = false, description = "可选：明确识别到的操作名称列表，用于精确召回") List<String> operationNames,
             @ToolParam(required = false, description = "可选：需要按 ID 补读的知识 ID 列表") List<Long> knowledgeIds,

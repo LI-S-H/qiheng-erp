@@ -93,3 +93,9 @@ docs/database/sql/erp-system-data-*.sql
 # Python 缓存
 __pycache__/
 *.pyc
+
+# 测试运行产物留在本地。题集、标注和精选对照表与运行产物分开维护。
+/docs/testing/evidence/
+/docs/plans/*/*提示词.txt
+/docs/testing/*/*提示词.md
+/docs/testing/*/*提示词.txt

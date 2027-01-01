@@ -10,7 +10,6 @@ import com.qiheng.erp.search.SearchDocumentService;
 import com.qiheng.erp.search.SearchIndexService;
 import com.qiheng.erp.search.SearchService;
 import com.qiheng.erp.search.rerank.OllamaRerankService;
-import com.qiheng.erp.search.rerank.QwenRerankService;
 import com.qiheng.erp.search.rerank.RerankService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -18,7 +17,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-/** 验证新 Ollama 评分实现是唯一线上 RerankService，旧实现不被静默装配。 */
+/** 验证 Ollama 是唯一的指标评分服务。 */
 class MetricConfigurationAssemblyTest {
 
     @Test
@@ -38,8 +37,7 @@ class MetricConfigurationAssemblyTest {
         runner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(RerankService.class);
-            assertThat(context.getBean(RerankService.class)).isInstanceOf(OllamaRerankService.class)
-                    .isNotInstanceOf(QwenRerankService.class);
+            assertThat(context.getBean(RerankService.class)).isExactlyInstanceOf(OllamaRerankService.class);
             assertThat(context).hasSingleBean(MetricKnowledgeService.class);
             assertThat(context).hasSingleBean(OllamaMetricExtractor.class);
         });

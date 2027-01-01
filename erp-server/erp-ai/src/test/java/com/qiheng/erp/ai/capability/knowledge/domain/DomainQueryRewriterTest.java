@@ -29,14 +29,14 @@ class DomainQueryRewriterTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private AiDomainKnowledgeProperties properties(int port, int historyTokens, int topicTokens) {
+    private AiDomainKnowledgeProperties properties(int port, int historyTokens) {
         return new AiDomainKnowledgeProperties(true, "ai_domain_knowledge",
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:" + port, 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, historyTokens, topicTokens),
+                new AiDomainKnowledgeProperties.Query(2, historyTokens),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:" + port, 5000, 512),
                 new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1),
@@ -53,10 +53,9 @@ class DomainQueryRewriterTest {
             respond(exchange, "{\"needRetrieval\":true,\"rewrittenQuery\":\"分析供应商供货批量对库存积压的影响。\"}");
         });
         try {
-            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500, 512), MAPPER);
+            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500), MAPPER);
             var decision = rewriter.rewrite("那供应商这边呢？",
-                    List.of(new ConversationTurn("为什么仓库里这么多货卖不掉？", "可以从需求和采购两端检查积压。")),
-                    List.of("库存积压的形成原因"), false);
+                    List.of(new ConversationTurn("为什么仓库里这么多货卖不掉？", "可以从需求和采购两端检查积压。")), false);
             assertThat(decision.needRetrieval()).isTrue();
             assertThat(decision.rewrittenQuery()).isEqualTo("分析供应商供货批量对库存积压的影响。");
             assertThat(decision.degraded()).isFalse();
@@ -96,16 +95,16 @@ class DomainQueryRewriterTest {
             }
         });
         try {
-            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500, 512), MAPPER);
+            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500), MAPPER);
             responses.add("{\"needRetrieval\":false,\"rewrittenQuery\":null}");
-            var skip = rewriter.rewrite("查昨天销售额", List.of(), List.of(), false);
+            var skip = rewriter.rewrite("查昨天销售额", List.of(), false);
             assertThat(skip.needRetrieval()).isFalse();
             assertThat(skip.rewrittenQuery()).isNull();
             assertThat(skip.degraded()).isFalse();
 
             // forceSearch=true 模型误判 false：回退原句检索，不当成正常无需检索
             responses.add("{\"needRetrieval\":false,\"rewrittenQuery\":null}");
-            var forced = rewriter.rewrite("查昨天销售额", List.of(), List.of(), true);
+            var forced = rewriter.rewrite("查昨天销售额", List.of(), true);
             assertThat(forced.needRetrieval()).isTrue();
             assertThat(forced.rewrittenQuery()).isEqualTo("查昨天销售额");
             assertThat(forced.degraded()).isTrue();
@@ -122,7 +121,7 @@ class DomainQueryRewriterTest {
                     "not json");
             for (String anomaly : anomalies) {
                 responses.add(anomaly);
-                var decision = rewriter.rewrite("原问题内容", List.of(), List.of(), false);
+                var decision = rewriter.rewrite("原问题内容", List.of(), false);
                 assertThat(decision.needRetrieval()).isTrue();
                 assertThat(decision.rewrittenQuery()).isEqualTo("原问题内容");
                 assertThat(decision.degraded()).isTrue();
@@ -141,7 +140,7 @@ class DomainQueryRewriterTest {
         });
         try {
             int port = server.getAddress().getPort();
-            var rewriter = new DomainQueryRewriter(properties(port, 1500, 512), MAPPER);
+            var rewriter = new DomainQueryRewriter(properties(port, 1500), MAPPER);
             List<org.springframework.ai.chat.messages.Message> messages = List.of(
                     new SystemMessage("系统提示"),
                     new UserMessage("旧问题"),
@@ -154,8 +153,7 @@ class DomainQueryRewriterTest {
                             new ToolResponseMessage.ToolResponse("c1", "query", "结果"))).build(),
                     new AssistantMessage("工具轮最终回答"),
                     new UserMessage("当前问题"));
-            rewriter.rewrite("当前问题", KnowledgeConversationHistory.completedTurns(messages, "当前问题"),
-                    List.of("主题一", "主题二"), false);
+            rewriter.rewrite("当前问题", KnowledgeConversationHistory.completedTurns(messages, "当前问题"), false);
             JsonNode history = MAPPER.readTree(requests.get(0).get("prompt").asText()).get("history");
             assertThat(history).hasSize(2);
             assertThat(history.get(0).get("user").asText()).isEqualTo("旧问题");
@@ -163,28 +161,25 @@ class DomainQueryRewriterTest {
             assertThat(MAPPER.readTree(requests.get(0).get("prompt").asText()).has("knownTopics")).isFalse();
 
             // 历史预算只保留最近完整轮
-            var tightHistory = new DomainQueryRewriter(properties(port, 20, 512), MAPPER);
-            tightHistory.rewrite("当前问题", KnowledgeConversationHistory.completedTurns(messages, "当前问题"),
-                    List.of("主题"), false);
+            var tightHistory = new DomainQueryRewriter(properties(port, 20), MAPPER);
+            tightHistory.rewrite("当前问题", KnowledgeConversationHistory.completedTurns(messages, "当前问题"), false);
             JsonNode trimmed = MAPPER.readTree(requests.get(1).get("prompt").asText()).get("history");
             assertThat(trimmed).hasSize(1);
 
             // 已有知识标题不作为新的检索意图。
             rewriter.rewrite("先不谈库存，客户信用额度如何核算？",
-                    KnowledgeConversationHistory.completedTurns(messages, "先不谈库存，客户信用额度如何核算？"),
-                    List.of("库存积压"), false);
+                    KnowledgeConversationHistory.completedTurns(messages, "先不谈库存，客户信用额度如何核算？"), false);
             JsonNode standalone = MAPPER.readTree(requests.get(2).get("prompt").asText());
             assertThat(standalone.has("knownTopics")).isFalse();
             assertThat(standalone.get("history")).isEmpty();
 
             rewriter.rewrite("先不谈价格，那批了以后呢？",
-                    KnowledgeConversationHistory.completedTurns(messages, "先不谈价格，那批了以后呢？"),
-                    List.of(), false);
+                    KnowledgeConversationHistory.completedTurns(messages, "先不谈价格，那批了以后呢？"), false);
             assertThat(MAPPER.readTree(requests.get(3).get("prompt").asText()).get("history")).hasSize(2);
 
             // 超长问题不进入模型，直接降级原句
             int before = requests.size();
-            var tooLong = rewriter.rewrite("长".repeat(4001), List.of(), List.of(), false);
+            var tooLong = rewriter.rewrite("长".repeat(4001), List.of(), false);
             assertThat(tooLong.needRetrieval()).isTrue();
             assertThat(tooLong.degraded()).isTrue();
             assertThat(requests).hasSize(before);
@@ -216,20 +211,19 @@ class DomainQueryRewriterTest {
             respond(exchange, "{\"needRetrieval\":true,\"rewrittenQuery\":\"业务解释\"}");
         });
         try {
-            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500, 512), MAPPER);
+            var rewriter = new DomainQueryRewriter(properties(server.getAddress().getPort(), 1500), MAPPER);
             List<ConversationTurn> history = List.of(new ConversationTurn("查本周销售出库量", "十件"));
             for (String question : List.of("改成两句话", "只把上面的内容改成表格。", "那上周呢？", "换成老板听得懂的话")) {
-                assertThat(rewriter.rewrite(question, history, List.of("采购退货"), false).needRetrieval()).isFalse();
+                assertThat(rewriter.rewrite(question, history, false).needRetrieval()).isFalse();
             }
             List<ConversationTurn> longHistory = List.of(new ConversationTurn("查本周销售出库量", "正文".repeat(2000)));
-            assertThat(rewriter.rewrite("昨天呢？", longHistory, List.of(), false).needRetrieval()).isFalse();
+            assertThat(rewriter.rewrite("昨天呢？", longHistory, false).needRetrieval()).isFalse();
             assertThat(calls.get()).isZero();
             for (String question : List.of("改成两句话，再讲讲为什么", "那上周为什么更低？", "那批了以后呢？")) {
-                assertThat(rewriter.rewrite(question, history, List.of(), false).needRetrieval()).isTrue();
+                assertThat(rewriter.rewrite(question, history, false).needRetrieval()).isTrue();
             }
-            assertThat(rewriter.rewrite("那上周呢？", List.of(new ConversationTurn("查一下为什么销售下降", "待核实")),
-                    List.of(), false).needRetrieval()).isTrue();
-            assertThat(rewriter.rewrite("改成两句话", history, List.of(), true).needRetrieval()).isTrue();
+            assertThat(rewriter.rewrite("那上周呢？", List.of(new ConversationTurn("查一下为什么销售下降", "待核实")), false).needRetrieval()).isTrue();
+            assertThat(rewriter.rewrite("改成两句话", history, true).needRetrieval()).isTrue();
             assertThat(calls.get()).isEqualTo(5);
         } finally {
             server.stop(0);

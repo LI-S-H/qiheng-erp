@@ -1,6 +1,5 @@
 package com.qiheng.erp.ai.capability.knowledge.metric;
 import com.qiheng.erp.ai.agent.knowledge.context.MetricKnowledgeRuntime;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.qiheng.erp.ai.capability.knowledge.metric.domain.MetricDefinition;
@@ -9,19 +8,11 @@ import com.qiheng.erp.ai.capability.sql.SchemaProvider;
 import com.qiheng.erp.ai.infrastructure.config.properties.AiMetricProperties;
 import com.qiheng.erp.ai.infrastructure.persistence.entity.AiMetric;
 import com.qiheng.erp.ai.shared.schema.AuthorizedSchemaSnapshot;
-import com.qiheng.erp.search.KeywordSearchRequest;
-import com.qiheng.erp.search.ExactSearchRequest;
-import com.qiheng.erp.search.config.RerankProperties;
 import com.qiheng.erp.search.rerank.OllamaRerankService;
-import com.qiheng.erp.search.rerank.QwenRerankService;
 import com.qiheng.erp.search.rerank.RerankCandidate;
 import com.qiheng.erp.search.rerank.RerankRequest;
-import com.qiheng.erp.search.rerank.RerankResult;
-import com.qiheng.erp.search.rerank.RerankService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,7 +22,6 @@ import java.sql.ResultSet;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -42,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V1.3 真实评测：旧 15 题固定候选并排比较旧 Qwen reranker 与新 Ollama 2B JSON 评分；
+ * V1.3 目录题集回归。
  * 55 条真实目录（54 启用）上用新评分、真实 ES/MySQL/Ollama 验证召回、权限、时效与多轮。
  * 只创建临时 ES 别名，不修改开发索引或指标数据。
  */
@@ -56,14 +46,12 @@ class MetricEvaluationV13IT {
     }
 
     @Test
-    void evaluatesFixedReplayAndReal55Catalog() throws Exception {
+    void evaluatesReal55Catalog() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         Path evidenceDir = evidenceDir();
         Files.createDirectories(evidenceDir);
         String ollamaUrl = System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_URL", "http://127.0.0.1:11434");
         String model = System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_MODEL", "qwen3.5:2b");
-        String oldRerankUrl = System.getenv().getOrDefault("ERP_SEARCH_RERANK_URL",
-                "http://127.0.0.1:18087/v1/rerank");
         String alias = "ai_metric_v13_eval_" + System.currentTimeMillis() + "_" + SEQ.incrementAndGet();
         MetricIntegrationSupport support = new MetricIntegrationSupport(alias,
                 System.getenv().getOrDefault("ERP_SEARCH_ES_URL", "http://127.0.0.1:9200"));
@@ -81,123 +69,18 @@ class MetricEvaluationV13IT {
             assertThat(rebuild.succeeded()).isEqualTo(55);
 
             OllamaRerankService newScorer = new OllamaRerankService(ollamaUrl, model, 5000,
-                    MetricRerankPrompt.SYSTEM_PROMPT, mapper);
+                    MetricRerankPrompt.SYSTEM_PROMPT, mapper, false, 8192);
             OllamaRerankService coldScorer = new OllamaRerankService(ollamaUrl, model, 60000,
-                    MetricRerankPrompt.SYSTEM_PROMPT, mapper);
-            QwenRerankService oldScorer = new QwenRerankService(new RerankProperties(oldRerankUrl, null,
-                    2000, 10000), mapper);
-            Map<String, Object> fixedReplay = evaluateFixedReplay(support, oldScorer, newScorer, coldScorer, mapper);
+                    MetricRerankPrompt.SYSTEM_PROMPT, mapper, false, 8192);
             Map<String, Object> realCatalog = evaluateRealCatalog(support, alias, holder,
                     newScorer, coldScorer, mapper, ollamaUrl, model);
-            writeEvidence(evidenceDir, mapper, fixedReplay, realCatalog);
+            writeEvidence(evidenceDir, mapper, realCatalog);
         } finally {
             if (holder.service != null) {
                 holder.service.close();
             }
             support.close();
         }
-    }
-
-    private Map<String, Object> evaluateFixedReplay(MetricIntegrationSupport support, RerankService oldScorer,
-                                                    RerankService newScorer, RerankService coldScorer,
-                                                    ObjectMapper mapper) throws Exception {
-        Path oldFile = repoRoot().resolve("docs/testing/evidence/2026-12-28-erp-search-metric/metric-eval-results.json");
-        JsonNode old = mapper.readTree(oldFile.toFile());
-        List<JsonNode> cases = new ArrayList<>();
-        Set<Long> allIds = new LinkedHashSet<>();
-        for (JsonNode node : old.path("cases")) {
-            cases.add(node);
-            for (JsonNode id : node.path("candidateIds")) {
-                allIds.add(id.asLong());
-            }
-        }
-        Map<Long, AiMetric> rows = new LinkedHashMap<>();
-        for (AiMetric row : support.mapper.selectAnyByIds(allIds)) {
-            rows.put(row.getId(), row);
-        }
-        // 冷启动单独记录，随后用同一候选做一次评分预热。
-        JsonNode first = cases.getFirst();
-        List<RerankCandidate> oldFirst = oldCandidates(first, rows);
-        List<RerankCandidate> newFirst = newCandidates(first, rows);
-        long oldCold = timed(() -> oldScorer.rerank(new RerankRequest(first.path("question").asText(), oldFirst,
-                null)));
-        long newCold = timed(() -> coldScorer.rerank(new RerankRequest(first.path("question").asText(), newFirst,
-                null)));
-        List<Map<String, Object>> rowsOut = new ArrayList<>();
-        List<Double> oldTimes = new ArrayList<>();
-        List<Double> newTimes = new ArrayList<>();
-        int expectedTotal = 0;
-        int oldHits = 0;
-        int newHits = 0;
-        int oldFalse = 0;
-        int newFalse = 0;
-        int oldExact = 0;
-        int newExact = 0;
-        for (JsonNode node : cases) {
-            String question = node.path("question").asText();
-            Set<Long> expected = longSet(node.path("expectedIds"));
-            List<RerankCandidate> oldDocs = oldCandidates(node, rows);
-            List<RerankCandidate> newDocs = newCandidates(node, rows);
-            long[] oldElapsed = new long[1];
-            RerankResult oldResult = oldDocs.isEmpty() ? new RerankResult("", List.of(), 0)
-                    : timedResult(oldElapsed, () -> oldScorer.rerank(new RerankRequest(question, oldDocs, null)));
-            long[] newElapsed = new long[1];
-            RerankResult newResult = newDocs.isEmpty() ? new RerankResult("", List.of(), 0)
-                    : timedResult(newElapsed, () -> newScorer.rerank(new RerankRequest(question, newDocs, null)));
-            Set<Long> oldPassed = passedIds(oldResult, THRESHOLD);
-            Set<Long> newPassed = passedIds(newResult, THRESHOLD);
-            int oldHit = (int) expected.stream().filter(oldPassed::contains).count();
-            int newHit = (int) expected.stream().filter(newPassed::contains).count();
-            int oldFp = (int) oldPassed.stream().filter(id -> !expected.contains(id)).count();
-            int newFp = (int) newPassed.stream().filter(id -> !expected.contains(id)).count();
-            expectedTotal += expected.size();
-            oldHits += oldHit;
-            newHits += newHit;
-            oldFalse += oldFp;
-            newFalse += newFp;
-            if (oldPassed.equals(expected)) {
-                oldExact++;
-            }
-            if (newPassed.equals(expected)) {
-                newExact++;
-            }
-            oldTimes.add((double) oldElapsed[0]);
-            newTimes.add((double) newElapsed[0]);
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", node.path("id").asText());
-            row.put("question", question);
-            row.put("expectedIds", expected);
-            row.put("oldPassedIds", oldPassed);
-            row.put("newPassedIds", newPassed);
-            row.put("oldHit", oldHit + "/" + expected.size());
-            row.put("newHit", newHit + "/" + expected.size());
-            row.put("oldFalsePositiveIds", oldPassed.stream().filter(id -> !expected.contains(id)).toList());
-            row.put("newFalsePositiveIds", newPassed.stream().filter(id -> !expected.contains(id)).toList());
-            row.put("oldMillis", oldElapsed[0]);
-            row.put("newMillis", newElapsed[0]);
-            rowsOut.add(row);
-        }
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("caseCount", cases.size());
-        summary.put("expectedTotal", expectedTotal);
-        summary.put("replayMode", "近似回放：沿用旧候选 ID 与期望 ID，候选正文取当前库定义（旧证据未保存正文版本）");
-        summary.put("threshold", THRESHOLD);
-        summary.put("oldColdMillis", oldCold);
-        summary.put("newColdMillis", newCold);
-        summary.put("oldCorrect", oldHits);
-        summary.put("newCorrect", newHits);
-        summary.put("oldRecall", ratio(oldHits, expectedTotal));
-        summary.put("newRecall", ratio(newHits, expectedTotal));
-        summary.put("oldFalsePositiveCount", oldFalse);
-        summary.put("newFalsePositiveCount", newFalse);
-        summary.put("oldExactSetMatches", oldExact + "/" + cases.size());
-        summary.put("newExactSetMatches", newExact + "/" + cases.size());
-        summary.put("oldMillis", stats(oldTimes));
-        summary.put("newMillis", stats(newTimes));
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("summary", summary);
-        result.put("cases", rowsOut);
-        return result;
     }
 
     private Map<String, Object> evaluateRealCatalog(MetricIntegrationSupport support, String alias,
@@ -212,9 +95,10 @@ class MetricEvaluationV13IT {
                 support.mapper, new OllamaMetricExtractor(props, mapper), schemaProvider, mapper);
         holder.service = service;
         // 冷启动记录：提取和评分各用一次长超时调用预热，记录冷启动耗时；随后评测为热请求。
-        AiMetricProperties warmProps = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, THRESHOLD,
+        AiMetricProperties warmProps = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f,
                 2, 20, 12000, 30, 3, true, 256, 60000,
-                new AiMetricProperties.Extractor(ollamaUrl, model, 60000, 4, 32));
+                new AiMetricProperties.Extractor(ollamaUrl, model, 60000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, THRESHOLD, 4), false);
         OllamaMetricExtractor warmExtractor = new OllamaMetricExtractor(warmProps, mapper);
         long extractorCold = timed(() -> warmExtractor.extract("你好", "", List.of("库存金额", "滞销"),
                 Duration.ofSeconds(60)));
@@ -425,12 +309,13 @@ class MetricEvaluationV13IT {
     }
 
     private AiMetricProperties properties(String alias, boolean real) {
-        return new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, THRESHOLD, 2, 20,
+        return new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, 2, 20,
                 12000, 30, 3, true, 256, 5000,
                 new AiMetricProperties.Extractor(
                         System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_URL", "http://127.0.0.1:11434"),
                         System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_MODEL", "qwen3.5:2b"),
-                        15000, 4, 32));
+                        15000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, THRESHOLD, 4), false);
     }
 
     private AuthorizedSchemaSnapshot snapshotForPermissions(List<String> permissions) {
@@ -473,29 +358,11 @@ class MetricEvaluationV13IT {
         }
     }
 
-    private void writeEvidence(Path dir, ObjectMapper mapper, Map<String, Object> fixedReplay,
-                               Map<String, Object> realCatalog) throws Exception {
+    private void writeEvidence(Path dir, ObjectMapper mapper, Map<String, Object> realCatalog) throws Exception {
         ObjectMapper output = mapper.copy().enable(SerializationFeature.INDENT_OUTPUT);
-        Files.writeString(dir.resolve("fixed-candidate-old-vs-new.json"), output.writeValueAsString(fixedReplay));
         Files.writeString(dir.resolve("real-catalog-55-evaluation.json"), output.writeValueAsString(realCatalog));
         StringBuilder md = new StringBuilder("# V1.3 真实指标评测记录\n\n");
         md.append("- 生成时间：").append(LocalDateTime.now()).append("\n\n");
-        Map<String, Object> fixed = (Map<String, Object>) fixedReplay.get("summary");
-        md.append("## 旧 15 题固定候选：旧 Reranker vs 新 Ollama 2B JSON 评分\n\n");
-        md.append("- 回放说明：").append(fixed.get("replayMode")).append("\n");
-        md.append("- 阈值：").append(fixed.get("threshold")).append("\n");
-        md.append("- 旧评分命中：").append(fixed.get("oldCorrect")).append("/")
-                .append(fixed.get("expectedTotal")).append("，误收 ")
-                .append(fixed.get("oldFalsePositiveCount")).append("，完全匹配 ")
-                .append(fixed.get("oldExactSetMatches")).append("，冷启动 ")
-                .append(fixed.get("oldColdMillis")).append(" ms，热请求 ").append(fixed.get("oldMillis"))
-                .append("\n");
-        md.append("- 新评分命中：").append(fixed.get("newCorrect")).append("/")
-                .append(fixed.get("expectedTotal")).append("，误收 ")
-                .append(fixed.get("newFalsePositiveCount")).append("，完全匹配 ")
-                .append(fixed.get("newExactSetMatches")).append("，冷启动 ")
-                .append(fixed.get("newColdMillis")).append(" ms，热请求 ").append(fixed.get("newMillis"))
-                .append("\n\n");
         md.append("## 真实 55 条目录（54 启用）全链路评测\n\n");
         md.append("- 题集说明：V01-V20 为主评测题并用于提示词迭代；H01-H10 为后补补充题，其中多项曾用于最终规则回归，不作为严格盲测。\n");
         Map<String, Object> real = (Map<String, Object>) realCatalog.get("summary");
@@ -518,65 +385,10 @@ class MetricEvaluationV13IT {
         Files.writeString(dir.resolve("metric-v13-evaluation-summary.md"), md.toString());
     }
 
-    private static List<RerankCandidate> oldCandidates(JsonNode node, Map<Long, AiMetric> rows) {
-        List<RerankCandidate> docs = new ArrayList<>();
-        for (JsonNode idNode : node.path("candidateIds")) {
-            long id = idNode.asLong();
-            AiMetric row = rows.get(id);
-            if (row == null) {
-                continue;
-            }
-            String content = row.getName() + "：" + row.getDescription();
-            if (row.getKeywords() != null && !row.getKeywords().isEmpty()) {
-                content += "。业务词：" + String.join("、", row.getKeywords().stream().limit(4).toList());
-            }
-            docs.add(new RerankCandidate(String.valueOf(id), content));
-        }
-        return docs;
-    }
-
-    private static List<RerankCandidate> newCandidates(JsonNode node, Map<Long, AiMetric> rows) {
-        List<RerankCandidate> docs = new ArrayList<>();
-        for (JsonNode idNode : node.path("candidateIds")) {
-            long id = idNode.asLong();
-            AiMetric row = rows.get(id);
-            if (row != null) {
-                docs.add(new RerankCandidate(String.valueOf(id),
-                        "名称：" + row.getName() + "\n定义：" + row.getDescription()));
-            }
-        }
-        return docs;
-    }
-
-    private static Set<Long> passedIds(RerankResult result, double threshold) {
-        Set<Long> ids = new LinkedHashSet<>();
-        for (RerankResult.RerankScore score : result.scores()) {
-            if (score.score() >= threshold) {
-                ids.add(Long.parseLong(score.id()));
-            }
-        }
-        return ids;
-    }
-
-    private static Set<Long> longSet(JsonNode array) {
-        Set<Long> result = new LinkedHashSet<>();
-        for (JsonNode item : array) {
-            result.add(item.asLong());
-        }
-        return result;
-    }
-
     private static long timed(Runnable action) {
         long started = System.nanoTime();
         action.run();
         return (System.nanoTime() - started) / 1_000_000;
-    }
-
-    private static RerankResult timedResult(long[] elapsed, java.util.function.Supplier<RerankResult> action) {
-        long started = System.nanoTime();
-        RerankResult result = action.get();
-        elapsed[0] = (System.nanoTime() - started) / 1_000_000;
-        return result;
     }
 
     private static double ratio(int hits, int total) {

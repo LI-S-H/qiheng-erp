@@ -27,7 +27,7 @@ class ProcessKnowledgeAssemblerTest {
                                              Set<Long> invalid, boolean replace, int maxTokens, int overflow) {
         return new ProcessTurnResult(existing, merged, added, invalid, List.of(), replace, maxTokens, overflow,
                 new ProcessTurnTrace("user_turn", null, null, List.copyOf(added), List.of(), List.copyOf(invalid),
-                        List.of(), 1));
+                        List.of(), 1, ProcessTurnTrace.StageTiming.EMPTY));
     }
 
     @Test

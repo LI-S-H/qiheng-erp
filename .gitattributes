@@ -5,3 +5,5 @@
 # 提示词快照和领域原文参与内容哈希，Windows 检出也要保持 LF。
 /erp-server/erp-ai/src/main/resources/prompts/domain/*.md text eol=lf
 /docs/knowledge/domain/*.md text eol=lf
+/erp-server/erp-ai/src/main/resources/prompts/process-query-system.md text eol=lf
+/erp-server/erp-ai/src/main/resources/prompts/*-rerank.md text eol=lf

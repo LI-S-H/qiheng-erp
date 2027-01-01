@@ -261,7 +261,7 @@ class DomainFirstBatchReadOnlyIT {
                                 "http://127.0.0.1:11434", 60000),
                         null, null,
                         new AiDomainKnowledgeProperties.Retrieval(15, 100, 15000),
-                        new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                        new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                         new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                                 "http://127.0.0.1:11434", 60000, 1024),
                         new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1), null, null, null);
@@ -283,7 +283,7 @@ class DomainFirstBatchReadOnlyIT {
                                     "为什么仓库里这么多货一直卖不掉？", "可以从需求和采购两端检查积压。")), true);
                     recordQuestion(evidence, "给供货商退的货怎么还占库存", rewriter, retrieval, docsById,
                             List.of(), false);
-                    var skip = rewriter.rewrite("查昨天销售额", List.of(), List.of(), false);
+                    var skip = rewriter.rewrite("查昨天销售额", List.of(), false);
                     evidence.append("- 纯取数“查昨天销售额”：needRetrieval=").append(skip.needRetrieval())
                             .append("，rewrittenQuery=").append(skip.rewrittenQuery())
                             .append("，degraded=").append(skip.degraded()).append('\n');
@@ -301,7 +301,7 @@ class DomainFirstBatchReadOnlyIT {
                                 DomainRetrievalService retrieval, Map<Long, Map<String, Object>> docsById,
                                 List<com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn> history,
                                 boolean force) {
-        var decision = rewriter.rewrite(question, history, List.of(), force);
+        var decision = rewriter.rewrite(question, history, force);
         evidence.append("- 问题：").append(question).append("；needRetrieval=").append(decision.needRetrieval())
                 .append("；degraded=").append(decision.degraded()).append("；rewrittenQuery=")
                 .append(decision.rewrittenQuery()).append('\n');

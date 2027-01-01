@@ -38,7 +38,7 @@ class OllamaRerankServiceTest {
         String compact = new ObjectMapper().readTree(captured[0]).path("prompt").asText();
         assertThat(compact).contains("{\"query\":\"问题\"");
         var formatted = new OllamaRerankService("http://127.0.0.1:" + server.getAddress().getPort(),
-                "qwen3.5:2b", 1000, "可信评分指令", new ObjectMapper(), true);
+                "qwen3.5:2b", 1000, "可信评分指令", new ObjectMapper(), true, 8192);
         formatted.rerank(request());
         String pretty = new ObjectMapper().readTree(captured[0]).path("prompt").asText();
         assertThat(pretty).contains("\n  \"query\"");
@@ -133,8 +133,7 @@ class OllamaRerankServiceTest {
                 .isInstanceOf(RerankException.class).hasMessageContaining("500");
 
         OllamaRerankService offline = new OllamaRerankService("http://127.0.0.1:1", "qwen", 500, "system",
-                new ObjectMapper());
-        assertThat(offline.supportsDeadline()).isTrue();
+                new ObjectMapper(), false, 8192);
         assertThatThrownBy(() -> offline.rerank(request(), Duration.ZERO))
                 .isInstanceOf(RerankException.class);
         assertThatThrownBy(() -> offline.rerank(null)).isInstanceOf(IllegalArgumentException.class);
@@ -168,7 +167,7 @@ class OllamaRerankServiceTest {
             startServer(new String[1]);
         }
         return new OllamaRerankService("http://127.0.0.1:" + server.getAddress().getPort(), "qwen3.5:2b",
-                1000, system, new ObjectMapper());
+                1000, system, new ObjectMapper(), false, 8192);
     }
 
     private void startServer(String[] captured) throws IOException {

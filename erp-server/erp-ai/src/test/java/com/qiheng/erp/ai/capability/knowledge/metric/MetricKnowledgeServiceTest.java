@@ -140,6 +140,48 @@ class MetricKnowledgeServiceTest {
         }
     }
 
+    private static AiMetricProperties withWindow(int limit) {
+        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000,
+                30, 3, true, 256, 5000, defaultProperties().extractor(),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.70, limit), false);
+    }
+
+    @Test
+    void admissionReceivesScoreOrderInsteadOfSearchOrIdOrder() {
+        rows.put(1L, row(1, "库存金额", "warehouse", 1, 1, 0, List.of()));
+        rows.put(2L, row(2, "可用库存", "warehouse", 1, 1, 0, List.of()));
+        rows.put(3L, row(3, "账面库存", "warehouse", 1, 1, 0, List.of()));
+        when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
+                eq(MetricCandidate.class))).thenReturn(result(
+                hit(1, "库存金额", 1, 1), hit(2, "可用库存", 1, 2), hit(3, "账面库存", 1, 3)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(
+                Map.of(1L, 0.85, 2L, 0.98, 3L, 0.90)));
+        try (var service = service(withWindow(3))) {
+            var result = service.prepareTurn(1L, 11L, List.of("warehouse:query"), "库存", List.of(), null);
+            assertThat(result.addedIds()).containsExactly(2L, 3L, 1L);
+        }
+    }
+
+    @Test
+    void visibleWinnerOccupiesOnlySlotForPreparationAndTool() {
+        rows.put(1L, row(1, "库存金额", "warehouse", 1, 1, 0, List.of()));
+        rows.put(2L, row(2, "可用库存", "warehouse", 1, 1, 0, List.of()));
+        when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
+                eq(MetricCandidate.class))).thenReturn(result(hit(2, "可用库存", 1, 1), hit(1, "库存金额", 1, 2)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(1L, 0.99, 2L, 0.95)));
+        try (var service = service(withWindow(1))) {
+            var permissions = List.of("warehouse:query");
+            var result = service.prepareTurn(1L, 11L, permissions, "库存", List.of(),
+                    Map.of(1L, definition(1, "库存金额", 1)));
+            assertThat(result.metricContext()).containsOnlyKeys(1L);
+            assertThat(result.trace().selectedIds()).isEmpty();
+            var tool = service.searchForTool(permissions, "库存", Map.of(1L, 1));
+            assertThat(tool.alreadyPresent()).isTrue();
+            assertThat(tool.trace().selectedIds()).isEmpty();
+            assertThat(tool.trace().rerankSucceeded()).isTrue();
+        }
+    }
+
     @Test
     void injectsOnlyValidatedCandidatesSkipsExistingAndAppliesThreshold() {
         rows.put(100L, row(100, "库存周转率", "warehouse", 1, 1, 0, List.of()));
@@ -161,8 +203,8 @@ class MetricKnowledgeServiceTest {
                 new MultiSearchResult.Route<>(1, result(hit(200, "库存金额", 1, 1)), null)));
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
                 .thenReturn(multi);
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(
-                Map.of(200L, 0.85, 300L, 0.69, 400L, 0.70)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(
+                Map.of(100L, 0.95, 200L, 0.85, 300L, 0.69, 400L, 0.70)));
         Map<Long, MetricDefinition> existing = Map.of(100L, definition(100, "库存周转率", 1));
 
         try (var service = service(defaultProperties())) {
@@ -179,17 +221,17 @@ class MetricKnowledgeServiceTest {
             assertThat(result.trace().rerankSucceeded()).isTrue();
             assertThat(result.trace().threshold()).isEqualTo(0.70);
             assertThat(result.trace().scores()).extracting(MetricRetrievalTrace.ScoredTrace::id)
-                    .containsExactly(200L, 300L, 400L);
+                    .containsExactly(100L, 200L, 300L, 400L);
             assertThat(result.trace().scores()).extracting(MetricRetrievalTrace.ScoredTrace::passed)
-                    .containsExactly(true, false, true);
+                    .containsExactly(true, true, false, true);
             assertThat(result.trace().warnings())
                     .anyMatch(text -> text.contains("索引版本与库版本不一致"));
 
             ArgumentCaptor<RerankRequest> rerankCaptor = ArgumentCaptor.forClass(RerankRequest.class);
-            verify(rerankService).rerank(rerankCaptor.capture());
+            verify(rerankService).rerank(rerankCaptor.capture(), any(Duration.class));
             RerankRequest rerankRequest = rerankCaptor.getValue();
             assertThat(rerankRequest.candidates()).extracting(RerankCandidate::id)
-                    .containsExactly("200", "300", "400");
+                    .containsExactly("100", "200", "300", "400");
             assertThat(rerankRequest.candidates().stream().map(RerankCandidate::content).toList())
                     .anyMatch(content -> content.contains("库存金额") && content.contains("名称：")
                             && content.contains("定义：") && !content.contains("业务词"));
@@ -221,7 +263,7 @@ class MetricKnowledgeServiceTest {
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class))).thenReturn(MetricExtraction.EMPTY);
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
-        when(rerankService.rerank(any(RerankRequest.class)))
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class)))
                 .thenReturn(new RerankResult("rerank-test", List.of(), 1))
                 .thenReturn(rerank(Map.of(200L, 0.9)));
         AiMetricProperties properties = properties(0.70, 2, 20, 3);
@@ -234,7 +276,7 @@ class MetricKnowledgeServiceTest {
             assertThat(result.trace().rerankCalled()).isTrue();
             assertThat(result.trace().rerankSucceeded()).isTrue();
             assertThat(result.trace().selectedIds()).containsExactly(200L);
-            verify(rerankService, times(2)).rerank(any(RerankRequest.class));
+            verify(rerankService, times(2)).rerank(any(RerankRequest.class), any(Duration.class));
             verify(searchService, never()).multiSearch(anyList(), any(SearchScope.class),
                     eq(MetricCandidate.class));
         }
@@ -247,7 +289,7 @@ class MetricKnowledgeServiceTest {
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(
                 hit(200, "库存金额", 1, 1), hit(201, "库存周转率", 1, 2)));
-        when(rerankService.rerank(any(RerankRequest.class)))
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class)))
                 .thenReturn(new RerankResult("rerank-test", List.of(
                         new RerankResult.RerankScore("200", 0, 0.9)), 1))
                 .thenThrow(new RerankException("bad response"));
@@ -264,7 +306,7 @@ class MetricKnowledgeServiceTest {
             assertThat(result.trace().scores()).isEmpty();
             assertThat(result.trace().selectedIds()).isEmpty();
             assertThat(result.trace().warnings()).anyMatch(text -> text.contains("指标重排失败"));
-            verify(rerankService, times(2)).rerank(any(RerankRequest.class));
+            verify(rerankService, times(2)).rerank(any(RerankRequest.class), any(Duration.class));
             verify(mapper, never()).selectAnyByIds(anyCollection());
         }
     }
@@ -280,13 +322,20 @@ class MetricKnowledgeServiceTest {
                 .thenReturn(new MultiSearchResult<>(9L, List.of(
                         new MultiSearchResult.Route<>(0, null, "子查询失败：503"),
                         new MultiSearchResult.Route<>(1, result(hit(200, "库存金额", 1, 1)), null))));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.9)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.8)));
 
-        try (var service = service(defaultProperties())) {
+        var props = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 10, 12000,
+                30, 3, true, 256, 5000, null, null, false);
+        try (var service = service(props)) {
             MetricTurnResult result = service.prepareTurn(1L, 14L, List.of("warehouse:query"),
                     "库存积压", List.of(), null);
 
             assertThat(result.metricContext()).containsOnlyKeys(200L);
+            var tool = service.searchForTool(List.of("warehouse:query"), "库存积压", Map.of());
+            assertThat(tool.definitions()).hasSize(1);
+            assertThat(tool.trace().scores()).isEqualTo(result.trace().scores());
+            assertThat(result.trace().scores().getFirst().finalScore())
+                    .isCloseTo(0.86, org.assertj.core.data.Offset.offset(1e-9));
             assertThat(result.trace().extractionSucceeded()).isTrue();
             assertThat(result.trace().routes()).hasSize(3);
             assertThat(result.trace().routes().get(0).source()).isEqualTo("RAW_BM25");
@@ -308,7 +357,7 @@ class MetricKnowledgeServiceTest {
                 .thenThrow(new MetricExtractionException("ollama down"));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.9)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.9)));
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 15L, List.of("warehouse:query"),
@@ -335,10 +384,10 @@ class MetricKnowledgeServiceTest {
                 eq(MetricCandidate.class))).thenReturn(result(
                 hit(1, "停用指标", 1, 1), hit(2, "删除指标", 1, 2), hit(3, "越权指标", 1, 3),
                 hit(4, "不存在指标", 1, 4), hit(5, "版本变化指标", 1, 5)));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(
                 Map.of(1L, 0.9, 2L, 0.9, 3L, 0.9, 4L, 0.9, 5L, 0.9)));
 
-        try (var service = service(defaultProperties())) {
+        try (var service = service(withWindow(5))) {
             MetricTurnResult result = service.prepareTurn(1L, 16L, List.of("warehouse:query"),
                     "库存", List.of(), null);
 
@@ -364,7 +413,7 @@ class MetricKnowledgeServiceTest {
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class))).thenReturn(MetricExtraction.EMPTY);
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.9)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.9)));
         when(mapper.selectAnyByIds(anyCollection())).thenThrow(new IllegalStateException("db down"));
 
         try (var service = service(defaultProperties())) {
@@ -430,7 +479,7 @@ class MetricKnowledgeServiceTest {
                 new AiMetric().setId(200L).setName("库存金额")));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.9)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.9)));
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 18L, List.of("*"), "库存金额", List.of(), null);
@@ -556,7 +605,7 @@ class MetricKnowledgeServiceTest {
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.2)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.2)));
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 22L, List.of("warehouse:query"),
@@ -577,7 +626,7 @@ class MetricKnowledgeServiceTest {
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
                 .thenReturn(new MultiSearchResult<>(1L, List.of(
                         new MultiSearchResult.Route<>(0, result(), null))));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.2)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.2)));
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 23L, List.of("warehouse:query"),
@@ -598,7 +647,7 @@ class MetricKnowledgeServiceTest {
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
                 .thenReturn(new MultiSearchResult<>(1L, List.of(
                         new MultiSearchResult.Route<>(0, result(hit(200, "库存金额", 1, 1)), null))));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.9)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.9)));
 
         try (var service = service(defaultProperties())) {
             MetricTurnResult result = service.prepareTurn(1L, 27L, List.of("warehouse:query"),
@@ -655,9 +704,9 @@ class MetricKnowledgeServiceTest {
 
     @Test
     void prepareTimeoutReturnsWithinBudgetAndMarksStateNotReplaceable() {
-        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.7, 1, 20, 12000, 30, 3, true, 256, 200,
-                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32));
+        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 1, 20, 12000, 30, 3, true, 256, 200,
+                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
         rows.put(100L, row(100, "库存周转率", "warehouse", 1, 1, 0, List.of()));
         when(mapper.selectAnyByIds(anyCollection())).thenAnswer(invocation -> {
             // 模拟同步复核阻塞并忽略中断，验证调用方总等待上限与迟到结果不发布。
@@ -727,9 +776,9 @@ class MetricKnowledgeServiceTest {
     }
 
     private static AiMetricProperties tableModeProperties() {
-        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.7, 2, 20, 12000, 30, 3, true, 256, 5000,
-                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32), null, true);
+        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), true);
     }
 
     @Test
@@ -737,10 +786,9 @@ class MetricKnowledgeServiceTest {
         rows.put(100L, row(100, "已有指标", "warehouse", 1, 1, 0, List.of()));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "候选指标", 1, 1)));
-        var props = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.7, 2, 20, 12000, 30, 3, true, 256, 5000,
-                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32),
-                new AiMetricProperties.Fusion(true, 5, 0, 1, 0, 0.4, 0.6));
+        var props = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0, 1, 0, 0.4, 0.6, 6), false);
         try (var service = service(props)) {
             var result = service.prepareTurn(1L, 34L, List.of("warehouse:query"), "问题",
                     List.of(), Map.of(100L, definition(100, "已有指标", 1)));
@@ -761,11 +809,10 @@ class MetricKnowledgeServiceTest {
                 .thenReturn(new MultiSearchResult<>(1L, List.of(
                         new MultiSearchResult.Route<>(0, result(hit(200, "库存金额", 1, 2)), null),
                         new MultiSearchResult.Route<>(1, result(hit(200, "库存金额", 1, 2)), null))));
-        when(rerankService.rerank(any(RerankRequest.class))).thenReturn(rerank(Map.of(200L, 0.4)));
-        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.7, 2, 20, 12000, 30, 3, true, 256, 5000,
-                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32),
-                new AiMetricProperties.Fusion(true, 5, 0.5, 0.3, 0.2, 0.6, 0.5));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class))).thenReturn(rerank(Map.of(200L, 0.4)));
+        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.6, 0.5, 6), false);
         try (var service = service(properties)) {
             MetricTurnResult result = service.prepareTurn(1L, 33L, List.of("warehouse:query"),
                     "库存金额", List.of(), null);
@@ -786,9 +833,10 @@ class MetricKnowledgeServiceTest {
     }
 
     private static AiMetricProperties properties(double threshold, int attempts, int batchSize, int historyTurns) {
-        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, threshold, attempts,
-                batchSize, 12000, 30, historyTurns, true,
-                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32));
+        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, attempts,
+                batchSize, 12000, 30, historyTurns, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:1", "qwen", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, threshold, 4), false);
     }
 
     private static MetricDefinition definition(long id, String name, int version) {
@@ -810,7 +858,7 @@ class MetricKnowledgeServiceTest {
 
     private static SearchHit<MetricCandidate> hit(long id, String name, int version, int rank) {
         return new SearchHit<>(String.valueOf(id), 1.0 + rank, rank,
-                new MetricCandidate(id, name, List.of("业务词"), "定义" + id, version));
+                new MetricCandidate(id, name, List.of(), List.of("业务词"), "定义" + id, version));
     }
 
     private static RerankResult rerank(Map<Long, Double> scores) {

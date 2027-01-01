@@ -16,7 +16,7 @@ import java.time.Duration;
 
 
 /**
- * 流程本地 2B 模型传输适配：/api/generate，关闭思考和流式，显式传入 num_ctx/num_predict；
+ * 流程本地模型传输适配：/api/generate，关闭思考和流式，显式传入 num_ctx/num_predict；
  * 同机 GPU 并发限制为 1。
  */
 final class ProcessOllamaClient {
@@ -30,7 +30,7 @@ final class ProcessOllamaClient {
 
     ProcessOllamaClient(AiProcessKnowledgeProperties.Llm llm, ObjectMapper mapper) {
         if (llm == null || mapper == null) {
-            throw new IllegalArgumentException("流程 2B 配置与 ObjectMapper 不能为空");
+            throw new IllegalArgumentException("流程 配置与 ObjectMapper 不能为空");
         }
         this.llm = llm;
         this.mapper = mapper;
@@ -41,7 +41,7 @@ final class ProcessOllamaClient {
 
     String generate(String systemPrompt, String dataJson, ObjectNode schema, int numPredict, Duration timeout) {
         if (systemPrompt == null || systemPrompt.isBlank() || dataJson == null || schema == null) {
-            throw new ProcessModelException("流程 2B 请求缺少系统提示、数据或输出协议");
+            throw new ProcessModelException("流程 请求缺少系统提示、数据或输出协议");
         }
         Duration effectiveTimeout = timeout == null || timeout.isZero() || timeout.isNegative()
                 ? Duration.ofMillis(llm.timeoutMs())
@@ -64,16 +64,16 @@ final class ProcessOllamaClient {
             lease = GPU_GATE.acquire(effectiveTimeout.toMillis());
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            throw new ProcessModelException("流程 2B 排队被中断", error);
+            throw new ProcessModelException("流程 排队被中断", error);
         }
         if (lease == null) {
-            throw new ProcessModelException("流程 2B 服务排队超时");
+            throw new ProcessModelException("流程 服务排队超时");
         }
         HttpResponse<String> response;
         try {
             long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
             if (remainingMs <= 0) {
-                throw new ProcessModelException("流程 2B 服务总超时");
+                throw new ProcessModelException("流程 服务总超时");
             }
             HttpRequest request;
             try {
@@ -84,31 +84,34 @@ final class ProcessOllamaClient {
                                 StandardCharsets.UTF_8))
                         .build();
             } catch (IOException | IllegalArgumentException error) {
-                throw new ProcessModelException("流程 2B 请求构造失败：" + error.getClass().getSimpleName(), error);
+                throw new ProcessModelException("流程 请求构造失败：" + error.getClass().getSimpleName(), error);
             }
             try {
                 response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             } catch (IOException error) {
-                throw new ProcessModelException("流程 2B 服务不可用：" + error.getClass().getSimpleName(), error);
+                throw new ProcessModelException("流程 服务不可用：" + error.getClass().getSimpleName(), error);
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
-                throw new ProcessModelException("流程 2B 调用被中断", error);
+                throw new ProcessModelException("流程 调用被中断", error);
             }
         } finally {
             lease.close();
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new ProcessModelException("流程 2B 服务返回状态 " + response.statusCode());
+            throw new ProcessModelException("流程 服务返回状态 " + response.statusCode());
         }
         try {
             JsonNode root = mapper.readTree(response.body());
+            if (root != null && "length".equals(root.path("done_reason").asText())) {
+                throw new ProcessModelException("流程模型输出被截断");
+            }
             JsonNode text = root == null ? null : root.get("response");
             if (text == null || !text.isTextual() || text.asText().isBlank()) {
-                throw new ProcessModelException("流程 2B 响应缺少 response 文本");
+                throw new ProcessModelException("流程 响应缺少 response 文本");
             }
             return text.asText();
         } catch (IOException error) {
-            throw new ProcessModelException("流程 2B 响应外层不是合法 JSON", error);
+            throw new ProcessModelException("流程 响应外层不是合法 JSON", error);
         }
     }
 

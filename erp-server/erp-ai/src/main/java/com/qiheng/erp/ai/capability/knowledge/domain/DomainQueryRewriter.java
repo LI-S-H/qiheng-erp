@@ -54,11 +54,10 @@ public final class DomainQueryRewriter {
      *
      * @param question     当前用户原始问题
      * @param recentTurns  已完成的历史轮次，不含工具消息、系统知识和压缩摘要
-     * @param knownTopics  已有标题仅保留调用兼容，不送入模型
      * @param forceSearch  智能体工具或业务强制要求搜索
      * @return 结构化判断与改写；降级时保证 needRetrieval=true 且 rewrittenQuery 为原句
      */
-    public DomainQueryDecision rewrite(String question, List<ConversationTurn> recentTurns, List<String> knownTopics,
+    public DomainQueryDecision rewrite(String question, List<ConversationTurn> recentTurns,
                                        boolean forceSearch) {
         long started = System.nanoTime();
         String normalizedQuestion = normalizeQuestion(question);
@@ -99,7 +98,7 @@ public final class DomainQueryRewriter {
             estimated = estimateQueryInput(dataJson, schemaTokens);
         }
         if (estimated > hardLimit) {
-            return fallback(normalizedQuestion, "改写输入超过 2B 模型窗口", started);
+            return fallback(normalizedQuestion, "改写输入超过 模型窗口", started);
         }
         try {
             String response = client.generate(DomainQueryPrompt.SYSTEM_PROMPT, dataJson, outputSchema(),

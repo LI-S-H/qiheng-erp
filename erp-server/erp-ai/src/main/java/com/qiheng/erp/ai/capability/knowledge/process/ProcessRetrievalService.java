@@ -34,8 +34,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * 流程知识五路召回：原文 BM25、改写 BM25、原文向量、改写向量、名称/别名精确匹配，
- * 加权 RRF 融合后结合精确命中、向量相似度和 BM25 名称/别名覆盖做相关性过滤；第一版不做独立模型评分。
+ * 流程知识通过原文和改写各查询 BM25 与向量，工具显式指定名称时额外查询名称和别名。
+ * 加权 RRF 融合后结合精确命中、向量相似度和 BM25 名称/别名覆盖做相关性过滤，再按五档综合分截取前 K 条。
  */
 public final class ProcessRetrievalService {
 
@@ -52,9 +52,17 @@ public final class ProcessRetrievalService {
     private final SearchService searchService;
     private final VectorSearchService vectorSearchService;
     private final EmbeddingService embeddingService;
+    private final ProcessRerankService reranker;
 
     public ProcessRetrievalService(AiProcessKnowledgeProperties properties, SearchService searchService,
                                    VectorSearchService vectorSearchService, EmbeddingService embeddingService) {
+        this(properties, searchService, vectorSearchService, embeddingService, new ProcessRerankService(properties));
+    }
+
+    ProcessRetrievalService(AiProcessKnowledgeProperties properties, SearchService searchService,
+                            VectorSearchService vectorSearchService, EmbeddingService embeddingService,
+                            ProcessRerankService reranker) {
+        this.reranker = reranker;
         this.properties = properties;
         this.searchService = searchService;
         this.vectorSearchService = vectorSearchService;
@@ -159,46 +167,97 @@ public final class ProcessRetrievalService {
         }
         Map<Long, Integer> visible = visibleVersions == null ? Map.of() : visibleVersions;
         List<Long> rehitIds = new ArrayList<>();
-        List<MutableCandidate> fresh = new ArrayList<>();
-        for (MutableCandidate candidate : merged.values()) {
-            Integer shownVersion = visible.get(candidate.id);
-            if (shownVersion != null && shownVersion == candidate.version) {
-                rehitIds.add(candidate.id);
-            } else {
-                fresh.add(candidate);
-            }
-        }
-        for (MutableCandidate candidate : fresh) {
+        List<MutableCandidate> ranked = new ArrayList<>(merged.values());
+        for (MutableCandidate candidate : ranked) {
             candidate.retrievalScore = RrfFusion.score(properties.fusion().k(), weights, candidate.ranksByRoute);
         }
-        fresh.sort(Comparator.comparingDouble((MutableCandidate candidate) -> candidate.retrievalScore)
+        ranked.sort(Comparator.comparingDouble((MutableCandidate candidate) -> candidate.retrievalScore)
                 .reversed()
                 .thenComparingInt(candidate -> candidate.bestRank)
                 .thenComparingLong(candidate -> candidate.id));
-        double maxBm25 = fresh.stream().mapToDouble(candidate -> candidate.bestBm25Score == null ? 0.0
+        double maxBm25 = ranked.stream().mapToDouble(candidate -> candidate.bestBm25Score == null ? 0.0
                 : candidate.bestBm25Score).max().orElse(0.0);
         String overlapQuery = hasRewrite ? rewriteQuery : rawQuery;
         List<ProcessRetrievedCandidate> passed = new ArrayList<>();
         List<ProcessRetrievalTrace.CandidateTrace> candidateTraces = new ArrayList<>();
-        for (MutableCandidate candidate : fresh) {
-            String rejected = relevanceRejection(candidate, maxBm25, overlapQuery, exactNames);
-            boolean ok = rejected == null;
+        var fusion = properties.fusion();
+        List<ProcessRerankService.Candidate> pool = new ArrayList<>();
+        for (MutableCandidate candidate : ranked) {
+            candidate.rejection = relevanceRejection(candidate, maxBm25, overlapQuery, exactNames);
+            if (candidate.rejection != null) {
+                continue;
+            }
+            if (pool.size() >= fusion.candidateLimit()) {
+                candidate.rejection = "OUTSIDE_RERANK_POOL";
+                continue;
+            }
+            pool.add(new ProcessRerankService.Candidate(candidate.id, candidate.name, candidate.knowledgeType,
+                    candidate.description));
+        }
+        Map<Long, Double> scores;
+        boolean unavailable = false;
+        try {
+            scores = reranker.score(rawQuery, hasRewrite ? rewriteQuery.strip() : "", pool, deadline);
+        } catch (RuntimeException error) {
+            unavailable = true;
+            scores = Map.of();
+            warnings.add("流程评分暂不可用，本轮未新增流程知识");
+            log.warn("流程评分失败 type={}", error.getClass().getSimpleName());
+        }
+        selectCandidates(ranked, scores, visible, rehitIds, passed);
+        for (MutableCandidate candidate : ranked) {
             candidateTraces.add(new ProcessRetrievalTrace.CandidateTrace(candidate.id, candidate.knowledgeType,
-                    candidate.name, candidate.version, candidate.provenances, candidate.retrievalScore, ok,
-                    candidate.exactHit, candidate.maxVectorScore, candidate.bestBm25Score, rejected));
-            if (ok) {
+                    candidate.name, candidate.version, candidate.provenances, candidate.retrievalScore,
+                    candidate.rejection == null, candidate.exactHit, candidate.maxVectorScore,
+                    candidate.bestBm25Score, candidate.rejection, candidate.modelScore, candidate.finalScore));
+        }
+        List<Long> passedIds = passed.stream().map(ProcessRetrievedCandidate::id).toList();
+        ProcessRetrievalTrace trace = trace(trigger, rawQuery, rewriteQuery, decision, routeTraces,
+                candidateTraces, List.copyOf(rehitIds), passedIds, warnings, retrievalMillis, started, unavailable);
+        log.info("流程检索完成 trigger={} routes={} merged={} rehit={} passed={} elapsedMs={}", trigger,
+                routeTraces.size(), merged.size(), rehitIds.size(), passedIds.size(), elapsed(started));
+        return new ProcessRetrievalResult(passed, List.copyOf(rehitIds), List.copyOf(warnings), unavailable, trace);
+    }
+
+    /** 先按综合分占位，再按当前可见版本去重。重命中不能让低分候选递补。 */
+    private void selectCandidates(List<MutableCandidate> ranked, Map<Long, Double> scores,
+                                  Map<Long, Integer> visible, List<Long> rehitIds,
+                                  List<ProcessRetrievedCandidate> passed) {
+        var fusion = properties.fusion();
+        List<MutableCandidate> qualified = new ArrayList<>();
+        for (MutableCandidate candidate : ranked) {
+            if (candidate.rejection != null) {
+                continue;
+            }
+            candidate.modelScore = scores.get(candidate.id);
+            if (candidate.modelScore == null) {
+                candidate.rejection = "RERANK_FAILED";
+                continue;
+            }
+            candidate.finalScore = fusion.retrievalWeight() * candidate.retrievalScore
+                    + (1.0 - fusion.retrievalWeight()) * candidate.modelScore;
+            if (candidate.finalScore < fusion.threshold()) {
+                candidate.rejection = "BELOW_ABSOLUTE_THRESHOLD";
+            } else {
+                qualified.add(candidate);
+            }
+        }
+        qualified.sort(Comparator.comparingDouble((MutableCandidate candidate) -> candidate.finalScore)
+                .reversed().thenComparingLong(candidate -> candidate.id));
+        int selected = 0;
+        for (MutableCandidate candidate : qualified) {
+            if (++selected > fusion.finalTopK()) {
+                candidate.rejection = "OUTSIDE_TOP_K";
+            } else if (Integer.valueOf(candidate.version).equals(visible.get(candidate.id))) {
+                candidate.rejection = "ALREADY_PRESENT";
+                rehitIds.add(candidate.id);
+            } else {
                 passed.add(new ProcessRetrievedCandidate(candidate.id, candidate.knowledgeType, candidate.name,
                         candidate.aliases, candidate.description, candidate.version, candidate.retrievalScore,
                         candidate.provenances, candidate.exactHit, candidate.maxVectorScore,
                         candidate.bestBm25Score));
             }
         }
-        List<Long> passedIds = passed.stream().map(ProcessRetrievedCandidate::id).toList();
-        ProcessRetrievalTrace trace = trace(trigger, rawQuery, rewriteQuery, decision, routeTraces,
-                candidateTraces, List.copyOf(rehitIds), passedIds, warnings, retrievalMillis, started, false);
-        log.info("流程检索完成 trigger={} routes={} merged={} rehit={} passed={} elapsedMs={}", trigger,
-                routeTraces.size(), merged.size(), rehitIds.size(), passedIds.size(), elapsed(started));
-        return new ProcessRetrievalResult(passed, List.copyOf(rehitIds), List.copyOf(warnings), false, trace);
     }
 
     private void retrievalKeywordRoutes(String rawQuery, String rewriteQuery, boolean hasRewrite,
@@ -578,6 +637,9 @@ public final class ProcessRetrievalService {
         private final List<ProcessRetrievalTrace.Provenance> provenances = new ArrayList<>();
         private int bestRank = Integer.MAX_VALUE;
         private double retrievalScore;
+        private Double modelScore;
+        private Double finalScore;
+        private String rejection;
         private boolean exactHit;
         private Double maxVectorScore;
         private Double bestBm25Score;

@@ -62,9 +62,9 @@ class DomainRetrievalModelIT {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:11434", 60000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 15000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:11434", 60000, 1024),
                 new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1),
@@ -137,29 +137,28 @@ class DomainRetrievalModelIT {
 
     @Test
     void realTwoBQueryAndRerankPromptsKeepIndependentResponsibilities() {
-        var skip = rewriter.rewrite("查昨天销售额", List.of(), List.of(), false);
+        var skip = rewriter.rewrite("查昨天销售额", List.of(), false);
         assertThat(skip.needRetrieval()).isFalse();
         assertThat(skip.rewrittenQuery()).isNull();
         assertThat(skip.degraded()).isFalse();
 
-        var explain = rewriter.rewrite("查昨天销售额并分析为什么下降", List.of(), List.of(), false);
+        var explain = rewriter.rewrite("查昨天销售额并分析为什么下降", List.of(), false);
         assertThat(explain.needRetrieval()).isTrue();
         assertThat(explain.rewrittenQuery()).isNotBlank();
         assertThat(explain.rewrittenQuery()).doesNotContain("{", "needRetrieval", "SELECT");
 
-        var supplierReturn = rewriter.rewrite("给供货商退的货怎么还占库存", List.of(), List.of(), false);
+        var supplierReturn = rewriter.rewrite("给供货商退的货怎么还占库存", List.of(), false);
         assertThat(supplierReturn.needRetrieval()).isTrue();
         assertThat(supplierReturn.rewrittenQuery()).isNotBlank();
         assertThat(supplierReturn.rewrittenQuery()).containsAnyOf("供应商", "采购", "退货");
 
-        var forced = rewriter.rewrite("查昨天销售额", List.of(), List.of(), true);
+        var forced = rewriter.rewrite("查昨天销售额", List.of(), true);
         assertThat(forced.needRetrieval()).isTrue();
         assertThat(forced.rewrittenQuery()).isNotBlank();
 
         var followUp = rewriter.rewrite("那供应商这边呢？",
                 List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
-                        "为什么仓库里这么多货一直卖不掉？", "可以从需求和采购两端检查积压。")),
-                List.of("库存积压的形成原因"), false);
+                        "为什么仓库里这么多货一直卖不掉？", "可以从需求和采购两端检查积压。")), false);
         assertThat(followUp.needRetrieval()).isTrue();
         assertThat(followUp.rewrittenQuery()).containsAnyOf("供应商", "库存", "积压");
 
@@ -176,7 +175,7 @@ class DomainRetrievalModelIT {
 
     @Test
     void realEndToEndRetrievalFindsSupplierReturnStockChunk() {
-        var decision = rewriter.rewrite("给供货商退的货怎么还占库存", List.of(), List.of(), false);
+        var decision = rewriter.rewrite("给供货商退的货怎么还占库存", List.of(), false);
         var result = retrievalService.retrieve(decision, "给供货商退的货怎么还占库存", "user_turn", Set.of(), 0, 0);
         assertThat(result.unavailable()).isFalse();
         assertThat(result.trace().routes()).hasSizeGreaterThanOrEqualTo(2);

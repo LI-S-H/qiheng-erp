@@ -92,7 +92,7 @@ public final class DomainKnowledgeService {
                 .filter(title -> title != null && !title.isBlank()).distinct().toList();
         List<ConversationTurn> history = recentTurns == null ? List.of() : recentTurns;
         int historyTurns = Math.min(history.size(), Math.max(0, properties.query().historyTurns()));
-        DomainQueryDecision decision = rewriter.rewrite(question, history, knownTopics, forceSearch);
+        DomainQueryDecision decision = rewriter.rewrite(question, history, forceSearch);
         Map<Long, DomainBlockReference> visibleRefs = new LinkedHashMap<>();
         for (DomainKnowledgeBlock block : current.values()) {
             visibleRefs.put(block.id(), new DomainBlockReference(block.documentId(), block.documentVersion(),
@@ -191,7 +191,7 @@ public final class DomainKnowledgeService {
     public DomainToolOutcome searchForToolByRefs(String query, Map<Long, DomainBlockReference> visibleRefs) {
         long started = System.nanoTime();
         List<String> warnings = new ArrayList<>();
-        DomainQueryDecision decision = rewriter.rewrite(query, List.of(), List.of(), true);
+        DomainQueryDecision decision = rewriter.rewrite(query, List.of(), true);
         DomainRetrievalResult retrieval = retrievalService.retrieveByVisibleRefs(decision, query, "tool",
                 visibleRefs, 0, 0);
         if (retrieval.unavailable()) {

@@ -159,9 +159,9 @@ class DomainV2EvaluationIT {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:11434", 60000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 15000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:11434", 60000, 1024),
                 new AiDomainKnowledgeProperties.Rerank(candidateLimit, 8500, 1024, 716, 1),
@@ -731,7 +731,6 @@ class DomainV2EvaluationIT {
         node.put("chunkPolicy", p.chunking().policy());
         node.put("queryHistoryTurns", p.query().historyTurns());
         node.put("queryHistoryTokens", p.query().historyTokens());
-        node.put("queryTopicTokens", p.query().topicTokens());
         node.put("topKPerRoute", p.retrieval().topKPerRoute());
         node.put("numCandidates", p.retrieval().numCandidates());
         node.put("retrievalTimeoutMs", p.retrieval().timeoutMs());

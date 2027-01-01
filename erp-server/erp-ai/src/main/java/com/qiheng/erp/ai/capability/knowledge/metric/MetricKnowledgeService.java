@@ -31,6 +31,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -146,7 +147,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         SchemaOutcome schemaOutcome = authorizedSchema(permissions, warnings, notices);
         if (schemaOutcome.failed()) {
             MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                    List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                    List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, 0, 0, 0, trace);
             return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
@@ -157,7 +158,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         if (revalidation.failed()) {
             notices.add("暂时无法核实会话中的指标状态，本轮未使用历史指标。");
             MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                    List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                    List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, existing.size(), 0, 0, trace);
             return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
@@ -169,7 +170,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
             warnings.add("当前用户无数据模块授权，跳过指标检索且不返回全量结果");
             notices.add("当前用户权限不支持完成这项查询，无法读取业务数据。");
             MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                    List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                    List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             logSummary(userId, conversationId, existing.size(), 0, 0, trace);
             return metricResult(existingContext, current, Set.of(), notices, true, schemaOutcome, trace);
@@ -178,7 +179,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
             notices.add("本轮指标知识准备超时，未核实可用指标口径；如需计算请说明限制或重试。");
             warnings.add("指标知识准备超时");
             MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                    List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                    List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             return metricResult(Map.of(), Map.of(), Set.of(), notices, false, schemaOutcome, trace);
         }
@@ -190,16 +191,13 @@ public final class MetricKnowledgeService implements AutoCloseable {
         routes.add(rawRoute(retrieved.raw()));
         routes.addAll(expansion.routes());
         Map<Long, MutableCandidate> merged = mergeCandidates(retrieved.raw().result(), expansion.results());
-        List<MutableCandidate> toScore = merged.values().stream()
-                .filter(candidate -> !current.containsKey(candidate.id))
-                .toList();
+        List<MutableCandidate> toScore = List.copyOf(merged.values());
         InjectionOutcome injection = scoreAndInject(question, history, scope, current, toScore, routes, deadline, warnings);
         MetricExtraction extracted = retrieved.extraction().extraction();
         boolean serviceFailure = retrieved.raw().error() != null || !retrieved.extraction().succeeded()
                 || injection.rerankError() != null
                 || expansion.routes().stream().anyMatch(MetricRetrievalTrace.RouteTrace::failed);
-        if (injection.injectedIds().isEmpty() && !serviceFailure
-                && injection.scores().stream().noneMatch(MetricRetrievalTrace.ScoredTrace::passed)) {
+        if (injection.injectedIds().isEmpty() && !serviceFailure && !injection.incompleteLoad()) {
             addNoticeIfAbsent(notices, "本轮未新增指标知识。");
         }
         if (injection.rerankError() != null || injection.incompleteLoad()) {
@@ -211,13 +209,13 @@ public final class MetricKnowledgeService implements AutoCloseable {
         addConflictWarnings(current, warnings);
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, extracted,
                 retrieved.extraction().succeeded(), retrieved.extraction().elapsedMillis(), routes,
-                candidateTraces(merged.values()), injection.scores(), properties.fusion().enabled()
-                        ? properties.fusion().threshold() : properties.rerankThreshold(),
+                candidateTraces(merged.values()), injection.scores(), properties.fusion().threshold(),
                 injection.rerankCalled(), injection.rerankSucceeded(), injection.rerankError(),
                 injection.rerankMillis(), retrieved.raw().elapsedMillis() + expansion.elapsedMillis(),
                 deadline.elapsedMillis(), injection.injectedIds(), warnings);
         logSummary(userId, conversationId, existing.size(), merged.size(), injection.injectedIds().size(), trace);
-        return metricResult(existingContext, current, Set.copyOf(injection.injectedIds()),
+        // 预算准入遍历新增 ID，必须保留综合分排序。
+        return metricResult(existingContext, current, new LinkedHashSet<>(injection.injectedIds()),
                 Set.copyOf(injection.invalidIds()), notices, true, schemaOutcome, trace);
     }
 
@@ -277,55 +275,30 @@ public final class MetricKnowledgeService implements AutoCloseable {
         routes.add(rawRoute(retrieved.raw()));
         routes.addAll(expansion.routes());
         Map<Long, MutableCandidate> merged = mergeCandidates(retrieved.raw().result(), expansion.results());
-        List<MutableCandidate> toScore = new ArrayList<>();
+        List<MutableCandidate> toScore = List.copyOf(merged.values());
         List<Long> rehitIds = new ArrayList<>();
-        for (MutableCandidate candidate : merged.values()) {
-            Integer shownVersion = visible.get(candidate.id);
-            if (shownVersion != null && Objects.equals(shownVersion, candidate.version)) {
-                rehitIds.add(candidate.id);
-            } else {
-                toScore.add(candidate);
-            }
-        }
-        if (routeWeights(routes).values().stream().mapToDouble(Double::doubleValue).sum() <= 0) {
+        Map<String, Double> weights = routeWeights(routes);
+        if (weights.values().stream().mapToDouble(Double::doubleValue).sum() <= 0) {
             warnings.add("指标检索服务暂不可用，未能搜索指标");
             return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
-                    merged, List.of(), rehitIds, warnings, deadline, started), "指标检索服务暂不可用");
+                    merged, List.of(), List.of(), warnings, deadline, null, 0), "指标检索服务暂不可用");
         }
         List<MetricRetrievalTrace.ScoredTrace> scored = new ArrayList<>();
         List<ScoredCandidate> passed = new ArrayList<>();
+        RerankOutcome rerank = null;
+        long rerankMillis = 0;
         if (!toScore.isEmpty()) {
-            RerankOutcome rerank = rerankAll(normalized, "", toScore, deadline);
+            long rerankStart = System.nanoTime();
+            rerank = rerankAll(normalized, "", toScore, deadline);
+            rerankMillis = elapsed(rerankStart);
             if (rerank.error != null) {
                 warnings.add("指标重排失败：" + rerank.error);
                 return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
-                        merged, List.of(), rehitIds, warnings, deadline, started), "指标重排服务暂不可用");
+                        merged, scored, List.of(), warnings, deadline, rerank, rerankMillis), "指标重排服务暂不可用");
             }
-            Map<String, Double> weights = routeWeights(routes);
-            for (MutableCandidate candidate : toScore) {
-                Double score = rerank.scores.get(candidate.id);
-                Double retrievalScore = null;
-                Double finalScore = score;
-                if (score != null && properties.fusion().enabled()) {
-                    var config = properties.fusion();
-                    Map<String, Integer> ranks = new LinkedHashMap<>();
-                    for (var provenance : candidate.provenances) {
-                        int rank = EXACT_NAME.equals(provenance.source()) ? 1 : provenance.rank();
-                        ranks.merge(provenance.source(), rank, Math::min);
-                    }
-                    retrievalScore = RrfFusion.score(config.k(), weights, ranks);
-                    finalScore = config.retrievalWeight() * retrievalScore + (1 - config.retrievalWeight()) * score;
-                }
-                double threshold = properties.fusion().enabled() ? properties.fusion().threshold()
-                        : properties.rerankThreshold();
-                boolean pass = finalScore != null && finalScore >= threshold;
-                scored.add(new MetricRetrievalTrace.ScoredTrace(candidate.id, score == null ? 0.0 : score, pass,
-                        retrievalScore, finalScore));
-                if (pass) {
-                    passed.add(new ScoredCandidate(candidate, finalScore));
-                }
-            }
+            passed = scoreCandidates(toScore, rerank.scores, weights, scored);
         }
+        passed = topCandidates(passed);
         List<MetricDefinition> definitions = new ArrayList<>();
         List<Long> invalidIds = new ArrayList<>();
         if (!passed.isEmpty()) {
@@ -338,7 +311,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
             } catch (RuntimeException error) {
                 warnings.add("指标回表读取失败");
                 return MetricToolOutcome.unavailable(trace(normalized, retrieved.extraction().extraction(), routes,
-                        merged, List.of(), rehitIds, warnings, deadline, started), "指标回表读取失败");
+                        merged, scored, List.of(), warnings, deadline, rerank, rerankMillis), "指标回表读取失败");
             }
             for (ScoredCandidate candidate : passed) {
                 AiMetric row = byId.get(candidate.candidate.id);
@@ -369,11 +342,11 @@ public final class MetricKnowledgeService implements AutoCloseable {
             }
         }
         MetricRetrievalTrace trace = trace(normalized, retrieved.extraction().extraction(), routes, merged, scored,
-                rehitIds, warnings, deadline, started);
+                definitions.stream().map(MetricDefinition::id).toList(), warnings, deadline, rerank, rerankMillis);
         return new MetricToolOutcome(definitions, rehitIds, invalidIds, warnings, null, trace);
     }
 
-    /** 兼容旧调用：按权限与可见版本搜索指标 ID。 */
+    /** 按权限与可见版本搜索指标 ID。 */
     private MetricToolOutcome searchToolById(long id, DataScope scope, Map<Long, Integer> visible, String query,
                                              List<String> warnings, long started) {
         AiMetric row;
@@ -402,17 +375,39 @@ public final class MetricKnowledgeService implements AutoCloseable {
         return new MetricToolOutcome(List.of(definition), List.of(), invalid, List.copyOf(warnings), null, trace);
     }
 
+    /** 工具与前置增强使用同一综合分。仅成功路径参与归一化，截断后再按可见性去重。 */
+    private List<ScoredCandidate> scoreCandidates(List<MutableCandidate> candidates, Map<Long, Double> scores,
+                                                 Map<String, Double> weights,
+                                                 List<MetricRetrievalTrace.ScoredTrace> trace) {
+        var config = properties.fusion();
+        List<ScoredCandidate> passed = new ArrayList<>();
+        for (MutableCandidate candidate : candidates) {
+            Double score = scores.get(candidate.id);
+            if (score == null) {
+                trace.add(new MetricRetrievalTrace.ScoredTrace(candidate.id, 0.0, false, null, null));
+                continue;
+            }
+            Map<String, Integer> ranks = new LinkedHashMap<>();
+            for (var provenance : candidate.provenances) {
+                int rank = EXACT_NAME.equals(provenance.source()) ? 1 : provenance.rank();
+                ranks.merge(provenance.source(), rank, Math::min);
+            }
+            double retrievalScore = RrfFusion.score(config.k(), weights, ranks);
+            double finalScore = config.retrievalWeight() * retrievalScore + (1 - config.retrievalWeight()) * score;
+            boolean pass = finalScore >= config.threshold();
+            trace.add(new MetricRetrievalTrace.ScoredTrace(candidate.id, score, pass, retrievalScore, finalScore));
+            if (pass) {
+                passed.add(new ScoredCandidate(candidate, finalScore));
+            }
+        }
+        return passed;
+    }
+
     private Map<String, Double> routeWeights(List<MetricRetrievalTrace.RouteTrace> routes) {
         Map<String, Double> weights = new LinkedHashMap<>();
         for (MetricRetrievalTrace.RouteTrace route : routes) {
             if (!route.failed()) {
-                double weight = switch (route.source()) {
-                    case RAW_BM25 -> properties.fusion().rawWeight();
-                    case EXACT_NAME -> properties.fusion().exactWeight();
-                    case EXPANDED_KEYWORDS -> properties.fusion().expandedWeight();
-                    default -> 0;
-                };
-                weights.put(route.source(), weight);
+                weights.put(route.source(), fusionWeight(route.source(), properties.fusion()));
             }
         }
         return weights;
@@ -421,26 +416,19 @@ public final class MetricKnowledgeService implements AutoCloseable {
     private MetricRetrievalTrace trace(String question, MetricExtraction extraction,
                                        List<MetricRetrievalTrace.RouteTrace> routes,
                                        Map<Long, MutableCandidate> merged,
-                                       List<MetricRetrievalTrace.ScoredTrace> scores, List<Long> rehitIds,
-                                       List<String> warnings, MetricDeadline deadline, long started) {
-        List<Long> selected = new ArrayList<>();
-        for (MetricRetrievalTrace.ScoredTrace score : scores) {
-            if (score.passed()) {
-                selected.add(score.id());
-            }
-        }
-        if (selected.isEmpty() && !rehitIds.isEmpty()) {
-            selected.addAll(rehitIds);
-        }
+                                       List<MetricRetrievalTrace.ScoredTrace> scores, List<Long> selected,
+                                       List<String> warnings, MetricDeadline deadline, RerankOutcome rerank,
+                                       long rerankMillis) {
+        boolean called = rerank != null && rerank.called();
         return new MetricRetrievalTrace(question, extraction, extraction != null, 0, routes,
-                candidateTraces(merged.values()), scores, properties.fusion().enabled()
-                        ? properties.fusion().threshold() : properties.rerankThreshold(),
-                false, false, null, 0, 0, deadline.elapsedMillis(), selected, warnings);
+                candidateTraces(merged.values()), scores, properties.fusion().threshold(),
+                called, called && rerank.error() == null, rerank == null ? null : rerank.error(),
+                rerankMillis, 0, deadline.elapsedMillis(), selected, warnings);
     }
 
     private MetricRetrievalTrace emptyTrace(String question, List<String> warnings, long elapsed) {
         return new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0, List.of(), List.of(), List.of(),
-                properties.fusion().enabled() ? properties.fusion().threshold() : properties.rerankThreshold(),
+                properties.fusion().threshold(),
                 false, false, null, 0, 0, elapsed, List.of(), warnings);
     }
 
@@ -502,7 +490,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         SchemaOutcome schemaOutcome = authorizedSchema(permissions, warnings, notices);
         if (schemaOutcome.failed()) {
             MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
-                    List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                    List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                     0, 0, deadline.elapsedMillis(), List.of(), warnings);
             return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
         }
@@ -518,7 +506,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         }
         addConflictWarnings(current, warnings);
         MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
-                List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
         return metricResult(revalidation.failed() ? Map.of() : current, revalidation.failed() ? Map.of() : current,
                 Set.of(), notices, !revalidation.failed(), schemaOutcome, trace);
@@ -529,7 +517,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         List<String> warnings = List.of(warning);
         List<String> notices = List.of("暂时无法核实会话中的指标状态，本轮未使用历史指标。");
         MetricRetrievalTrace trace = new MetricRetrievalTrace(null, MetricExtraction.EMPTY, false, 0,
-                List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
         log.warn("指标会话状态复核超时 timeoutMs={} elapsedMs={}", properties.prepareTimeoutMs(),
                 deadline.elapsedMillis());
@@ -541,7 +529,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         List<String> warnings = List.of(warning);
         List<String> notices = List.of("本轮指标知识准备超时，未核实可用指标口径；如需计算请说明限制或重试。");
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
         log.warn("指标知识准备超时 timeoutMs={} elapsedMs={}", properties.prepareTimeoutMs(),
                 deadline.elapsedMillis());
@@ -552,7 +540,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
         List<String> warnings = List.of(warning);
         List<String> notices = List.of("本轮指标知识准备异常，未使用未核验指标；如需计算请说明限制或重试。");
         MetricRetrievalTrace trace = new MetricRetrievalTrace(question, MetricExtraction.EMPTY, false, 0,
-                List.of(), List.of(), List.of(), properties.rerankThreshold(), false, false, null,
+                List.of(), List.of(), List.of(), properties.fusion().threshold(), false, false, null,
                 0, 0, deadline.elapsedMillis(), List.of(), warnings);
         return metricResult(Map.of(), Map.of(), Set.of(), notices, false, null, trace);
     }
@@ -741,8 +729,8 @@ public final class MetricKnowledgeService implements AutoCloseable {
         if (toScore.isEmpty()) {
             return new InjectionOutcome(List.of(), false, false, null, 0, List.of());
         }
-        if (properties.fusion().enabled() && routes.stream()
-                .mapToDouble(route -> fusionWeight(route.source(), properties.fusion())).sum() <= 0) {
+        Map<String, Double> weights = routeWeights(routes);
+        if (weights.values().stream().mapToDouble(Double::doubleValue).sum() <= 0) {
             String reason = "当前参与检索路径的融合权重总和为零";
             warnings.add(reason);
             return new InjectionOutcome(List.of(), false, false, reason, 0, List.of());
@@ -760,34 +748,9 @@ public final class MetricKnowledgeService implements AutoCloseable {
             return new InjectionOutcome(List.of(), rerank.called, false, rerank.error, rerankMillis, List.of());
         }
         List<MetricRetrievalTrace.ScoredTrace> scored = new ArrayList<>();
-        List<ScoredCandidate> passed = new ArrayList<>();
-        for (MutableCandidate candidate : toScore) {
-            Double score = rerank.scores.get(candidate.id);
-            Double retrievalScore = null;
-            Double finalScore = score;
-            if (score != null && properties.fusion().enabled()) {
-                var config = properties.fusion();
-                Map<String, Double> weights = new LinkedHashMap<>();
-                for (var route : routes) {
-                    weights.put(route.source(), fusionWeight(route.source(), config));
-                }
-                Map<String, Integer> ranks = new LinkedHashMap<>();
-                for (var provenance : candidate.provenances) {
-                    int rank = EXACT_NAME.equals(provenance.source()) ? 1 : provenance.rank();
-                    ranks.merge(provenance.source(), rank, Math::min);
-                }
-                retrievalScore = RrfFusion.score(config.k(), weights, ranks);
-                finalScore = config.retrievalWeight() * retrievalScore + (1 - config.retrievalWeight()) * score;
-            }
-            double threshold = properties.fusion().enabled() ? properties.fusion().threshold()
-                    : properties.rerankThreshold();
-            boolean pass = finalScore != null && finalScore >= threshold;
-            scored.add(new MetricRetrievalTrace.ScoredTrace(candidate.id, score == null ? 0.0 : score,
-                    pass, retrievalScore, finalScore));
-            if (pass) {
-                passed.add(new ScoredCandidate(candidate, finalScore));
-            }
-        }
+        List<ScoredCandidate> passed = scoreCandidates(toScore, rerank.scores, weights, scored);
+        passed = topCandidates(passed).stream()
+                .filter(item -> !current.containsKey(item.candidate.id)).toList();
         LoadOutcome load = loadAndMerge(passed, current, scope, deadline, warnings);
         List<Long> injected = load.injectedIds();
         if (!passed.isEmpty() && injected.isEmpty()) {
@@ -795,6 +758,13 @@ public final class MetricKnowledgeService implements AutoCloseable {
         }
         return new InjectionOutcome(scored, true, true, null, rerankMillis, injected, load.incomplete(),
                 load.invalidIds());
+    }
+
+    /** 已出现的指标占用排名，避免低分候选在后续轮次不断递补。 */
+    private List<ScoredCandidate> topCandidates(List<ScoredCandidate> candidates) {
+        return candidates.stream().sorted(Comparator.comparingDouble(ScoredCandidate::score).reversed()
+                        .thenComparingLong(item -> item.candidate.id))
+                .limit(properties.fusion().finalTopK()).toList();
     }
 
     private double fusionWeight(String source, AiMetricProperties.Fusion config) {
@@ -1001,9 +971,7 @@ public final class MetricKnowledgeService implements AutoCloseable {
                 try {
                     RerankRequest request = new RerankRequest(query, docs, null);
                     called = true;
-                    RerankResult attemptResult = rerankService.supportsDeadline()
-                            ? rerankService.rerank(request, remaining)
-                            : rerankService.rerank(request);
+                    RerankResult attemptResult = rerankService.rerank(request, remaining);
                     validateRerank(attemptResult, batch);
                     result = attemptResult;
                     break;

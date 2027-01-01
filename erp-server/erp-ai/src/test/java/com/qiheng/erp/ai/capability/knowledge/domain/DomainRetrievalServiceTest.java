@@ -39,7 +39,7 @@ class DomainRetrievalServiceTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:11434", 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
                 fusion,
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
@@ -112,7 +112,7 @@ class DomainRetrievalServiceTest {
 
     @Test
     void fourRoutesMergeRrfDedupeRehitAndThresholdExample() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60));
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5));
         SearchService search = mock(SearchService.class);
         VectorSearchService vectors = mock(VectorSearchService.class);
         DomainRerankService rerank = mock(DomainRerankService.class);
@@ -130,7 +130,7 @@ class DomainRetrievalServiceTest {
                 result(6, 403L, d403, 301L, d301, 501L, d501),
                 result(7, 701L, d701, 403L, d403));
         when(rerank.score(anyString(), any(), anyList(), any(Duration.class))).thenReturn(
-                new DomainRerankResult(Map.of(403L, 0.9, 601L, 0.8, 701L, 0.25), List.of(), List.of(),
+                new DomainRerankResult(Map.of(301L, 1.0, 401L, 1.0, 501L, 1.0, 403L, 0.9, 601L, 0.8, 701L, 0.25), List.of(), List.of(),
                         List.of(), false, false, "qwen3.5:2b-erp-10k", 10));
         var service = new DomainRetrievalService(properties, search, vectors, embeddings(embedded), rerank);
         DomainQueryDecision decision = DomainQueryDecision.retrieve("改写后的库存积压查询", false, null,
@@ -141,11 +141,11 @@ class DomainRetrievalServiceTest {
         assertThat(outcome.rehitIds()).containsExactlyInAnyOrder(301L, 401L, 501L);
         assertThat(outcome.trace().routes()).hasSize(4);
         assertThat(embedded).containsExactly("仓库为什么积压", "改写后的库存积压查询");
-        assertThat(outcome.trace().candidates()).hasSize(3);
+        assertThat(outcome.trace().candidates()).hasSize(6);
         assertThat(outcome.trace().candidates().get(0).id()).isEqualTo(403L);
         assertThat(outcome.trace().candidates().get(0).retrievalScore()).isCloseTo(0.5571428571428572,
                 org.assertj.core.data.Offset.offset(1e-9));
-        assertThat(outcome.trace().scores()).hasSize(3);
+        assertThat(outcome.trace().scores()).hasSize(6);
         var passed403 = outcome.trace().scores().stream().filter(score -> score.id() == 403L).findFirst()
                 .orElseThrow();
         assertThat(passed403.modelScore()).isEqualTo(0.9);
@@ -162,7 +162,7 @@ class DomainRetrievalServiceTest {
 
     @Test
     void identicalQueryUsesRawTwoRoutesAndFailedRouteIsExcludedFromDenominator() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60));
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5));
         SearchService search = mock(SearchService.class);
         VectorSearchService vectors = mock(VectorSearchService.class);
         DomainRerankService rerank = mock(DomainRerankService.class);
@@ -192,7 +192,7 @@ class DomainRetrievalServiceTest {
 
     @Test
     void allRoutesFailedAndRerankAllFailedAndMissingScoreAreDistinctDegradations() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60));
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5));
         SearchService search = mock(SearchService.class);
         VectorSearchService vectors = mock(VectorSearchService.class);
         DomainRerankService rerank = mock(DomainRerankService.class);
@@ -261,7 +261,7 @@ class DomainRetrievalServiceTest {
 
     @Test
     void tieBreakUsesRawBestRankThenChunkIdAndNoRetrievalSkipsAllRoutes() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.3, 0.3, 0.0, 0.0, 0.4, 0.60));
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.3, 0.3, 0.0, 0.0, 0.4, 0.60, 5));
         SearchService search = mock(SearchService.class);
         VectorSearchService vectors = mock(VectorSearchService.class);
         DomainRerankService rerank = mock(DomainRerankService.class);

@@ -61,7 +61,7 @@ class MainAgentServiceProcessTest {
                 0, decision.processNames(), List.of(), List.of(), List.of(), List.of(),
                 List.copyOf(added), List.of(), 2, 3, false);
         var trace = new ProcessTurnTrace("user_turn", decision, retrieval, List.copyOf(added), List.of(), List.of(),
-                List.of(), 5);
+                List.of(), 5, ProcessTurnTrace.StageTiming.EMPTY);
         return new ProcessTurnResult(existing, context, added, Set.of(), List.of(), true, 10000, 2000, trace);
     }
 

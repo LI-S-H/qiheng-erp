@@ -46,7 +46,7 @@ class DomainV2RetrievalAndRewriteTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:11434", 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000), fusion,
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:11434", 5000, 1024),
@@ -61,9 +61,9 @@ class DomainV2RetrievalAndRewriteTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:" + port, 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, historyTokens, 100000),
+                new AiDomainKnowledgeProperties.Query(2, historyTokens),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:" + port, 150, 512),
                 new AiDomainKnowledgeProperties.Rerank(15, inputBudget, 1024, 716, 1),
@@ -129,8 +129,8 @@ class DomainV2RetrievalAndRewriteTest {
     }
 
     @Test
-    void s04FourRoutesDuplicateHitsOnlyNewYEntersRerankOnce() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60));
+    void s04VisibleParentAndChunkOccupyTopTwoWithoutBackfill() {
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 2));
         SearchService search = mock(SearchService.class);
         VectorSearchService vectors = mock(VectorSearchService.class);
         DomainRerankService rerank = mock(DomainRerankService.class);
@@ -146,17 +146,18 @@ class DomainV2RetrievalAndRewriteTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<DomainRerankCandidate>> captured = ArgumentCaptor.forClass(List.class);
         when(rerank.score(anyString(), any(), captured.capture(), any(Duration.class))).thenReturn(
-                new DomainRerankResult(Map.of(601L, 0.95), List.of(), List.of(), List.of(), false, false,
+                new DomainRerankResult(Map.of(301L, 1.0, 501L, 1.0, 601L, 0.95), List.of(), List.of(), List.of(), false, false,
                         "qwen3.5:2b-erp-10k", 10));
         var service = new DomainRetrievalService(properties, search, vectors, embeddings(), rerank);
         DomainQueryDecision decision = DomainQueryDecision.retrieve("改写查询", false, null,
                 "qwen3.5:2b-erp-10k", 5);
         // 已展示完整父块 P=201 和独立块 X=501；子块 301 经父块判定为重命中。
         var outcome = service.retrieve(decision, "原始问题", "user_turn", Set.of(201L, 501L), 1, 2);
+        assertThat(outcome.passedIds()).isEmpty();
         assertThat(outcome.rehitIds()).containsExactlyInAnyOrder(301L, 501L);
-        assertThat(captured.getValue()).extracting(DomainRerankCandidate::id).containsExactly(601L);
+        assertThat(captured.getValue()).extracting(DomainRerankCandidate::id).containsExactly(301L, 501L, 601L);
         assertThat(outcome.trace().candidates()).extracting(DomainRetrievalTrace.CandidateTrace::id)
-                .containsExactly(601L);
+                .containsExactly(301L, 501L, 601L);
         assertThat(outcome.trace().candidates()).extracting(DomainRetrievalTrace.CandidateTrace::id)
                 .doesNotHaveDuplicates();
     }
@@ -178,7 +179,7 @@ class DomainV2RetrievalAndRewriteTest {
         try {
             int port = server.getAddress().getPort();
             var rewriter = new DomainQueryRewriter(rewriterProperties(port, 100, 100000), MAPPER);
-            var timeoutDecision = rewriter.rewrite("原问题内容", List.of(), List.of(), false);
+            var timeoutDecision = rewriter.rewrite("原问题内容", List.of(), false);
             assertThat(timeoutDecision.needRetrieval()).isTrue();
             assertThat(timeoutDecision.rewrittenQuery()).isEqualTo("原问题内容");
             assertThat(timeoutDecision.degraded()).isTrue();
@@ -193,8 +194,7 @@ class DomainV2RetrievalAndRewriteTest {
                     List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
                                     "旧".repeat(2500), "答".repeat(2500)),
                             new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
-                                    "旧二".repeat(1250), "答二".repeat(1250))),
-                    List.of(), false);
+                                    "旧二".repeat(1250), "答二".repeat(1250))), false);
             assertThat(oneTurnLeft.degraded()).isFalse();
             JsonNode first = MAPPER.readTree(requests.get(1).get("prompt").asText());
             assertThat(first.get("history")).hasSize(1);
@@ -202,8 +202,7 @@ class DomainV2RetrievalAndRewriteTest {
                     List.of(new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
                                     "旧".repeat(4000), "答".repeat(4000)),
                             new com.qiheng.erp.ai.capability.knowledge.common.model.ConversationTurn(
-                                    "旧二".repeat(2000), "答二".repeat(2000))),
-                    List.of(), false);
+                                    "旧二".repeat(2000), "答二".repeat(2000))), false);
             assertThat(zeroTurnsLeft.degraded()).isFalse();
             JsonNode second = MAPPER.readTree(requests.get(2).get("prompt").asText());
             assertThat(second.get("history")).isEmpty();
@@ -214,7 +213,7 @@ class DomainV2RetrievalAndRewriteTest {
 
     @Test
     void s11ThresholdExactBoundaryPassesAndBelowFails() {
-        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 1.0, 0.0, 0.0, 0.0, 0.5, 0.75));
+        var properties = properties(new AiDomainKnowledgeProperties.Fusion(5, 1.0, 0.0, 0.0, 0.0, 0.5, 0.75, 5));
         Map<String, Object> candidate = doc(501, 1, null, "边界正文");
         for (double modelScore : new double[]{0.5, 0.4999}) {
             SearchService search = mock(SearchService.class);

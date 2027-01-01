@@ -36,10 +36,8 @@ public class MetricConfiguration {
     @Bean(name = "metricRerankService")
     public RerankService metricRerankService(AiMetricProperties properties, ObjectMapper mapper) {
         AiMetricProperties.Extractor extractor = properties.extractor();
-        boolean experimental = properties.fusion().enabled();
         return new OllamaRerankService(extractor.url(), extractor.model(), extractor.timeoutMs(),
-                experimental ? MetricRerankPrompt.EXPERIMENTAL_SYSTEM_PROMPT : MetricRerankPrompt.SYSTEM_PROMPT,
-                mapper, experimental);
+                MetricRerankPrompt.SYSTEM_PROMPT, mapper, true, extractor.context());
     }
 
     @Bean

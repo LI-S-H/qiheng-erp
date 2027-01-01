@@ -25,14 +25,13 @@ class AiDomainKnowledgePropertiesBindingTest {
             assertThat(defaults.chunking().childMaxTokens()).isEqualTo(512);
             assertThat(defaults.query().historyTurns()).isEqualTo(2);
             assertThat(defaults.query().historyTokens()).isEqualTo(1500);
-            assertThat(defaults.query().topicTokens()).isEqualTo(512);
             assertThat(defaults.retrieval().topKPerRoute()).isEqualTo(15);
             assertThat(defaults.retrieval().numCandidates()).isEqualTo(100);
             assertThat(defaults.fusion().threshold()).isEqualTo(0.60);
-            assertThat(defaults.llm().model()).isEqualTo("qwen3.5:2b-erp-10k");
-            assertThat(defaults.llm().context()).isEqualTo(10240);
+            assertThat(defaults.llm().model()).isEqualTo("qwen3:4b-instruct-2507-q4_K_M");
+            assertThat(defaults.llm().context()).isEqualTo(8192);
             assertThat(defaults.llm().think()).isFalse();
-            assertThat(defaults.rerank().inputBudget()).isEqualTo(8500);
+            assertThat(defaults.rerank().inputBudget()).isEqualTo(6452);
             assertThat(defaults.parent().coverageThreshold()).isEqualTo(0.70);
             assertThat(defaults.parent().shortParentTokens()).isEqualTo(400);
             assertThat(defaults.context().maxTokens()).isEqualTo(17000);

@@ -1,5 +1,6 @@
 package com.qiheng.erp.ai.infrastructure.config.properties;
 
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -41,7 +42,7 @@ public record AiDomainKnowledgeProperties(
         if (rerank.inputBudget() > 0 && rerank.outputReserve() > 0
                 && (long) rerank.inputBudget() + rerank.outputReserve() + Math.max(0, rerank.margin())
                 > llm.context()) {
-            throw new IllegalArgumentException("领域评分输入预算、输出预留与误差余量之和不能超过 2B 模型窗口");
+            throw new IllegalArgumentException("领域评分输入预算、输出预留与误差余量之和不能超过 模型窗口");
         }
     }
 
@@ -80,12 +81,11 @@ public record AiDomainKnowledgeProperties(
     }
 
     public record Query(@DefaultValue("2") int historyTurns,
-                        @DefaultValue("1500") int historyTokens,
-                        @DefaultValue("512") int topicTokens) {
-        static final Query DEFAULTS = new Query(2, 1500, 512);
+                        @DefaultValue("1500") int historyTokens) {
+        static final Query DEFAULTS = new Query(2, 1500);
 
         public Query {
-            if (historyTurns < 0 || historyTurns > 10 || historyTokens < 1 || topicTokens < 1) {
+            if (historyTurns < 0 || historyTurns > 10 || historyTokens < 1) {
                 throw new IllegalArgumentException("无效的领域查询历史预算配置");
             }
         }
@@ -108,11 +108,16 @@ public record AiDomainKnowledgeProperties(
                          @DefaultValue("0.3") double rawVector,
                          @DefaultValue("0.2") double rewriteBm25,
                          @DefaultValue("0.3") double rewriteVector,
-                         @DefaultValue("0.4") double retrievalWeight,
-                         @DefaultValue("0.60") double threshold) {
-        static final Fusion DEFAULTS = new Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60);
+                         @DefaultValue("0.6") double retrievalWeight,
+                         @DefaultValue("0.60") double threshold,
+                         @DefaultValue("5") int finalTopK) {
+        static final Fusion DEFAULTS = new Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.6, 0.60, 5);
 
+        @ConstructorBinding
         public Fusion {
+            if (finalTopK < 1 || finalTopK > 100) {
+                throw new IllegalArgumentException("无效的最终候选筛选配置");
+            }
             if (k < 1 || !Double.isFinite(rawBm25) || !Double.isFinite(rawVector)
                     || !Double.isFinite(rewriteBm25) || !Double.isFinite(rewriteVector)
                     || rawBm25 < 0 || rawVector < 0 || rewriteBm25 < 0 || rewriteVector < 0
@@ -124,33 +129,33 @@ public record AiDomainKnowledgeProperties(
         }
     }
 
-    public record Llm(@DefaultValue("qwen3.5:2b-erp-10k") String model,
-                      @DefaultValue("10240") int context,
+    public record Llm(@DefaultValue("qwen3:4b-instruct-2507-q4_K_M") String model,
+                      @DefaultValue("8192") int context,
                       @DefaultValue("false") boolean think,
                       @DefaultValue("0") double temperature,
                       @DefaultValue("http://127.0.0.1:11434") String url,
                       @DefaultValue("30000") int timeoutMs,
                       @DefaultValue("1024") int numPredict) {
-        static final Llm DEFAULTS = new Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
+        static final Llm DEFAULTS = new Llm("qwen3:4b-instruct-2507-q4_K_M", 8192, false, 0,
                 "http://127.0.0.1:11434", 30000, 1024);
 
         public Llm {
             if (model == null || model.isBlank() || context < 1024 || timeoutMs < 1 || numPredict < 1
                     || !Double.isFinite(temperature) || temperature < 0) {
-                throw new IllegalArgumentException("无效的领域 2B 模型配置");
+                throw new IllegalArgumentException("无效的领域模型配置");
             }
             if (url == null || url.isBlank()) {
-                throw new IllegalArgumentException("领域 2B 模型地址不能为空");
+                throw new IllegalArgumentException("领域模型地址不能为空");
             }
         }
     }
 
     public record Rerank(@DefaultValue("15") int candidateLimit,
-                         @DefaultValue("8500") int inputBudget,
+                         @DefaultValue("6452") int inputBudget,
                          @DefaultValue("1024") int outputReserve,
                          @DefaultValue("716") int margin,
                          @DefaultValue("1") int retry) {
-        static final Rerank DEFAULTS = new Rerank(15, 8500, 1024, 716, 1);
+        static final Rerank DEFAULTS = new Rerank(15, 6452, 1024, 716, 1);
 
         public Rerank {
             if (candidateLimit < 1 || inputBudget < 1 || outputReserve < 1 || margin < 0 || retry < 0 || retry > 1) {

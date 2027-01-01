@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 
-/** 流程 2B 结构化输出严格解析，禁止尾随文字、重复键和非对象顶层。 */
+/** 流程结构化输出严格解析，禁止尾随文字、重复键和非对象顶层。 */
 final class ProcessJsonSupport {
 
     private ProcessJsonSupport() {

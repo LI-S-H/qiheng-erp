@@ -29,12 +29,11 @@ class MetricEvaluationV14ReadOnlyIT {
     void recordsRealRoutesAndScoring() throws Exception {
         var mapper = new ObjectMapper();
         var support = new MetricIntegrationSupport("ai_metric", "http://127.0.0.1:9200");
-        var properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.70, 2, 20, 12000, 30, 3, true, 256, 5000,
-                new AiMetricProperties.Extractor("http://127.0.0.1:11434", "qwen3.5:2b", 15000, 4, 32),
-                new AiMetricProperties.Fusion(true, 5, 0.5, 0.3, 0.2,
+        var properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:11434", "qwen3.5:2b", 15000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2,
                         Double.parseDouble(System.getenv().getOrDefault("ERP_METRIC_V14_RETRIEVAL_WEIGHT", "0.6")),
-                        Double.parseDouble(System.getenv().getOrDefault("ERP_METRIC_V14_FUSION_THRESHOLD", "0.5"))),
+                        Double.parseDouble(System.getenv().getOrDefault("ERP_METRIC_V14_FUSION_THRESHOLD", "0.5")), 6),
                 Boolean.parseBoolean(System.getenv().getOrDefault("ERP_METRIC_V14_TABLE_ONLY", "false")));
         try {
             var snapshot = fullSchema(support);
@@ -60,7 +59,7 @@ class MetricEvaluationV14ReadOnlyIT {
             };
             var extractor = new OllamaMetricExtractor(properties, mapper);
             var scorer = new OllamaRerankService("http://127.0.0.1:11434", "qwen3.5:2b", 5000,
-                    MetricRerankPrompt.EXPERIMENTAL_SYSTEM_PROMPT, mapper, true);
+                    MetricRerankPrompt.SYSTEM_PROMPT, mapper, true, 8192);
             extractor.extract("你好", "", List.of("库存金额"), Duration.ofSeconds(60));
             try (var service = new MetricKnowledgeService(properties, support.search, scorer,
                     support.mapper, extractor, schema, mapper)) {

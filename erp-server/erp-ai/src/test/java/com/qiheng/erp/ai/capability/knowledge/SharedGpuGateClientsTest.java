@@ -40,9 +40,10 @@ class SharedGpuGateClientsTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private AiMetricProperties metricProperties(int port, int timeoutMs) {
-        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 0.7, 2, 20, 12000,
-                30, 3, true,
-                new AiMetricProperties.Extractor("http://127.0.0.1:" + port, "qwen3.5:2b", timeoutMs, 4, 32));
+        return new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000,
+                30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor("http://127.0.0.1:" + port, "qwen3.5:2b", timeoutMs, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
     }
 
     private AiProcessKnowledgeProperties processProperties(int port, int timeoutMs) {
@@ -58,9 +59,9 @@ class SharedGpuGateClientsTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:" + port, 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:" + port, timeoutMs, 512),
                 new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1),
@@ -111,8 +112,7 @@ class SharedGpuGateClientsTest {
                 started = System.nanoTime();
                 var domainDecision = callOnWorker(() ->
                         new DomainQueryRewriter(domainProperties(port, 120), MAPPER)
-                                .rewrite("库存积压原因是什么", List.of(new ConversationTurn("问", "答")),
-                                        List.of(), false));
+                                .rewrite("库存积压原因是什么", List.of(new ConversationTurn("问", "答")), false));
                 assertThat(domainDecision.degraded()).isTrue();
                 assertThat(domainDecision.error()).contains("排队超时");
                 assertThat(elapsedMillis(started)).isLessThan(1500);
@@ -138,7 +138,7 @@ class SharedGpuGateClientsTest {
             var request = RerankRequest.builder().query("库存情况")
                     .candidate(new RerankCandidate("c1", "库存周转率")).build();
             assertThatThrownBy(() -> callOnWorker(() ->
-                    new OllamaRerankService("http://127.0.0.1:1", "qwen3.5:2b", 120, "评分指令", MAPPER)
+                    new OllamaRerankService("http://127.0.0.1:1", "qwen3.5:2b", 120, "评分指令", MAPPER, false, 8192)
                             .rerank(request)))
                     .hasRootCauseInstanceOf(RerankException.class)
                     .hasRootCauseMessage("重排服务排队超时");
@@ -151,8 +151,7 @@ class SharedGpuGateClientsTest {
     void sameThreadNestedCallReusesSharedPermitWithoutDeadlock() throws Exception {
         int before = LocalGpuConcurrency.shared().availablePermits();
         assumeTrue(before > 0);
-        String inner = "{\"needRetrieval\":true,\"processNames\":[\"采购订单\"],\"operationNames\":[\"创建采购订单\"],"
-                + "\"rewrittenQuery\":\"创建采购订单\"}";
+        String inner = "{\"needRetrieval\":true,\"rewrittenQuery\":\"创建采购订单\"}";
         try (ServerHolder server = new ServerHolder(server(200,
                 MAPPER.writeValueAsString(java.util.Map.of("response", inner))));
              LocalGpuConcurrency.Lease lease = LocalGpuConcurrency.shared().acquire(1000)) {
@@ -182,7 +181,7 @@ class SharedGpuGateClientsTest {
             assertThat(LocalGpuConcurrency.shared().availablePermits()).isEqualTo(before);
 
             var domainDecision = new DomainQueryRewriter(domainProperties(port, 1500), MAPPER)
-                    .rewrite("库存积压原因是什么", List.of(new ConversationTurn("问", "答")), List.of(), false);
+                    .rewrite("库存积压原因是什么", List.of(new ConversationTurn("问", "答")), false);
             assertThat(domainDecision.degraded()).isTrue();
             assertThat(LocalGpuConcurrency.shared().availablePermits()).isEqualTo(before);
         }

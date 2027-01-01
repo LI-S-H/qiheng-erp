@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class OllamaEmbeddingModel implements EmbeddingModel {
 
-    /** 统一本地 GPU 并发闸门，与 2B 生成/评分共用许可。 */
+    /** 统一本地 GPU 并发闸门，与本地生成和评分共用许可。 */
     private static final LocalGpuConcurrency GPU_GATE = LocalGpuConcurrency.shared();
 
     private final String url;

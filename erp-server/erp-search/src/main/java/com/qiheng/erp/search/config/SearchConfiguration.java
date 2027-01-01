@@ -28,7 +28,7 @@ import java.util.List;
  * 公共检索模块装配；连接参数全部来自配置，不连接数据库或读取业务表。
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({SearchProperties.class, RerankProperties.class})
+@EnableConfigurationProperties(SearchProperties.class)
 public class SearchConfiguration {
 
     /** 创建低层 Rest5Client；认证口令只从配置读取，不写日志。 */

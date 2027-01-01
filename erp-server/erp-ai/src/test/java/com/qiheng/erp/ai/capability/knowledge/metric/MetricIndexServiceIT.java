@@ -47,8 +47,9 @@ class MetricIndexServiceIT {
                 "集成测试用途删除", "数量丁", "[]", "[]", "件", "warehouse", 1, 1, 1);
         support.insertMetric(9005, "集成测试待删除指标", "[]", "[\"待删测试词\"]",
                 "集成测试用途待删", "数量戊", "[]", "[]", "件", "warehouse", 1, 1, 0);
-        properties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, 0.7, 2, 20, 12000,
-                30, 3, true, null);
+        properties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, 2, 20, 12000,
+                30, 3, true, 256, 5000, null,
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
         service = new MetricIndexService(support.mapper, support.indices, support.documents, properties);
     }
 

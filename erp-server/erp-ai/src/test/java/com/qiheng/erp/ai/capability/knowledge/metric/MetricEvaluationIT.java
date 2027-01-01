@@ -43,11 +43,11 @@ class MetricEvaluationIT {
         MetricKnowledgeService service = null;
         try {
             support.deleteTestRows();
-            AiMetricProperties properties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f,
-                    THRESHOLD, 2, 20, 12000, 30, 3, true,
+            AiMetricProperties properties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
                     new AiMetricProperties.Extractor(
                             System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_URL", "http://127.0.0.1:11434"),
-                            "qwen3.5:2b", 15000, 4, 32));
+                            "qwen3.5:2b", 15000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, THRESHOLD, 4), false);
             MetricIndexService indexService = new MetricIndexService(support.mapper, support.indices,
                     support.documents, properties);
             MetricSyncReport rebuild = indexService.rebuildAll();
@@ -55,7 +55,7 @@ class MetricEvaluationIT {
             var rerank = new OllamaRerankService(
                     System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_URL", "http://127.0.0.1:11434"),
                     System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_MODEL", "qwen3.5:2b"),
-                    5000, MetricRerankPrompt.SYSTEM_PROMPT, support.objectMapper);
+                    5000, MetricRerankPrompt.SYSTEM_PROMPT, support.objectMapper, false, 8192);
             service = new MetricKnowledgeService(properties, support.search, rerank, support.mapper,
                     new OllamaMetricExtractor(properties, support.objectMapper),
                     permissions -> {
@@ -66,11 +66,11 @@ class MetricEvaluationIT {
                         }
                     }, support.objectMapper);
             // 预热本地模型，避免首次冷加载占用评测请求的 5 秒预算；冷启动降级单独由控制器/单测覆盖。
-            AiMetricProperties warmProperties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f,
-                    THRESHOLD, 2, 20, 12000, 30, 3, true, 256, 60000,
+            AiMetricProperties warmProperties = new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 60000,
                     new AiMetricProperties.Extractor(
                             System.getenv().getOrDefault("ERP_AI_METRIC_OLLAMA_URL", "http://127.0.0.1:11434"),
-                            "qwen3.5:2b", 60000, 4, 32));
+                            "qwen3.5:2b", 60000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, THRESHOLD, 4), false);
             new OllamaMetricExtractor(warmProperties, support.objectMapper)
                     .extract("你好", "", List.of("库存金额"), Duration.ofSeconds(60));
 

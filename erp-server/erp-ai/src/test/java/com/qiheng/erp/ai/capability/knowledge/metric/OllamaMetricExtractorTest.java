@@ -22,10 +22,10 @@ class OllamaMetricExtractorTest {
         String response = "{\"metrics\":[\"库存周转率\",\"库存周转率\",\" \"],\"keywords\":[\"滞销\",\"动销慢\"]}";
         HttpServer server = server(captured, response);
         try {
-            AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                    0.7, 2, 20, 12000, 30, 3, true,
+            AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
                     new AiMetricProperties.Extractor("http://127.0.0.1:" + server.getAddress().getPort(),
-                            "qwen3.5:2b", 3000, 4, 32));
+                            "qwen3.5:2b", 3000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
             OllamaMetricExtractor extractor = new OllamaMetricExtractor(properties, new ObjectMapper());
             MetricExtraction extraction = extractor.extract("哪些商品卖得慢", "用户：上次问库存", List.of("库存周转率", "库存金额"));
             assertThat(extraction.metrics()).containsExactly("库存周转率");
@@ -53,10 +53,10 @@ class OllamaMetricExtractorTest {
             String response = invalid.get(index);
             HttpServer server = server(new String[1], response);
             try {
-                AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                        0.7, 2, 20, 12000, 30, 3, true,
+                AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
                         new AiMetricProperties.Extractor("http://127.0.0.1:" + server.getAddress().getPort(),
-                                "qwen3.5:2b", 3000, 4, 32));
+                                "qwen3.5:2b", 3000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
                 OllamaMetricExtractor extractor = new OllamaMetricExtractor(properties, new ObjectMapper());
                 if (index == invalid.size() - 1) {
                     assertThat(extractor.extract("闲聊", "", List.of()).isEmpty()).isTrue();
@@ -198,9 +198,9 @@ class OllamaMetricExtractorTest {
     }
 
     private static OllamaMetricExtractor extractor(String url) {
-        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f,
-                0.7, 2, 20, 12000, 30, 3, true,
-                new AiMetricProperties.Extractor(url, "qwen3.5:2b", 1000, 4, 32));
+        AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
+                new AiMetricProperties.Extractor(url, "qwen3.5:2b", 1000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
         return new OllamaMetricExtractor(properties, new ObjectMapper());
     }
 

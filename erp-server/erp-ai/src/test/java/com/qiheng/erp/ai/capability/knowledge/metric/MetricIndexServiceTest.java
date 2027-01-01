@@ -32,7 +32,8 @@ class MetricIndexServiceTest {
     private final SearchIndexService indices = mock(SearchIndexService.class);
     private final SearchDocumentService documents = mock(SearchDocumentService.class);
     private final AiMetricProperties properties = new AiMetricProperties(true, ALIAS, 10,
-            5f, 4f, 3f, 1f, 0.7, 2, 20, 12000, 30, 3, true, null);
+            5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000, null,
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, 0.7, 4), false);
     private final MetricIndexService service = new MetricIndexService(mapper, indices, documents, properties);
 
     @Test

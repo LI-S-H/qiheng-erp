@@ -27,7 +27,7 @@ class ProcessQueryRewriterTest {
         return new AiProcessKnowledgeProperties(true, "ai_process_knowledge",
                 new AiProcessKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:" + port, 5000),
-                new AiProcessKnowledgeProperties.Query(2, historyTokens),
+                new AiProcessKnowledgeProperties.Query(2, historyTokens, 5000),
                 null, null,
                 new AiProcessKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", context, false, 0,
                         "http://127.0.0.1:" + port, timeoutMs, 1024),
@@ -60,12 +60,11 @@ class ProcessQueryRewriterTest {
     }
 
     @Test
-    void usesExactPromptJsonDataAndOutputsNamesAndRewrite() throws Exception {
+    void usesExactPromptJsonDataAndOutputsOnlyDecisionAndRewrite() throws Exception {
         List<JsonNode> requests = new ArrayList<>();
         HttpServer server = server(exchange -> {
             requests.add(MAPPER.readTree(exchange.getRequestBody().readAllBytes()));
-            respond(exchange, "{\"needRetrieval\":true,\"processNames\":[\"采购订单\"],"
-                    + "\"operationNames\":[\"修改采购订单\"],\"rewrittenQuery\":\"修改采购订单草稿中的商品数量\"}");
+            respond(exchange, "{\"needRetrieval\":true,\"rewrittenQuery\":\"修改采购订单草稿中的商品数量\"}");
         });
         try {
             var rewriter = new ProcessQueryRewriter(properties(server.getAddress().getPort(), 1500, 10240,
@@ -74,12 +73,12 @@ class ProcessQueryRewriterTest {
                     new ConversationTurn("帮我创建一张采购订单。", "已创建采购订单草稿。")), false);
             assertThat(decision.needRetrieval()).isTrue();
             assertThat(decision.rewrittenQuery()).isEqualTo("修改采购订单草稿中的商品数量");
-            assertThat(decision.processNames()).containsExactly("采购订单");
-            assertThat(decision.operationNames()).containsExactly("修改采购订单");
+            assertThat(decision.processNames()).isEmpty();
+            assertThat(decision.operationNames()).isEmpty();
             assertThat(decision.degraded()).isFalse();
-            assertThat(ProcessQueryPrompt.SYSTEM_PROMPT).contains("不得将销售退货擅自改为采购退货", "只输出合法 JSON");
+            assertThat(ProcessQueryPrompt.SYSTEM_PROMPT).contains("保留业务方向", "仅输出 JSON");
             assertThat(ProcessQueryPrompt.snapshotSha256())
-                    .isEqualTo("9f4311557182a4b155fb40fac1f3ecb27d88ab1115d926bb13466cad8fd56a56");
+                    .isEqualTo("7ceb65af15d6086eb276502f66aea9f66b98e3e249ea589776c4e12af3be78a1");
             assertThat(requests).hasSize(1);
             JsonNode request = requests.getFirst();
             assertThat(request.get("system").asText()).isEqualTo(ProcessQueryPrompt.SYSTEM_PROMPT);
@@ -115,13 +114,13 @@ class ProcessQueryRewriterTest {
         try {
             int port = server.getAddress().getPort();
             var rewriter = new ProcessQueryRewriter(properties(port, 1500, 10240, 1500), MAPPER);
-            responses.add("{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],"
+            responses.add("{\"needRetrieval\":false,"
                     + "\"rewrittenQuery\":null}");
             var skip = rewriter.rewrite("查昨天销售额", List.of(), false);
             assertThat(skip.needRetrieval()).isFalse();
             assertThat(skip.rewrittenQuery()).isNull();
 
-            responses.add("{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],"
+            responses.add("{\"needRetrieval\":false,"
                     + "\"rewrittenQuery\":null}");
             var forced = rewriter.rewrite("查昨天销售额", List.of(), true);
             assertThat(forced.needRetrieval()).isTrue();
@@ -129,13 +128,13 @@ class ProcessQueryRewriterTest {
             assertThat(forced.degraded()).isTrue();
 
             List<String> anomalies = List.of(
-                    "{\"needRetrieval\":true,\"processNames\":[],\"operationNames\":[],\"rewrittenQuery\":null}",
-                    "{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],\"rewrittenQuery\":\"不应有\"}",
+                    "{\"needRetrieval\":true,\"rewrittenQuery\":null}",
+                    "{\"needRetrieval\":false,\"rewrittenQuery\":\"不应有\"}",
                     "{\"needRetrieval\":true,\"processNames\":[],\"operationNames\":[]}",
                     "{\"needRetrieval\":true,\"processNames\":\"采购订单\",\"operationNames\":[],\"rewrittenQuery\":\"x\"}",
-                    "{\"needRetrieval\":true,\"processNames\":[],\"operationNames\":[],\"rewrittenQuery\":\"x\",\"extra\":1}",
-                    "{\"needRetrieval\":true,\"processNames\":[],\"operationNames\":[],\"rewrittenQuery\":\"x\"} 解释",
-                    "{\"needRetrieval\":\"true\",\"processNames\":[],\"operationNames\":[],\"rewrittenQuery\":\"x\"}",
+                    "{\"needRetrieval\":true,\"rewrittenQuery\":\"x\",\"extra\":1}",
+                    "{\"needRetrieval\":true,\"rewrittenQuery\":\"x\"} 解释",
+                    "{\"needRetrieval\":\"true\",\"rewrittenQuery\":\"x\"}",
                     "HTTP500",
                     "not json");
             for (String anomaly : anomalies) {
@@ -157,7 +156,7 @@ class ProcessQueryRewriterTest {
         HttpServer server = server(exchange -> {
             calls.incrementAndGet();
             requests.add(MAPPER.readTree(exchange.getRequestBody().readAllBytes()));
-            respond(exchange, "{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],"
+            respond(exchange, "{\"needRetrieval\":false,"
                     + "\"rewrittenQuery\":null}");
         });
         try {
@@ -185,8 +184,8 @@ class ProcessQueryRewriterTest {
             // 模型窗口不足：2 轮 -> 1 轮 -> 0 轮，当前问题仍保留
             var small = new ProcessQueryRewriter(properties(port, 10000, 8192, 1500), MAPPER);
             List<ConversationTurn> longTurns = List.of(
-                    new ConversationTurn("旧一".repeat(700), "答一".repeat(700)),
-                    new ConversationTurn("旧二".repeat(700), "答二".repeat(700)));
+                    new ConversationTurn("旧一".repeat(1000), "答一".repeat(1000)),
+                    new ConversationTurn("旧二".repeat(1000), "答二".repeat(1000)));
             small.rewrite("当前问题", longTurns, false);
             String degraded = requests.get(2).get("prompt").asText();
             assertThat(degraded).contains("旧二").doesNotContain("旧一").contains("当前问题");
@@ -207,7 +206,7 @@ class ProcessQueryRewriterTest {
         AtomicInteger calls = new AtomicInteger();
         HttpServer server = server(exchange -> {
             calls.incrementAndGet();
-            respond(exchange, "{\"needRetrieval\":false,\"processNames\":[],\"operationNames\":[],"
+            respond(exchange, "{\"needRetrieval\":false,"
                     + "\"rewrittenQuery\":null}");
         });
         try {

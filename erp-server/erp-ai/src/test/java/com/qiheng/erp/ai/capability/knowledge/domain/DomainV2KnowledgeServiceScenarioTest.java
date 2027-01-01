@@ -78,9 +78,9 @@ class DomainV2KnowledgeServiceScenarioTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:11434", 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:11434", 5000, 1024),
                 new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1),
@@ -186,7 +186,7 @@ class DomainV2KnowledgeServiceScenarioTest {
         var value = needRetrieval
                 ? DomainQueryDecision.retrieve("改写问题", false, null, "m", 1)
                 : DomainQueryDecision.noRetrieval("m", 1);
-        when(fixture.rewriter.rewrite(anyString(), anyList(), anyList(), anyBoolean())).thenReturn(value);
+        when(fixture.rewriter.rewrite(anyString(), anyList(), anyBoolean())).thenReturn(value);
     }
 
     private ToolContext toolContext(DomainKnowledgeRuntime runtime) {
@@ -425,7 +425,7 @@ class DomainV2KnowledgeServiceScenarioTest {
 
         // 工具轮：真实 ReactAgent + DomainStateHook + 两个工具；失败轮 runtime 不得覆盖原 checkpoint
         decision(f, true);
-        when(f.rewriter.rewrite(anyString(), anyList(), anyList(), eq(true)))
+        when(f.rewriter.rewrite(anyString(), anyList(), eq(true)))
                 .thenReturn(DomainQueryDecision.retrieve("工具改写", false, null, "m", 1));
         when(f.retrieval.retrieveByVisibleRefs(any(), anyString(), anyString(), any(), anyInt(), anyInt()))
                 .thenReturn(retrieval(List.of(candidate(f.rows.get(503L), 0.9)), List.of()));

@@ -79,7 +79,7 @@ class DomainEvaluationIT {
                     new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                             "http://127.0.0.1:11434", 60000), null, null,
                     new AiDomainKnowledgeProperties.Retrieval(15, 100, 15000),
-                    new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                    new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                     new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                             "http://127.0.0.1:11434", 60000, 1024),
                     new AiDomainKnowledgeProperties.Rerank(15, 8500, 1024, 716, 1), null, null, null);
@@ -123,7 +123,7 @@ class DomainEvaluationIT {
             for (EvalCase evalCase : cases) {
                 var decision = rewriter.rewrite(evalCase.question(),
                         com.qiheng.erp.ai.agent.knowledge.context.KnowledgeConversationHistory.completedTurns(
-                                evalCase.history(), evalCase.question()), List.of(), evalCase.needsRetrieval());
+                                evalCase.history(), evalCase.question()), evalCase.needsRetrieval());
                 if (!evalCase.needsRetrieval()) {
                     evidence.append("| ").append(evalCase.id()).append(" | ").append(evalCase.question())
                             .append(" | 无需检索 needRetrieval=").append(decision.needRetrieval())

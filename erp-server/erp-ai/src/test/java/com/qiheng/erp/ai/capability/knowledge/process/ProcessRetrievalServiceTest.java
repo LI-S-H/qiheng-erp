@@ -27,14 +27,23 @@ class ProcessRetrievalServiceTest {
     private static final AiProcessKnowledgeProperties PROPERTIES = new AiProcessKnowledgeProperties(true,
             "ai_process_knowledge", null, null,
             new AiProcessKnowledgeProperties.Retrieval(15, 100, 5000, 5f, 4f, 2f),
-            new AiProcessKnowledgeProperties.Fusion(60, 1.0, 1.0, 0.8, 0.8, 1.5, 0.45, 0.25),
+            null,
             null, null, null);
 
     private final SearchService searchService = mock(SearchService.class);
     private final VectorSearchService vectorSearchService = mock(VectorSearchService.class);
     private final EmbeddingService embeddingService = mock(EmbeddingService.class);
+    private final ProcessRerankService reranker = mock(ProcessRerankService.class);
+    {
+        when(reranker.score(any(), any(), anyList(), any())).thenAnswer(call -> {
+            List<ProcessRerankService.Candidate> batch = call.getArgument(2);
+            Map<Long, Double> scores = new LinkedHashMap<>();
+            batch.forEach(item -> scores.put(item.id(), 1.0));
+            return scores;
+        });
+    }
     private final ProcessRetrievalService service = new ProcessRetrievalService(PROPERTIES, searchService,
-            vectorSearchService, embeddingService);
+            vectorSearchService, embeddingService, reranker);
 
     private static Map<String, Object> doc(long id, String type, String name, List<String> aliases,
                                            String description, int version) {
@@ -158,6 +167,26 @@ class ProcessRetrievalServiceTest {
                 List.of("取消采购订单"), false, null, "qwen3.5:2b-erp-10k", 1, 0);
         var outcome = service.retrieve(decision, "取消采购订单", "user_turn", Map.of(1L, 2, 2L, 2));
 
+        assertThat(outcome.trace().candidates()).extracting(c -> c.id()).contains(1L, 2L);
+        var one = new AiProcessKnowledgeProperties(true, "ai_process_knowledge", null, null,
+                PROPERTIES.retrieval(), new AiProcessKnowledgeProperties.Fusion(
+                        60, 1.0, 1.0, 0.8, 0.8, 1.5, 0.45, 0.25, 1, 0.5, 0.75, 15, 5), null, null, null);
+        var limited = new ProcessRetrievalService(one, searchService, vectorSearchService, embeddingService, reranker)
+                .retrieve(decision, "取消采购订单", "user_turn", Map.of(1L, 2));
+        assertThat(limited.passed()).isEmpty();
+        assertThat(limited.rehitIds()).containsExactly(1L);
+        when(reranker.score(any(), any(), anyList(), any())).thenReturn(Map.of(1L, 0.8, 2L, 1.0));
+        var reversed = service.retrieve(decision, "取消采购订单", "user_turn", Map.of());
+        assertThat(reversed.passed()).extracting(ProcessRetrievedCandidate::id).containsExactly(2L, 1L);
+
+        when(reranker.score(any(), any(), anyList(), any())).thenReturn(Map.of(1L, 0.05, 2L, 1.0));
+        var reranked = service.retrieve(decision, "取消采购订单", "user_turn", Map.of());
+        assertThat(reranked.passed()).extracting(ProcessRetrievedCandidate::id).containsExactly(2L);
+        assertThat(reranked.trace().candidates().getFirst().rejectedReason()).isEqualTo("BELOW_ABSOLUTE_THRESHOLD");
+        when(reranker.score(any(), any(), anyList(), any())).thenThrow(new IllegalStateException("模型超时"));
+        var failed = service.retrieve(decision, "取消采购订单", "user_turn", Map.of());
+        assertThat(failed.unavailable()).isTrue();
+        assertThat(failed.passed()).isEmpty();
         assertThat(outcome.rehitIds()).containsExactly(1L);
         assertThat(outcome.passed()).extracting(ProcessRetrievedCandidate::id).containsExactly(2L);
     }
@@ -232,6 +261,50 @@ class ProcessRetrievalServiceTest {
         assertThat(outcome.unavailable()).isFalse();
         assertThat(outcome.passed()).extracting(ProcessRetrievedCandidate::id).containsExactly(1L);
         assertThat(outcome.warnings()).anyMatch(w -> w.contains("RAW_VECTOR"));
+    }
+
+    @Test
+    void e4RejectsWeakFirstHitAndDoesNotBackfillVisibleTopThree() {
+        var hits = new ArrayList<SearchHit<Map>>();
+        for (long id = 1; id <= 5; id++) {
+            var source = doc(id, "OPERATION", "采购订单" + id, List.of(), "采购订单规则", 1);
+            hits.add(hit(id, source, (int) id, 10.0 - id));
+        }
+        var response = new SearchResult<Map>(10L, 5L, "eq", hits);
+        when(searchService.<Map>multiSearch(anyList(), any(), eq(Map.class))).thenReturn(new MultiSearchResult<>(1,
+                List.of(new MultiSearchResult.Route<>(0, response, null))));
+        when(embeddingService.embed(anyList())).thenThrow(new IllegalStateException("向量不可用"));
+        when(reranker.score(any(), any(), anyList(), any())).thenReturn(
+                Map.of(1L, 0.3, 2L, 0.8, 3L, 0.8, 4L, 0.8, 5L, 0.8));
+        var decision = ProcessQueryDecision.retrieve("采购订单", List.of(), List.of(), false, null,
+                PROPERTIES.llm().model(), 1, 0);
+        var result = service.retrieve(decision, "采购订单", "user_turn", Map.of(2L, 1));
+        // 第一名综合分为 0.65，旧配置可入选。第二名已展示，仍占据一个名额。
+        assertThat(result.trace().candidates().getFirst().rejectedReason()).isEqualTo("BELOW_ABSOLUTE_THRESHOLD");
+        assertThat(result.rehitIds()).containsExactly(2L);
+        assertThat(result.passed()).extracting(ProcessRetrievedCandidate::id).containsExactly(3L, 4L);
+        assertThat(result.trace().candidates().getLast().rejectedReason()).isEqualTo("OUTSIDE_TOP_K");
+    }
+
+    @Test
+    void includesExactlyThresholdButRejectsNextHigherCutoff() {
+        var doc = doc(1, "PROCESS", "采购订单", List.of(), "采购订单流程。", 1);
+        when(searchService.<Map>multiSearch(anyList(), any(), eq(Map.class))).thenReturn(new MultiSearchResult<>(2,
+                List.of(new MultiSearchResult.Route<>(0, result(hit(1, doc, 1, 10.0)), null))));
+        when(embeddingService.embed(anyList())).thenThrow(new IllegalStateException("向量不可用"));
+        when(reranker.score(any(), any(), anyList(), any())).thenReturn(Map.of(1L, 0.3));
+        var decision = ProcessQueryDecision.retrieve("采购订单", List.of(), List.of(), false, null,
+                PROPERTIES.llm().model(), 1, 0);
+        // 仅 BM25 成功，第一名归一化为 1。两种分数各占一半，使综合分精确落在边界。
+        for (double threshold : List.of(0.65, Math.nextUp(0.65))) {
+            var config = new AiProcessKnowledgeProperties(true, "ai_process_knowledge", null, null,
+                    PROPERTIES.retrieval(), new AiProcessKnowledgeProperties.Fusion(
+                    60, 1.0, 1.0, 0.8, 0.8, 1.5, 0.45, 0.25, 4, 0.5, threshold, 15, 5), null, null, null);
+            var result = new ProcessRetrievalService(config, searchService, vectorSearchService,
+                    embeddingService, reranker).retrieve(decision, "采购订单", "user_turn", Map.of());
+            assertThat(result.trace().candidates().getFirst().finalScore()).isEqualTo(0.65);
+            assertThat(result.passed()).hasSize(threshold == 0.65 ? 1 : 0);
+        }
     }
 
     private static float[] vector(int seed) {

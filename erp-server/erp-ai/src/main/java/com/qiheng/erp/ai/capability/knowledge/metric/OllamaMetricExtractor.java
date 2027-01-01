@@ -22,7 +22,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 本地 Ollama qwen3.5:2b 指标提取器。
+ * 本地 Ollama 指标提取器。
  *
  * <p>调用 /api/generate，stream=false、think=false、temperature=0，并用 JSON Schema
  * 限制必填 metrics、keywords 字符串数组，每项最多 4 项且拒绝额外字段。服务端再做去重、
@@ -94,6 +94,7 @@ public final class OllamaMetricExtractor {
         body.set("format", outputSchema());
         ObjectNode options = body.putObject("options");
         options.put("temperature", 0);
+        options.put("num_ctx", properties.context());
         long deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L;
         HttpResponse<String> response;
         LocalGpuConcurrency.Lease lease;

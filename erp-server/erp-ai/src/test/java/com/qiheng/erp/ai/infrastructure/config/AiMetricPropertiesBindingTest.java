@@ -22,13 +22,13 @@ class AiMetricPropertiesBindingTest {
             assertThat(defaults.contextOverflowTokens()).isEqualTo(256);
             assertThat(defaults.prepareTimeoutMs()).isEqualTo(5000);
             assertThat(defaults.extractor().url()).isEqualTo("http://127.0.0.1:11434");
-            assertThat(defaults.extractor().model()).isEqualTo("qwen3.5:2b");
+            assertThat(defaults.extractor().model()).isEqualTo("qwen3:4b-instruct-2507-q4_K_M");
         });
         runner.withPropertyValues(
                         "erp.ai.metric.context-max-tokens=8000",
                         "erp.ai.metric.context-overflow-tokens=128",
                         "erp.ai.metric.prepare-timeout-ms=4200",
-                        "erp.ai.metric.rerank-threshold=0.75",
+                        "erp.ai.metric.fusion.threshold=0.75",
                         "erp.ai.metric.extractor.url=http://127.0.0.1:11435",
                         "erp.ai.metric.extractor.model=qwen3.5:4b")
                 .run(context -> {
@@ -36,7 +36,7 @@ class AiMetricPropertiesBindingTest {
                     assertThat(properties.contextMaxTokens()).isEqualTo(8000);
                     assertThat(properties.contextOverflowTokens()).isEqualTo(128);
                     assertThat(properties.prepareTimeoutMs()).isEqualTo(4200);
-                    assertThat(properties.rerankThreshold()).isEqualTo(0.75);
+                    assertThat(properties.fusion().threshold()).isEqualTo(0.75);
                     assertThat(properties.extractor().url()).isEqualTo("http://127.0.0.1:11435");
                     assertThat(properties.extractor().model()).isEqualTo("qwen3.5:4b");
                 });
@@ -48,7 +48,7 @@ class AiMetricPropertiesBindingTest {
                 .run(context -> assertThat(context).hasFailed());
         runner.withPropertyValues("erp.ai.metric.prepare-timeout-ms=0")
                 .run(context -> assertThat(context).hasFailed());
-        runner.withPropertyValues("erp.ai.metric.rerank-threshold=1.2")
+        runner.withPropertyValues("erp.ai.metric.fusion.threshold=1.2")
                 .run(context -> assertThat(context).hasFailed());
     }
 }

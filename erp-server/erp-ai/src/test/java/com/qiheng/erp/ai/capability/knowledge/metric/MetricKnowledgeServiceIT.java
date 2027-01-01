@@ -211,7 +211,7 @@ class MetricKnowledgeServiceIT {
         // Reranker 不可用：新候选不注入，已有指标继续可用
         RerankService badRerank = new OllamaRerankService(
                 "http://127.0.0.1:1", "qwen3.5:2b", 300, MetricRerankPrompt.SYSTEM_PROMPT,
-                support.objectMapper);
+                support.objectMapper, false, 8192);
         MetricKnowledgeService noRerank = new MetricKnowledgeService(properties, support.search,
                 badRerank, support.mapper, new OllamaMetricExtractor(properties, support.objectMapper),
                 schemaProvider(), support.objectMapper);
@@ -248,8 +248,9 @@ class MetricKnowledgeServiceIT {
     }
 
     private AiMetricProperties metricProperties(String alias, double threshold, int attempts, String ollamaUrl) {
-        return new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, threshold, attempts, 20, 12000,
-                30, 3, true, new AiMetricProperties.Extractor(ollamaUrl, "qwen3.5:2b", 15000, 4, 32));
+        return new AiMetricProperties(true, alias, 10, 5f, 4f, 3f, 1f, attempts, 20, 12000,
+                30, 3, true, 256, 5000, new AiMetricProperties.Extractor(ollamaUrl, "qwen3.5:2b", 15000, 4, 32, 8192),
+                new AiMetricProperties.Fusion(5, 0.5, 0.3, 0.2, 0.0, threshold, 4), false);
     }
 
     private void saveTrace(String name, MetricRetrievalTrace trace) throws Exception {
@@ -266,7 +267,7 @@ class MetricKnowledgeServiceIT {
     /** 测试专用确定性评分器：只按测试问题选择目标 ID，不模拟真实模型质量。 */
     private static final class DeterministicRerankService implements RerankService {
         @Override
-        public RerankResult rerank(RerankRequest request) {
+        public RerankResult rerank(RerankRequest request, java.time.Duration timeout) {
             String query = request.query();
             java.util.Set<String> high = new java.util.HashSet<>();
             if (query.contains("青柠指标甲")) {

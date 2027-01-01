@@ -217,17 +217,7 @@ public final class DomainRetrievalService {
         }
         List<Long> rehitIds = new ArrayList<>();
         Map<Long, DomainBlockReference> known = knownRefs == null ? Map.of() : knownRefs;
-        List<MutableCandidate> newCandidates = new ArrayList<>();
-        for (MutableCandidate candidate : merged.values()) {
-            DomainBlockReference own = known.get(candidate.chunkId);
-            boolean ownVisible = own != null && (own.hash() == null || own.hash().equals(candidate.contentHash));
-            boolean parentVisible = candidate.parentId != null && known.containsKey(candidate.parentId);
-            if (ownVisible || parentVisible) {
-                rehitIds.add(candidate.chunkId);
-            } else {
-                newCandidates.add(candidate);
-            }
-        }
+        List<MutableCandidate> ranked = new ArrayList<>(merged.values());
         boolean allRoutesFailed = routeWeights.values().stream().mapToDouble(Double::doubleValue).sum() <= 0;
         if (allRoutesFailed) {
             warnings.add("领域知识检索服务暂不可用，本轮未新增领域知识");
@@ -237,21 +227,21 @@ public final class DomainRetrievalService {
             return new DomainRetrievalResult(List.of(), List.copyOf(rehitIds), List.of(), trace, true,
                     false, false, List.copyOf(warnings));
         }
-        for (MutableCandidate candidate : newCandidates) {
+        for (MutableCandidate candidate : ranked) {
             candidate.retrievalScore = RrfFusion.score(properties.fusion().k(), routeWeights,
                     candidate.ranksByRoute);
         }
-        newCandidates.sort(Comparator
+        ranked.sort(Comparator
                 .comparingDouble((MutableCandidate candidate) -> candidate.retrievalScore)
                 .reversed()
                 .thenComparingInt(candidate -> candidate.rawBestRank)
                 .thenComparingLong(candidate -> candidate.chunkId));
         int candidateLimit = properties.rerank().candidateLimit();
-        List<MutableCandidate> limited = new ArrayList<>(newCandidates.subList(0,
-                Math.min(candidateLimit, newCandidates.size())));
+        List<MutableCandidate> limited = new ArrayList<>(ranked.subList(0,
+                Math.min(candidateLimit, ranked.size())));
 
         List<DomainRetrievalTrace.CandidateTrace> candidateTraces = new ArrayList<>();
-        for (MutableCandidate candidate : newCandidates) {
+        for (MutableCandidate candidate : ranked) {
             candidateTraces.add(new DomainRetrievalTrace.CandidateTrace(candidate.chunkId, candidate.documentId,
                     candidate.parentId, candidate.contentHash, candidate.provenances, candidate.retrievalScore));
         }
@@ -305,6 +295,18 @@ public final class DomainRetrievalService {
                         candidate.provenances));
             }
         }
+        // 父块覆盖和同版本重命中在最终排名之后处理，不递补窗口外的子块。
+        passed.sort(Comparator.comparingDouble(DomainRetrievedCandidate::finalScore).reversed());
+        passed = new ArrayList<>(passed.subList(0, Math.min(passed.size(), properties.fusion().finalTopK())));
+        passed.removeIf(candidate -> {
+            DomainBlockReference own = known.get(candidate.id());
+            boolean covered = own != null && (own.hash() == null || own.hash().equals(candidate.contentHash()))
+                    || candidate.parentId() != null && known.containsKey(candidate.parentId());
+            if (covered) {
+                rehitIds.add(candidate.id());
+            }
+            return covered;
+        });
         List<Long> passedIds = passed.stream().map(DomainRetrievedCandidate::id).toList();
         boolean noHits = merged.isEmpty() && routeTraces.stream().noneMatch(DomainRetrievalTrace.RouteTrace::failed);
         DomainRetrievalTrace trace = trace(trigger, rawQuery, rewriteQuery, decision, historyTurns,

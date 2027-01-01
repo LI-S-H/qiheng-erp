@@ -15,13 +15,6 @@ public record ProcessTurnTrace(String trigger, ProcessQueryDecision decision, Pr
         stageTiming = stageTiming == null ? StageTiming.EMPTY : stageTiming;
     }
 
-    /** 兼容旧调用方的无阶段耗时构造。 */
-    public ProcessTurnTrace(String trigger, ProcessQueryDecision decision, ProcessRetrievalTrace retrieval,
-                            List<Long> addedIds, List<Long> rehitIds, List<Long> invalidIds,
-                            List<String> warnings, long elapsedMillis) {
-        this(trigger, decision, retrieval, addedIds, rehitIds, invalidIds, warnings, elapsedMillis, StageTiming.EMPTY);
-    }
-
     /** 同一轮准备中 MySQL 复核与候选回查的阶段耗时。 */
     public record StageTiming(long recheckMillis, long loadMillis) {
         public static final StageTiming EMPTY = new StageTiming(0, 0);

@@ -37,7 +37,7 @@ public record ProcessRetrievalTrace(String trigger, String rawQuery, String rewr
     public record CandidateTrace(long id, String knowledgeType, String name, Integer version,
                                  List<Provenance> provenances, double retrievalScore, boolean passed,
                                  boolean exactHit, Double maxVectorScore, Double bestBm25Score,
-                                 String rejectedReason) {
+                                 String rejectedReason, Double modelScore, Double finalScore) {
         public CandidateTrace {
             provenances = provenances == null ? List.of() : List.copyOf(provenances);
         }

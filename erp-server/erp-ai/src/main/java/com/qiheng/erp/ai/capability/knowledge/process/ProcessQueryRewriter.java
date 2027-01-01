@@ -25,8 +25,6 @@ public final class ProcessQueryRewriter {
     private static final int QUERY_OUTPUT_RESERVE = 512;
     private static final int INPUT_MARGIN = 512;
     private static final int MAX_QUERY_INPUT_CHARS = 4000;
-    private static final int MAX_NAMES = 10;
-    private static final int MAX_NAME_LENGTH = 64;
     private static final Pattern FORMAT_ONLY = Pattern.compile(
             "(?:请|麻烦|帮我)?(?:只)?(?:把|将)?(?:刚才|上面|以上|上次|之前|前面)?(?:的)?(?:回答|结论|内容|结果)?"
                     + "(?:改成|改为|改写成|整理成|换成|压成|压缩成|列成|概括成|总结成|用)"
@@ -87,7 +85,7 @@ public final class ProcessQueryRewriter {
             estimated = estimateInput(data, schemaTokens);
         }
         if (estimated > hardLimit) {
-            return fallback(normalized, "改写输入超过 2B 模型窗口", turns.size(), started);
+            return fallback(normalized, "改写输入超过 模型窗口", turns.size(), started);
         }
         try {
             long llmTimeout = properties.llm().timeoutMs();
@@ -100,16 +98,13 @@ public final class ProcessQueryRewriter {
             String response = client.generate(ProcessQueryPrompt.SYSTEM_PROMPT, data, outputSchema(),
                     QUERY_OUTPUT_RESERVE, Duration.ofMillis(llmTimeout));
             JsonNode root = ProcessJsonSupport.parseObject(strictMapper, response, "流程判断改写");
-            if (root.size() != 4 || !root.has("needRetrieval") || !root.has("processNames")
-                    || !root.has("operationNames") || !root.has("rewrittenQuery")) {
+            if (root.size() != 2 || !root.has("needRetrieval") || !root.has("rewrittenQuery")) {
                 throw new ProcessModelException("流程判断改写字段不符合协议");
             }
             JsonNode needNode = root.get("needRetrieval");
             if (needNode == null || !needNode.isBoolean()) {
                 throw new ProcessModelException("needRetrieval 必须为布尔值");
             }
-            List<String> processNames = parseNames(root.get("processNames"), "processNames");
-            List<String> operationNames = parseNames(root.get("operationNames"), "operationNames");
             boolean need = needNode.booleanValue();
             JsonNode queryNode = root.get("rewrittenQuery");
             String rewritten = null;
@@ -123,12 +118,12 @@ public final class ProcessQueryRewriter {
             }
             long elapsed = elapsed(started);
             if (!need && forceSearch) {
-                return ProcessQueryDecision.retrieve(normalized, processNames, operationNames, true,
+                return ProcessQueryDecision.retrieve(normalized, List.of(), List.of(), true,
                         "forceSearch=true 但模型返回 false，回退原句检索", properties.llm().model(), elapsed,
                         turns.size());
             }
             if (need) {
-                return ProcessQueryDecision.retrieve(rewritten, processNames, operationNames, false, null,
+                return ProcessQueryDecision.retrieve(rewritten, List.of(), List.of(), false, null,
                         properties.llm().model(), elapsed, turns.size());
             }
             return ProcessQueryDecision.noRetrieval(properties.llm().model(), elapsed, turns.size());
@@ -179,21 +174,6 @@ public final class ProcessQueryRewriter {
         }
     }
 
-    private List<String> parseNames(JsonNode node, String field) {
-        if (node == null || !node.isArray()) {
-            throw new ProcessModelException(field + " 必须为字符串数组");
-        }
-        List<String> names = new ArrayList<>();
-        for (JsonNode item : node) {
-            if (item == null || !item.isTextual()) {
-                throw new ProcessModelException(field + " 只能包含字符串");
-            }
-            names.add(item.asText());
-        }
-        return ProcessQueryDecision.cleanNames(names, MAX_NAMES, MAX_NAME_LENGTH);
-    }
-
-    /** 按方案 9.4 输入格式拼接，最多包含完整历史轮次与当前用户问题。 */
     private String buildData(String question, List<ConversationTurn> turns) {
         StringBuilder data = new StringBuilder();
         if (!turns.isEmpty()) {
@@ -226,17 +206,9 @@ public final class ProcessQueryRewriter {
         schema.put("additionalProperties", false);
         ArrayNode required = schema.putArray("required");
         required.add("needRetrieval");
-        required.add("processNames");
-        required.add("operationNames");
         required.add("rewrittenQuery");
         ObjectNode props = schema.putObject("properties");
         props.putObject("needRetrieval").put("type", "boolean");
-        ObjectNode processNames = props.putObject("processNames");
-        processNames.put("type", "array");
-        processNames.putObject("items").put("type", "string");
-        ObjectNode operationNames = props.putObject("operationNames");
-        operationNames.put("type", "array");
-        operationNames.putObject("items").put("type", "string");
         ObjectNode query = props.putObject("rewrittenQuery");
         ArrayNode types = query.putArray("type");
         types.add("string");

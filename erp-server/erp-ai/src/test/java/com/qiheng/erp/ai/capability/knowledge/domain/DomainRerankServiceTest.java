@@ -27,9 +27,9 @@ class DomainRerankServiceTest {
                 new AiDomainKnowledgeProperties.Embedding("qwen3-embedding:0.6b", 1024, 8,
                         "http://127.0.0.1:" + port, 5000),
                 new AiDomainKnowledgeProperties.Chunking("domain-v1", 2000, 512, 64, 2),
-                new AiDomainKnowledgeProperties.Query(2, 1500, 512),
+                new AiDomainKnowledgeProperties.Query(2, 1500),
                 new AiDomainKnowledgeProperties.Retrieval(15, 100, 5000),
-                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60),
+                new AiDomainKnowledgeProperties.Fusion(5, 0.2, 0.3, 0.2, 0.3, 0.4, 0.60, 5),
                 new AiDomainKnowledgeProperties.Llm("qwen3.5:2b-erp-10k", 10240, false, 0,
                         "http://127.0.0.1:" + port, 5000, 1024),
                 new AiDomainKnowledgeProperties.Rerank(candidateLimit, inputBudget, 1024, 716, 1),
@@ -43,7 +43,7 @@ class DomainRerankServiceTest {
         List<JsonNode> requests = new ArrayList<>();
         HttpServer server = server(exchange -> {
             requests.add(MAPPER.readTree(exchange.getRequestBody().readAllBytes()));
-            respond(exchange, "{\"scores\":[{\"id\":301,\"score\":0.97},{\"id\":302,\"score\":0.18}]}");
+            respond(exchange, "{\"scores\":[{\"id\":301,\"score\":1.0},{\"id\":302,\"score\":0.05}]}");
         });
         try {
             var service = new DomainRerankService(properties(server.getAddress().getPort(), 8500, 15), MAPPER);
@@ -51,7 +51,7 @@ class DomainRerankServiceTest {
                     List.of(new DomainRerankCandidate(301, "采购退货审核后，待退给供应商的货物会预占仓库库存。"),
                             new DomainRerankCandidate(302, "客户销售退货在确认入库后增加账面库存。")));
             assertThat(result.allFailed()).isFalse();
-            assertThat(result.scores()).containsEntry(301L, 0.97).containsEntry(302L, 0.18);
+            assertThat(result.scores()).containsEntry(301L, 1.0).containsEntry(302L, 0.05);
             assertThat(result.batches()).hasSize(1);
             JsonNode request = requests.getFirst();
             assertThat(request.get("system").asText()).isEqualTo(DomainRerankPrompt.SYSTEM_PROMPT);
@@ -84,20 +84,21 @@ class DomainRerankServiceTest {
             List<DomainRerankCandidate> two = List.of(new DomainRerankCandidate(1, "正文一"),
                     new DomainRerankCandidate(2, "正文二"));
             // 第一次非法，按配置重试一次后成功
-            responses.add("{\"scores\":[{\"id\":2,\"score\":0.5},{\"id\":1,\"score\":0.5}]}");
-            responses.add("{\"scores\":[{\"id\":1,\"score\":0.5},{\"id\":2,\"score\":0.7}]}");
+            responses.add("{\"scores\":[{\"id\":2,\"score\":0.3},{\"id\":1,\"score\":0.3}]}");
+            responses.add("{\"scores\":[{\"id\":1,\"score\":0.3},{\"id\":2,\"score\":0.8}]}");
             var retried = service.score("问题", null, two);
             assertThat(retried.allFailed()).isFalse();
-            assertThat(retried.scores()).containsEntry(1L, 0.5).containsEntry(2L, 0.7);
+            assertThat(retried.scores()).containsEntry(1L, 0.3).containsEntry(2L, 0.8);
             assertThat(calls.get()).isEqualTo(2);
 
             List<String> invalid = List.of(
-                    "{\"scores\":[{\"id\":1,\"score\":0.5},{\"id\":1,\"score\":0.6}]}",
-                    "{\"scores\":[{\"id\":1,\"score\":\"0.5\"},{\"id\":2,\"score\":0.6}]}",
+                    "{\"scores\":[{\"id\":1,\"score\":0.9},{\"id\":2,\"score\":0.6}]}",
+                    "{\"scores\":[{\"id\":1,\"score\":0.3},{\"id\":1,\"score\":0.6}]}",
+                    "{\"scores\":[{\"id\":1,\"score\":\"0.3\"},{\"id\":2,\"score\":0.6}]}",
                     "{\"scores\":[{\"id\":1,\"score\":1.5},{\"id\":2,\"score\":0.6}]}",
-                    "{\"scores\":[{\"id\":1,\"score\":0.5,\"reason\":\"x\"},{\"id\":2,\"score\":0.6}]}",
-                    "{\"scores\":[{\"id\":1,\"score\":0.5},{\"id\":2,\"score\":0.6}],\"other\":1}",
-                    "{\"scores\":[{\"id\":1,\"score\":0.5},{\"id\":2,\"score\":0.6}]} trailing");
+                    "{\"scores\":[{\"id\":1,\"score\":0.3,\"reason\":\"x\"},{\"id\":2,\"score\":0.6}]}",
+                    "{\"scores\":[{\"id\":1,\"score\":0.3},{\"id\":2,\"score\":0.6}],\"other\":1}",
+                    "{\"scores\":[{\"id\":1,\"score\":0.3},{\"id\":2,\"score\":0.6}]} trailing");
             for (String response : invalid) {
                 responses.add(response);
                 responses.add(response);
@@ -109,7 +110,7 @@ class DomainRerankServiceTest {
             }
 
             // 小预算强制分两批；第一批成功，第二批失败 -> 成功批保留，缺分不当作满分
-            responses.add("{\"scores\":[{\"id\":1,\"score\":0.9}]}");
+            responses.add("{\"scores\":[{\"id\":1,\"score\":0.8}]}");
             responses.add("not json");
             responses.add("not json");
             var smallBudget = new DomainRerankService(properties(port, 1100, 15), MAPPER);
@@ -117,7 +118,7 @@ class DomainRerankServiceTest {
                     new DomainRerankCandidate(1, "正文一".repeat(1)),
                     new DomainRerankCandidate(2, "正文二".repeat(300))));
             assertThat(partial.batches().size()).isGreaterThanOrEqualTo(2);
-            assertThat(partial.scores()).containsEntry(1L, 0.9);
+            assertThat(partial.scores()).containsEntry(1L, 0.8);
             assertThat(partial.failedIds()).contains(2L);
             assertThat(partial.partialFailure()).isTrue();
             assertThat(partial.allFailed()).isFalse();
@@ -128,7 +129,7 @@ class DomainRerankServiceTest {
 
     @Test
     void singleOversizedCandidateIsExplicitlyFailedNotScoredAsFull() throws Exception {
-        HttpServer server = server(exchange -> respond(exchange, "{\"scores\":[{\"id\":9,\"score\":0.9}]}"));
+        HttpServer server = server(exchange -> respond(exchange, "{\"scores\":[{\"id\":9,\"score\":0.8}]}"));
         try {
             var service = new DomainRerankService(properties(server.getAddress().getPort(), 50, 15), MAPPER);
             var result = service.score("问题", "改写内容", List.of(new DomainRerankCandidate(9, "很长的候选".repeat(100))));
@@ -178,15 +179,15 @@ class DomainRerankServiceTest {
             JsonNode request = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
             requests.add(MAPPER.readTree(request.get("prompt").asText()).get("candidates"));
             respond(exchange, requests.size() % 2 == 1
-                    ? "{\"scores\":[{\"id\":1,\"score\":0.86},{\"id\":3,\"score\":0.7}]}"
-                    : requests.size() == 2 ? "{\"scores\":[{\"id\":2,\"score\":0.5}]}" : "{\"scores\":[]}");
+                    ? "{\"scores\":[{\"id\":1,\"score\":1.0},{\"id\":3,\"score\":0.8}]}"
+                    : requests.size() == 2 ? "{\"scores\":[{\"id\":2,\"score\":0.3}]}" : "{\"scores\":[]}");
         });
         try {
             var service = new DomainRerankService(properties(server.getAddress().getPort(), 8500, 15), MAPPER);
             var items = List.of(new DomainRerankCandidate(1, "甲"), new DomainRerankCandidate(2, "乙"),
                     new DomainRerankCandidate(3, "丙"));
             var ok = service.score("查询", null, items);
-            assertThat(ok.scores()).hasSize(3).containsEntry(2L, 0.5);
+            assertThat(ok.scores()).hasSize(3).containsEntry(2L, 0.3);
             assertThat(requests.get(1)).hasSize(1);
             assertThat(requests.get(1).get(0).get("id").asLong()).isEqualTo(2);
             var partial = service.score("查询", null, items);

@@ -19,10 +19,11 @@ import java.util.Set;
 
 /**
  * 领域子块独立评分器：严格使用 DomainRerankPrompt，按实际模型窗口和输出余量分批，
- * 校验 ID 集合/顺序/数量/唯一性与 [0,1] 有限分数；失败批不把缺分当满分。
+ * 校验 ID 集合/顺序/数量/唯一性与 五档分值；失败批不把缺分当满分。
  */
 public final class DomainRerankService {
 
+    private static final Set<Double> GRADES = Set.of(1.0, 0.8, 0.6, 0.3, 0.05);
     private static final Logger log = LoggerFactory.getLogger(DomainRerankService.class);
 
     private final AiDomainKnowledgeProperties properties;
@@ -37,7 +38,7 @@ public final class DomainRerankService {
         this.client = new DomainOllamaClient(properties.llm(), mapper);
     }
 
-    /** 默认使用配置的 2B 超时总预算执行评分。 */
+    /** 默认使用配置的 模型超时总预算执行评分。 */
     public DomainRerankResult score(String question, String rewrittenQuery, List<DomainRerankCandidate> candidates) {
         return score(question, rewrittenQuery, candidates, Duration.ofMillis(properties.llm().timeoutMs()));
     }
@@ -292,8 +293,8 @@ public final class DomainRerankService {
                 throw new DomainModelException("领域评分 score 必须为数值");
             }
             double score = scoreNode.doubleValue();
-            if (!Double.isFinite(score) || score < 0.0 || score > 1.0) {
-                throw new DomainModelException("领域评分 score 必须为 [0,1] 有限数值");
+            if (!GRADES.contains(score)) {
+                throw new DomainModelException("领域评分 score 必须为约定的五档分值");
             }
             scores.put(id, score);
         }

@@ -43,14 +43,15 @@ public final class OllamaRerankService implements RerankService {
     private final ObjectMapper strictMapper;
     private final HttpClient httpClient;
     private final boolean formatPrompt;
+    private final int context;
 
-    public OllamaRerankService(String url, String model, int timeoutMs, String systemPrompt, ObjectMapper mapper) {
-        this(url, model, timeoutMs, systemPrompt, mapper, false);
-    }
-
-    /** 可选的候选数据排版，默认使用原有紧凑格式。 */
+    /** 显式指定评分请求的模型上下文。 */
     public OllamaRerankService(String url, String model, int timeoutMs, String systemPrompt, ObjectMapper mapper,
-                               boolean formatPrompt) {
+                               boolean formatPrompt, int context) {
+        if (context < 1) {
+            throw new IllegalArgumentException("评分上下文必须为正数");
+        }
+        this.context = context;
         if (url == null || url.isBlank()) {
             throw new IllegalArgumentException("Ollama 评分地址不能为空");
         }
@@ -74,12 +75,7 @@ public final class OllamaRerankService implements RerankService {
                 .build();
     }
 
-    @Override
-    public boolean supportsDeadline() {
-        return true;
-    }
-
-    @Override
+    /** 独立调用使用客户端配置的超时。 */
     public RerankResult rerank(RerankRequest request) {
         return rerank(request, Duration.ofMillis(defaultTimeoutMs));
     }
@@ -145,6 +141,7 @@ public final class OllamaRerankService implements RerankService {
         body.set("format", outputSchema(request.candidates()));
         ObjectNode options = body.putObject("options");
         options.put("temperature", 0);
+        options.put("num_ctx", context);
         return body;
     }
 
@@ -175,7 +172,7 @@ public final class OllamaRerankService implements RerankService {
         required.add("scores");
         ObjectNode properties = schema.putObject("properties");
         // 使用以业务 ID 为 key 的对象承载分数：仍显式返回全部业务 ID，且比数组对象输出更紧凑，
-        // 将 2B 模型输出 token 量降到可满足 5 秒总预算的范围。
+        // 将 模型输出 token 量降到可满足 5 秒总预算的范围。
         ObjectNode scores = properties.putObject("scores");
         scores.put("type", "object");
         scores.put("additionalProperties", false);

@@ -26,16 +26,12 @@
   - `reference.jsonl`：事后评分用的预期文档参考，**只用于事后判分，绝不传给在线检索**；
   - 测试要求：每题从空知识快照、独立会话开始，先记录 Git HEAD、两个 JSONL 的 SHA-256、模型标签和检索配置；目录现有文档基线为 30 篇、102 块，不一致时标明差异，禁止直接重导污染。
 
-### 2. 原始实验底稿存档位置（本机仓库外，不入 Git）
+### 2. 本地测试数据归档位置（本地整理专用，Git 忽略不上传）
 
-以下目录保存了上述知识实验的原始逐轮输出、评审盲评包和复评标签，是本机实验证据库，**请保留不要删除**：
+所有知识实验的题集、剔除标记、各阶段汇总表、精简逐轮结果、复算脚本与原始运行底稿，已按“共用测评集 + 阶段一～四 + 支线测试”集中整理到项目内的 **`docs/testing/knowledge-test-data/`**：
 
-- `E:/Projects/joint-knowledge-final-evaluation/`（约 47MB，80/120 轮联合与前置判断 G6 实验）
-  - 官方评分函数：`scoring/score.py`（`score(rows, scope)` 函数）；
-  - 前置判断前方案 B 逐轮记录：`runs/20270101-172808/turns.csv`（取 `run = B-current` 的 120 行）；
-  - G6 真实运行逐轮记录：`runs/20270101-190801-pre-retrieval-optimization/turns-new.csv`；
-  - 64 项争议知识的复评标签：`runs/20270101-190801-pre-retrieval-optimization/dataset/reviewed-labels-v2.csv`。
-- `E:/Projects/process-knowledge-experiment-20270101-0205/`（约 23MB，流程专项 E0–E5 实验）：含 `REPORT.md`、`流程知识优化对比.xlsx`、逐轮 `raw/` 记录和离线回放脚本。
+- 该目录已加入根目录 `.gitignore`，**只在本地查看，不提交进仓库**；目录内的 `README.md` 有按阶段组织的导航和各阶段复算脚本用法。
+- 被剔除的 3 道测试题（`S05T2`、`S06T3`、`S06T6`）在共用题集文件末尾的标记列中打标（`excluded`/`mixed_excluded`），在阶段四专用的 `干净117轮` 子目录中则已直接剔除并配好复评标签。
 
 ## 三、前端测试
 

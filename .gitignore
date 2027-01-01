@@ -99,3 +99,5 @@ __pycache__/
 /docs/plans/*/*提示词.txt
 /docs/testing/*/*提示词.md
 /docs/testing/*/*提示词.txt
+# 本地知识测试数据归档（仅在本地查看，不提交上传）
+/docs/testing/knowledge-test-data/

@@ -359,5 +359,5 @@ print("S01(U3-final首次):", dict(c), f"V={v:.1f}, P={v/(v+2*c['D']):.4f}")
 
 - **在线代码与配置**：`erp-server/erp-ai/src/main/resources/application-ai.yml` 中的指标、领域、流程 `fusion` 配置；前置提示词 `prompts/metric-query.md`（M1 v3）、`prompts/domain/query.md`（D2 v2）与流程评分提示 `prompts/process-rerank.md`。
 - **仓库内公开数据**：本目录 `data/`（`cases.tsv`、`labels-929.csv`、`turns.csv`、`u3-comparison.csv`）。
-- **仓库外原始实验底稿（本机归档，未入 Git）**：知识联合与前置判断的全部原始运行、盲评包、复评标签（`dataset/reviewed-labels-v2.csv`）与官方评分脚本（`scoring/score.py`）保存在本机 `E:/Projects/joint-knowledge-final-evaluation/`。其中阶段四 117 轮结果可用各运行保存的逐轮记录（方案 B 为 `runs/20270101-172808/turns.csv` 中 `run=B-current` 的 120 行，G6 为 `runs/20270101-190801-pre-retrieval-optimization/turns-new.csv`）剔除 `S05T2/S06T3/S06T6` 三行后，用复评标签调用该 `score()` 函数复算。
+- **本地整理测试数据与原始底稿（本机保留，Git 忽略）**：全部测试集（含 3 轮剔除标记和干净 117 轮版本）、复评标签（`复评后标签.csv`）以及 A/B/G6 精简逐轮记录与一键复算脚本，统一按阶段整理在 `docs/testing/knowledge-test-data/`（已加入 `.gitignore`，不入库）。阶段四 117 轮结果进入对应阶段文件夹运行 `复算脚本.py` 即可完整复现正文数字。
 - **分层设计文档**：[指标语义层](metric.md)（M1 v3）、[领域知识层](domain.md)（D2 v2）、[操作流程层](process.md)（E4）、[检索与排序](retrieval.md)。

@@ -15,7 +15,7 @@ import {
 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import logoUrl from '@/assets/brand/yuncang-logo.png';
+import logoUrl from '@/assets/brand/qiheng-logo-full.svg';
 import { useAuthStore } from '@/modules/auth/stores/authStore';
 import { useDashboardOverviewStore } from '@/stores/dashboardOverviewStore';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -168,7 +168,7 @@ const currentSection = computed(() => {
     || item.children?.some(child => child.index === activeMenu.value));
 });
 
-const currentPageTitle = computed(() => String(route.meta.title || currentSection.value?.title || '云仓ERP'));
+const currentPageTitle = computed(() => String(route.meta.title || currentSection.value?.title || '启衡ERP'));
 
 function isMenuActive(item: MenuItem) {
   if (item.index === activeMenu.value) return true;
@@ -263,10 +263,10 @@ watch(
     <aside class="app-sidebar flex shrink-0 flex-col bg-sidebar border-r border-sidebar-border">
       <!-- Brand -->
       <div class="app-shell__brand flex items-center gap-3 px-4 text-sidebar-foreground border-b border-sidebar-border">
-        <img class="h-9 w-9 rounded-lg object-contain" :src="logoUrl" alt="云仓ERP" />
+        <img class="h-9 w-9 shrink-0 rounded-lg object-contain" :src="logoUrl" alt="启衡ERP" />
         <div class="min-w-0">
-          <div class="text-[18px] font-bold leading-tight tracking-tight">云仓ERP</div>
-          <div class="mt-1 truncate text-[13px] font-medium text-sidebar-foreground/55">云端仓储智能管理台</div>
+          <div class="text-[18px] font-bold leading-tight tracking-tight">启衡ERP</div>
+          <div class="mt-1 truncate text-[13px] font-medium text-sidebar-foreground/55">进销存智能管理平台</div>
         </div>
       </div>
 

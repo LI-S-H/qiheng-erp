@@ -276,7 +276,7 @@ router.beforeEach(async (to, from) => {
     return '/dashboard';
   }
 
-  document.title = `${String(to.meta.title || '管理系统')} - 云仓ERP`;
+  document.title = `${String(to.meta.title || '管理系统')} - 启衡ERP`;
 
   return true;
 });

@@ -87,7 +87,7 @@ function onEnter(event: KeyboardEvent) {
       </Tooltip>
       <p v-if="error && !awaitingAnswer" id="ai-composer-error" class="composer-error" role="alert">{{ error }}</p>
       <div id="ai-composer-hint" class="composer-hint">
-        <span>{{ awaitingAnswer ? '回答过程中保留输入位置，避免视线来回跳动' : 'Enter 发送 · Shift + Enter 换行' }}</span><span>当前支持需求规划与信息澄清</span>
+        <span>{{ awaitingAnswer ? '回答过程中保留输入位置，避免视线来回跳动' : 'Enter 发送 · Shift + Enter 换行' }}</span><span>支持经营问答、数据分析与单据处理</span>
       </div>
     </div>
   </div>

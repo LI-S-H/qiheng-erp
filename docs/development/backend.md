@@ -16,4 +16,4 @@
 
 ## 验证
 
-在 `erp-server/` 执行 `mvn test` 可运行 Maven 测试阶段；实际覆盖和外部依赖以测试代码及运行结果为准。涉及真实 HTTP 或状态写入时，使用[隔离环境集成测试](../testing/integration/README.md)。详细分层约定见 [后端开发规范](../backend-development-guide.md)，模块依赖以 POM 为准。
+在 `erp-server/` 执行 `mvn test` 可运行 Maven 测试阶段；实际覆盖和外部依赖以测试代码及运行结果为准。涉及真实 HTTP 或状态写入时，使用[隔离环境集成测试](../testing/README.md#2-四模块接口链路测试)。详细分层约定见 [后端开发规范](../backend-development-guide.md)，模块依赖以 POM 为准。

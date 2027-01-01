@@ -46,7 +46,7 @@ AI 模块的主入口是 **[AI 智能体](ai/README.md)**。内部按职责分�
   - [领域知识层](ai/knowledge/domain.md) — 父子块语义切片、同步与向量复用、四路召回与父块升级。
   - [操作流程层](ai/knowledge/process.md) — 流程规则检索、IK 描述向量、写工具前置规则门禁。
   - [检索与排序](ai/knowledge/retrieval.md) — 归一化 RRF 公式、在线五档评分与去重不递补策略。
-  - [实验评测](ai/knowledge/evaluation.md) — 10×8 多轮实验、929 项标注与演进复盘。
+  - [实验评测](ai/knowledge/evaluation.md) — 通用评测方案与指标口径、分阶段问题与改动对比、对照实验及公开数据一键复算。
 - **工具执行层**
   - [SQL 查询](ai/query.md) — SQL 子图受控取数与只读连接池防线。
   - [数据分析与报告](ai/analysis.md) — Python 沙箱计算、需求预测与报告生成审阅。

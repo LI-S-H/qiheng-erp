@@ -59,7 +59,7 @@ AI 模块总入口为 **[AI 智能体](modules/ai/README.md)**（包含整体架
 - [开发规范](development/README.md)：[后端开发规范](backend-development-guide.md) · [前端开发规范](frontend-development-guide.md) · [启衡 ERP 前端界面风格规范](frontend-style-guide.md) · [项目开发规范](project-rules.md)（补充链接）
 - **测试**
   - **主要入口**：[测试资料](testing/README.md)
-  - **补充链接**：[四模块接口集成测试](testing/integration/README.md) · [后端测试](testing/backend.md) · [前端测试](testing/frontend.md) · [领域知识 RAG 第二轮验收](testing/domain-rag-v2/README.md)
+  - **补充链接**：[知识层实验评测](modules/ai/knowledge/evaluation.md) · [领域知识 RAG 第二轮验收题集](testing/domain-rag-v2/README.md)（前端、后端与四模块接口测试说明均已合入[测试说明](testing/README.md)一页）
 
 ## 五、运行时知识源目录说明
 

@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3.5" />
     <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5.7" />
     <img src="https://img.shields.io/badge/MySQL-8-4479A1?logo=mysql&logoColor=white" alt="MySQL 8" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0" /></a>
   </p>
 </div>
 
@@ -301,3 +302,9 @@ ERP_new/
     ├── testing/                   # 测试说明与集成测试入口
     └── knowledge/                 # AI 知识运行时种子/语料目录（路径勿改）
 ```
+
+## 开源协议
+
+本项目由维护者原创的代码及其对现有代码所作的原创修改采用 [Apache License 2.0](LICENSE)。第三方内容保留原有版权与许可条款。
+
+AI 模块中引用的 OpenCode 界面样式及其许可见 [OpenCode 来源与版权声明](erp-web/src/modules/ai/LICENSE.opencode)。

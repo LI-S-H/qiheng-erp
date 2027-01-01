@@ -31,6 +31,7 @@ stateDiagram-v2
 
     [*] --> DRAFT : 创建销售退货单
     DRAFT --> DRAFT : 修改草稿
+    DRAFT --> [*] : 删除草稿及明细
     DRAFT --> SUBMITTED : 提交
     DRAFT --> CANCELLED : 取消
     SUBMITTED --> SUBMITTED : 修改申请

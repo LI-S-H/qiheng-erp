@@ -32,8 +32,8 @@ description: "确认待确认出库单的前置状态、本次数量、库存与
 ## 操作影响
 
 - 出库单状态变为 CONFIRMED，同时扣减 stock_qty 与 locked_qty（只消费已有预占），写负数库存流水。
-- 销售出库回写销售订单 outbound_qty，推进 PARTIAL_OUTBOUND 或 OUTBOUND_DONE，生成下一张未出库数量待确认出库单。
-- 采购退货出库回写退货明细 processed_qty，推进 PARTIAL_EXECUTED 或 COMPLETED，生成下一张待确认出库单且不重复预占。
+- 销售出库回写销售订单 outbound_qty，推进 PARTIAL_OUTBOUND 或 OUTBOUND_DONE，仅在仍有剩余数量时生成下一张待确认出库单。
+- 采购退货出库回写退货明细 processed_qty，推进 PARTIAL_EXECUTED 或 COMPLETED，仅在仍有剩余数量时生成下一张待确认出库单且不重复预占。
 - 已确认后不可撤销、反审核、红冲或删除。
 
 ## 执行限制

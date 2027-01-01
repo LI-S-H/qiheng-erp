@@ -50,7 +50,7 @@ stateDiagram-v2
 
 ## 状态转换条件
 
-- 创建：调整入库和调整出库均为人工创建 DRAFT，来源类型为 STOCK_ADJUST，不允许填写来源 ID/单号，单号自动生成 ADJ 前缀。
+- 创建：调整入库和调整出库均为人工创建 DRAFT，来源类型为 STOCK_ADJUST，不允许填写来源 ID/单号，系统生成 ADJ 前缀的来源单号，入库单号以 IB 开头，出库单号以 OB 开头。
 - 编辑：仅 DRAFT/PENDING_CONFIRM 可编辑且需版本号；调整入库 DRAFT 可改仓库、原因和明细；PENDING_CONFIRM 仅可改备注和数量，不允许增删明细。
 - 提交：DRAFT 提交为 PENDING_CONFIRM。
 - 确认：PENDING_CONFIRM 且版本一致；出库要求本次数量大于 0、库存行存在且 stock_qty、locked_qty 均足够；入库确认增加库存，不合格/合格数量必须为 0。

@@ -35,7 +35,7 @@ stateDiagram-v2
     PENDING_CONFIRM --> PENDING_CONFIRM : 修改数量或备注
     PENDING_CONFIRM --> CONFIRMED : 仓库确认入库
     DRAFT --> CANCELLED : 取消手工草稿
-    PENDING_CONFIRM --> CANCELLED : 取消手工或调整入库单
+    PENDING_CONFIRM --> CANCELLED : 取消手工或调整入库单，系统单随来源单取消
     CONFIRMED --> [*]
     CANCELLED --> [*]
 ```
@@ -51,11 +51,11 @@ stateDiagram-v2
 
 ## 状态转换条件
 
-- 创建：采购入库只能由采购订单审核生成且状态直接为 PENDING_CONFIRM；销售退货入库由销售退货单审核生成且为 PENDING_CONFIRM；调整入库可人工创建为 DRAFT。
+- 创建：系统关联的采购入库单由采购订单审核生成且状态直接为 PENDING_CONFIRM；销售退货入库由销售退货单审核生成且为 PENDING_CONFIRM；调整入库可人工创建为 DRAFT。
 - 编辑：仅 DRAFT 和 PENDING_CONFIRM 可编辑并需版本号；DRAFT 可修改仓库、来源补录和明细；PENDING_CONFIRM 仅可修改备注和明细数量/质检数量，不允许增删明细或更换商品。
 - 提交：仅 DRAFT 可提交为 PENDING_CONFIRM。
 - 确认：仅 PENDING_CONFIRM 可确认，要求明细非空、版本一致；采购入库/销售退货入库校验来源剩余可确认数量。
-- 取消：DRAFT/PENDING_CONFIRM 可取消；系统生成的采购入库单和销售退货入库单不得在仓储直接取消，必须通过来源单取消耗操作。
+- 取消：DRAFT/PENDING_CONFIRM 可取消；系统生成的采购入库单和销售退货入库单不得在仓储直接取消，必须通过来源单取消操作。
 
 ## 操作产生的业务影响
 

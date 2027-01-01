@@ -35,7 +35,7 @@ stateDiagram-v2
     PENDING_CONFIRM --> PENDING_CONFIRM : 修改数量或备注
     PENDING_CONFIRM --> CONFIRMED : 仓库确认出库
     DRAFT --> CANCELLED : 取消手工草稿
-    PENDING_CONFIRM --> CANCELLED : 取消手工或调整出库单
+    PENDING_CONFIRM --> CANCELLED : 取消手工或调整出库单，系统单随来源单取消
     CONFIRMED --> [*]
     CANCELLED --> [*]
 ```

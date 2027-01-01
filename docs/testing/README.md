@@ -2,6 +2,7 @@
 
 本目录按测试类型组织入口，是否通过以具体版本、环境和运行记录为准。
 
+- [AI 知识检索评测](../modules/ai/knowledge/evaluation.md) 说明多轮题集、评审标准和最终注入效果。
 - [前端测试](frontend.md)：构建、页面冒烟及契约检查。
 - [后端测试](backend.md)：Maven 测试及依赖环境。
 - [四模块接口集成测试](integration/README.md)：采购、销售、仓储和退货链路。

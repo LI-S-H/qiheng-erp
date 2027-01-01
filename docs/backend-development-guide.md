@@ -1,6 +1,6 @@
 # 后端开发规范
 
-本规范适用于 `erp-server/`。Java、Spring Boot 及各模块依赖以根 POM 和模块 POM 为准；模块职责见[总体架构](architecture/overview.md)，精简入口见[后端开发](development/backend.md)。
+本规范适用于 `erp-server/`。Java、Spring Boot 及各模块依赖以根 POM 和模块 POM 为准；模块职责见[总体架构](architecture/README.md)，精简入口见[后端开发](development/backend.md)。
 
 ## 业务与分层
 
@@ -18,7 +18,7 @@
 
 ## AI 与敏感信息
 
-现有 AI 代码包含经过权限、范围、SQL 守卫和只读执行器约束的取数路径，并非所有读取都通过业务 Service。业务写入应继续走授权的业务流程和必要确认；具体能力与验证边界见 [AI 架构](architecture/ai.md)。
+现有 AI 代码包含经过权限、范围、SQL 守卫和只读执行器约束的取数路径，并非所有读取都通过业务 Service。业务写入应继续走授权的业务流程和必要确认；具体能力与验证边界见 [AI 架构](modules/ai/README.md)。
 
 测试及部署使用隔离环境，不记录真实凭据或个人数据；初始化中的测试账号仅用于演示。
 

@@ -11,4 +11,4 @@
 
 基础初始化包含指标表。已有数据库按版本核对 [指标表](../database/sql/042_ai_metric.sql) 和 [指标初始数据](../database/sql/043_ai_metric_seed.sql)，避免覆盖已维护的口径。
 
-启用领域检索前还需单独核对 [领域文档和知识块两张表](../plans/domain-rag-v1/schema.sql)，按 [领域方案](../plans/domain-rag-v1/README.md) 准备模型和 ES 索引，将 [领域原文](../knowledge/domain/) 导入并核对 MySQL 和 ES。仅拉取代码不会自动迁移数据库或重建索引。SQL 公共规则与指标、领域知识的边界见 [迁移清单](../plans/domain-rag-v1/sql-knowledge-migration.md)。
+启用领域检索前还需单独核对 [领域文档和知识块两张表](../plans/domain-rag-v1/schema.sql)，按 [知识层初始化清单](../modules/ai/knowledge/README.md) 准备模型和 ES 索引，将 [领域原文](../knowledge/domain/) 导入并核对 MySQL 和 ES。仅拉取代码不会自动迁移数据库或重建索引。SQL 公共规则与指标、领域知识的边界见 [迁移清单](../plans/domain-rag-v1/sql-knowledge-migration.md)。

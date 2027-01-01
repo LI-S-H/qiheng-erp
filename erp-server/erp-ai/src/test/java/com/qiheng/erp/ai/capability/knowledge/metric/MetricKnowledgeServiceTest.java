@@ -183,6 +183,42 @@ class MetricKnowledgeServiceTest {
     }
 
     @Test
+    void explicitToolStillUsesRawHitsWhenAutomaticRetrievalWouldSkip() {
+        rows.put(1L, row(1, "库存金额", "warehouse", 1, 1, 0, List.of()));
+        when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
+                .thenReturn(new MetricExtraction(List.of(), List.of(), false));
+        when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
+                eq(MetricCandidate.class))).thenReturn(result(hit(1, "库存金额", 1, 1)));
+        when(rerankService.rerank(any(RerankRequest.class), any(Duration.class)))
+                .thenReturn(rerank(Map.of(1L, 1.0)));
+        try (var service = service(defaultProperties())) {
+            var result = service.searchForTool(List.of("warehouse:query"), "库存金额", Map.of());
+            assertThat(result.definitions()).extracting(MetricDefinition::id).containsExactly(1L);
+        }
+    }
+
+    @Test
+    void skipDiscardsRawHitsButKeepsRevalidatedContext() {
+        rows.put(100L, row(100, "库存周转率", "warehouse", 1, 1, 0, List.of()));
+        when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
+                .thenReturn(new MetricExtraction(List.of(), List.of(), false));
+        when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
+                eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
+        try (var service = service(defaultProperties())) {
+            MetricTurnResult result = service.prepareTurn(1L, 11L, List.of("warehouse:query"),
+                    "调整入库草稿需要填写原因吗", List.of(), Map.of(100L, definition(100, "库存周转率", 1)));
+            assertThat(result.metricContext()).containsOnlyKeys(100L);
+            assertThat(result.trace().extraction().needRetrieval()).isFalse();
+            assertThat(result.trace().selectedIds()).isEmpty();
+            assertThat(result.trace().rerankCalled()).isFalse();
+            verify(searchService).keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
+                    eq(MetricCandidate.class));
+            verify(searchService, never()).multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class));
+            verifyNoInteractions(rerankService);
+        }
+    }
+
+    @Test
     void injectsOnlyValidatedCandidatesSkipsExistingAndAppliesThreshold() {
         rows.put(100L, row(100, "库存周转率", "warehouse", 1, 1, 0, List.of()));
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of(
@@ -192,7 +228,7 @@ class MetricKnowledgeServiceTest {
         when(mapper.selectEnabledNameHintsByModules(anyCollection())).thenReturn(List.of(
                 new AiMetric().setId(200L).setName("库存金额")));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of("滞销")));
+                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of("滞销"), true));
         SearchResult<MetricCandidate> raw = result(
                 hit(100, "库存周转率", 1, 1), hit(200, "库存金额", 1, 2),
                 hit(300, "低于阈值指标", 1, 3), hit(400, "停用边界指标", 1, 4));
@@ -315,7 +351,7 @@ class MetricKnowledgeServiceTest {
     void rawSearchFailureStillInjectsFromExpandedPartialMultiSearch() {
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of("滞销")));
+                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of("滞销"), true));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenThrow(new SearchUnavailableException("es down"));
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
@@ -574,8 +610,8 @@ class MetricKnowledgeServiceTest {
     void missingExplicitTargetNoticeIsPerTurnAndHistorySatisfiesNextTurn() {
         rows.put(1005L, row(1005, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of()))
-                .thenReturn(new MetricExtraction(List.of("库存金额"), List.of()));
+                .thenReturn(new MetricExtraction(List.of("库存周转率"), List.of(), true))
+                .thenReturn(new MetricExtraction(List.of("库存金额"), List.of(), true));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result());
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
@@ -620,7 +656,7 @@ class MetricKnowledgeServiceTest {
     void explicitTargetBelowThresholdGetsMissingDefinitionNotice() {
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("目标指标"), List.of()));
+                .thenReturn(new MetricExtraction(List.of("目标指标"), List.of(), true));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
@@ -641,7 +677,7 @@ class MetricKnowledgeServiceTest {
     void multiTargetMissingNoticeOnlyForUnsatisfiedTarget() {
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("库存金额", "缺失指标"), List.of()));
+                .thenReturn(new MetricExtraction(List.of("库存金额", "缺失指标"), List.of(), true));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))
@@ -802,7 +838,7 @@ class MetricKnowledgeServiceTest {
     void fusionUsesOriginalRouteRanksBeforeApplyingThreshold() {
         rows.put(200L, row(200, "库存金额", "warehouse", 1, 1, 0, List.of()));
         when(extractor.extract(anyString(), anyString(), anyList(), any(Duration.class)))
-                .thenReturn(new MetricExtraction(List.of("库存金额"), List.of("库存")));
+                .thenReturn(new MetricExtraction(List.of("库存金额"), List.of("库存"), true));
         when(searchService.keywordSearch(any(KeywordSearchRequest.class), any(SearchScope.class),
                 eq(MetricCandidate.class))).thenReturn(result(hit(200, "库存金额", 1, 1)));
         when(searchService.multiSearch(anyList(), any(SearchScope.class), eq(MetricCandidate.class)))

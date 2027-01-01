@@ -90,7 +90,7 @@ class SharedGpuGateClientsTest {
         try (GateHold ignored = GateHold.acquireAll()) {
             assertThat(LocalGpuConcurrency.shared().availablePermits()).isZero();
             try (ServerHolder ignoredServer = new ServerHolder(server(200,
-                    "{\"metrics\":[],\"keywords\":[]}"))) {
+                    "{\"needRetrieval\":true,\"metrics\":[],\"keywords\":[]}"))) {
                 // 实际端口不使用：排队阶段即超时
                 int port = 1;
                 long started = System.nanoTime();

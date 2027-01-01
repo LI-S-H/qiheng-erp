@@ -186,14 +186,24 @@ public final class MetricKnowledgeService implements AutoCloseable {
         SearchScope searchScope = SearchScope.forModules("moduleCode", scope.modules(), scope.admin());
         RawAndExtraction retrieved = retrieveParallel(question, history, scope, searchScope, current, deadline,
                 warnings);
-        ExpansionOutcome expansion = expand(retrieved.extraction().extraction(), searchScope, deadline, warnings);
+        MetricExtraction extracted = retrieved.extraction().extraction();
+        if (retrieved.extraction().succeeded() && !extracted.needRetrieval()) {
+            // 前置判断明确无需指标检索：丢弃已完成原始 BM25，不发起补充检索/评分，保留已有效指标状态。
+            addNoticeIfAbsent(notices, "前置判断无需补充指标知识，保留已有指标口径。");
+            MetricRetrievalTrace trace = new MetricRetrievalTrace(question, extracted,
+                    true, retrieved.extraction().elapsedMillis(), List.of(rawRoute(retrieved.raw())), List.of(), List.of(),
+                    properties.fusion().threshold(), false, false, null, 0,
+                    retrieved.raw().elapsedMillis(), deadline.elapsedMillis(), List.of(), warnings);
+            logSummary(userId, conversationId, existing.size(), 0, 0, trace);
+            return metricResult(existingContext, current, Set.of(), notices, true, schemaOutcome, trace);
+        }
+        ExpansionOutcome expansion = expand(extracted, searchScope, deadline, warnings);
         List<MetricRetrievalTrace.RouteTrace> routes = new ArrayList<>();
         routes.add(rawRoute(retrieved.raw()));
         routes.addAll(expansion.routes());
         Map<Long, MutableCandidate> merged = mergeCandidates(retrieved.raw().result(), expansion.results());
         List<MutableCandidate> toScore = List.copyOf(merged.values());
         InjectionOutcome injection = scoreAndInject(question, history, scope, current, toScore, routes, deadline, warnings);
-        MetricExtraction extracted = retrieved.extraction().extraction();
         boolean serviceFailure = retrieved.raw().error() != null || !retrieved.extraction().succeeded()
                 || injection.rerankError() != null
                 || expansion.routes().stream().anyMatch(MetricRetrievalTrace.RouteTrace::failed);

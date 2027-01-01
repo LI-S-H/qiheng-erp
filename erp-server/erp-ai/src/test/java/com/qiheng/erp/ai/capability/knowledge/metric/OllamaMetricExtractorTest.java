@@ -19,7 +19,7 @@ class OllamaMetricExtractorTest {
     @Test
     void parsesDedupesAndChecksResponseSchema() throws Exception {
         String[] captured = new String[1];
-        String response = "{\"metrics\":[\"库存周转率\",\"库存周转率\",\" \"],\"keywords\":[\"滞销\",\"动销慢\"]}";
+        String response = "{\"needRetrieval\":true,\"metrics\":[\"库存周转率\",\"库存周转率\",\" \"],\"keywords\":[\"滞销\",\"动销慢\"]}";
         HttpServer server = server(captured, response);
         try {
             AiMetricProperties properties = new AiMetricProperties(true, "ai_metric", 10, 5f, 4f, 3f, 1f, 2, 20, 12000, 30, 3, true, 256, 5000,
@@ -34,8 +34,12 @@ class OllamaMetricExtractorTest {
             assertThat(sent.path("stream").asBoolean()).isFalse();
             assertThat(sent.path("think").asBoolean()).isFalse();
             assertThat(sent.path("options").path("temperature").asInt()).isZero();
-            assertThat(sent.path("system").asText()).contains("ERP 检索词提取器");
-            assertThat(sent.path("format").path("required").toString()).contains("metrics", "keywords");
+            assertThat(sent.path("system").asText()).contains("needRetrieval", "指标知识");
+            assertThat(extraction.needRetrieval()).isTrue();
+            assertThat(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sent.path("system").asText().getBytes(StandardCharsets.UTF_8))))
+                    .isEqualTo("14d8fb4ba83f2b3c75214e24df2cbd4fcf2696714f3d86b2972b23e5dbbe285b");
+            assertThat(sent.path("format").path("required").toString()).contains("needRetrieval", "metrics", "keywords");
             assertThat(sent.path("prompt").asText()).contains("可用指标名称：库存周转率、库存金额", "用户问题：哪些商品卖得慢");
         } finally {
             server.stop(0);
@@ -45,10 +49,10 @@ class OllamaMetricExtractorTest {
     @Test
     void rejectsExtraFieldsTooManyTermsAndOversizedTerm() throws Exception {
         List<String> invalid = List.of(
-                "{\"metrics\":[\"a\"],\"keywords\":[],\"extra\":1}",
-                "{\"metrics\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"keywords\":[]}",
-                "{\"metrics\":[\"" + "长".repeat(40) + "\"],\"keywords\":[]}",
-                "{\"metrics\":[],\"keywords\":[]}");
+                "{\"needRetrieval\":true,\"metrics\":[\"a\"],\"keywords\":[],\"extra\":1}",
+                "{\"needRetrieval\":true,\"metrics\":[\"1\",\"2\",\"3\",\"4\",\"5\"],\"keywords\":[]}",
+                "{\"needRetrieval\":true,\"metrics\":[\"" + "长".repeat(40) + "\"],\"keywords\":[]}",
+                "{\"needRetrieval\":true,\"metrics\":[],\"keywords\":[]}");
         for (int index = 0; index < invalid.size(); index++) {
             String response = invalid.get(index);
             HttpServer server = server(new String[1], response);
@@ -74,11 +78,17 @@ class OllamaMetricExtractorTest {
     void rejectsInvalidJsonSchemaAndHttpFailures() throws Exception {
         List<String> invalidOutputs = List.of(
                 "not-json",
+                "{\"metrics\":[],\"keywords\":[]}",
+                "{\"needRetrieval\":\"false\",\"metrics\":[],\"keywords\":[]}",
+                "{\"needRetrieval\":false,\"metrics\":[\"销量\"],\"keywords\":[]}",
+                "{\"needRetrieval\":false,\"metrics\":[],\"keywords\":[\"库存\"]}",
+                "{\"needRetrieval\":true,\"needRetrieval\":false,\"metrics\":[],\"keywords\":[]}",
+                "{\"needRetrieval\":false,\"metrics\":[],\"keywords\":[]} {}",
                 "[]",
-                "{\"metrics\":[]}",
-                "{\"metrics\":\"字符串\",\"keywords\":[]}",
-                "{\"metrics\":[1],\"keywords\":[]}",
-                "{\"metrics\":[\"库存\"],\"keywords\":[\"1\",\"2\",\"3\",\"4\",\"5\"]}");
+                "{\"needRetrieval\":true,\"metrics\":[]}",
+                "{\"needRetrieval\":true,\"metrics\":\"字符串\",\"keywords\":[]}",
+                "{\"needRetrieval\":true,\"metrics\":[1],\"keywords\":[]}",
+                "{\"needRetrieval\":true,\"metrics\":[\"库存\"],\"keywords\":[\"1\",\"2\",\"3\",\"4\",\"5\"]}");
         for (String output : invalidOutputs) {
             HttpServer server = server(new String[1], output);
             try {
@@ -138,7 +148,7 @@ class OllamaMetricExtractorTest {
     @Test
     void blankQuestionSkipsHttpWhileFenceMaxTermsAndTruncatedPromptAreHandled() throws Exception {
         String[] captured = new String[1];
-        String fenced = "```json\n" + "{\"metrics\":[\"一\",\"二\",\"三\",\"四\"],"
+        String fenced = "```json\n" + "{\"needRetrieval\":true,\"metrics\":[\"一\",\"二\",\"三\",\"四\"],"
                 + "\"keywords\":[\"甲\",\"乙\",\"丙\",\"丁\"]}" + "\n```";
         HttpServer server = server(captured, fenced);
         try {
@@ -170,11 +180,11 @@ class OllamaMetricExtractorTest {
             server.stop(0);
         }
         String[] emptyCaptured = new String[1];
-        HttpServer emptyServer = server(emptyCaptured, "{\"metrics\":[],\"keywords\":[]}");
+        HttpServer emptyServer = server(emptyCaptured, "{\"needRetrieval\":false,\"metrics\":[],\"keywords\":[]}");
         try {
             OllamaMetricExtractor extractor =
                     extractor("http://127.0.0.1:" + emptyServer.getAddress().getPort());
-            extractor.extract("问题", "", List.of());
+            assertThat(extractor.extract("问题", "", List.of()).needRetrieval()).isFalse();
             JsonNode emptyPrompt = new ObjectMapper().readTree(emptyCaptured[0]);
             assertThat(emptyPrompt.path("prompt").asText())
                     .contains("可用指标名称：无", "必要历史：无");
@@ -186,7 +196,7 @@ class OllamaMetricExtractorTest {
     @Test
     void acceptsSingleLineFenceWithoutNewline() throws Exception {
         String[] captured = new String[1];
-        HttpServer server = server(captured, "```json{\"metrics\":[\"库存金额\"],\"keywords\":[]}```");
+        HttpServer server = server(captured, "```json{\"needRetrieval\":true,\"metrics\":[\"库存金额\"],\"keywords\":[]}```");
         try {
             MetricExtraction extraction = extractor("http://127.0.0.1:" + server.getAddress().getPort())
                     .extract("库存金额", "", List.of());

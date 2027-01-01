@@ -357,9 +357,9 @@ MySQL 为权威来源。指标定义、状态或权限变更时须递增 `versio
 
 索引与约束：
 
-- `PRIMARY KEY (id)`
-- `UNIQUE KEY uk_process_business (process_code, operation_code)`
-- `KEY idx_process_sync (sync_status, update_time)`
-- `KEY idx_process_status (status, knowledge_type)`
+- ``PRIMARY KEY (`id`)``
+- ``UNIQUE KEY `uk_process_business` (`process_code`,`operation_code`)``
+- ``KEY `idx_process_sync` (`sync_status`,`update_time`)``
+- ``KEY `idx_process_status` (`status`,`knowledge_type`)``
 
 ES 独立索引别名 `ai_process_knowledge`，初始物理索引 `ai_process_knowledge_v1`；ES 仅存 id、knowledgeType、name、aliases、description、embedding（1024 维，仅 description 向量化）、version、status，不存完整 Markdown 正文。

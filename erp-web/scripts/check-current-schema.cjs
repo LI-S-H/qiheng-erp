@@ -10,8 +10,8 @@ const documents = fs.readdirSync(schemaDir)
   .join('\n');
 const tablePattern = /CREATE\s+TABLE\s+`([^`]+)`\s*\(([\s\S]*?)\)\s*ENGINE\s*=[^;]*;/gi;
 const tables = [...sql.matchAll(tablePattern)];
-if (tables.length !== 41 || new Set(tables.map(match => match[1])).size !== 41) {
-  throw new Error('当前初始化 SQL 应包含 41 张名称唯一的表');
+if (tables.length !== 42 || new Set(tables.map(match => match[1])).size !== 42) {
+  throw new Error('当前初始化 SQL 应包含 42 张名称唯一的表');
 }
 if (/^\s*DROP\s+TABLE\b/im.test(sql)) throw new Error('空库初始化不得包含 DROP TABLE');
 let count = 0;
@@ -37,5 +37,5 @@ for (const [, name, ddl] of tables) {
     }
   }
 }
-if (count !== 627) throw new Error(`字段数与当前基线不符：${count}`);
+if (count !== 641) throw new Error(`字段数与当前基线不符：${count}`);
 console.log(`CURRENT_SCHEMA_OK: ${tables.length} 张表、${count} 个字段及其索引约束均有文档说明`);

@@ -13,7 +13,7 @@ const returnSchema = readProjectFile("docs", "database", "schema", "returns.md")
 const returnContract = readProjectFile("docs", "api", "return-module.md");
 const databaseOverview = readProjectFile("docs", "database", "relations.md");
 const permissionSchema = readProjectFile("docs", "database", "schema", "system.md");
-const projectPlan = readProjectFile("docs", "architecture", "overview.md");
+const projectPlan = readProjectFile("docs", "architecture", "README.md");
 // 当前导出使用反引号和 MySQL 的小写类型，统一格式以检查字段和索引。
 const normalizedSql = currentSql.replace(/`/g, "")
   .replace(/CREATE TABLE\s+/gi, "CREATE TABLE IF NOT EXISTS ")
@@ -1688,11 +1688,11 @@ if (
 }
 
 const tableCount = [...currentSql.matchAll(/^CREATE TABLE `[^`]+`\s*\(/gm)].length;
-if (tableCount !== 41) throw new Error(`空库初始化应包含 41 张表，当前为 ${tableCount} 张`);
-for (const table of ["ai_data_table", "ai_data_table_column", "ai_data_table_relation", "ai_dataset", "sys_permission", "supplier_score_change_log", "ai_agent_experience", "ai_agent_trace", "return_order", "return_order_item"]) {
+if (tableCount !== 42) throw new Error(`空库初始化应包含 42 张表，当前为 ${tableCount} 张`);
+for (const table of ["ai_process_knowledge", "ai_data_table", "ai_data_table_column", "ai_data_table_relation", "ai_dataset", "sys_permission", "supplier_score_change_log", "ai_agent_experience", "ai_agent_trace", "return_order", "return_order_item"]) {
   if (!currentSql.includes(`CREATE TABLE \`${table}\` (`)) throw new Error(`当前初始化缺少表：${table}`);
 }
-if (!currentSchemaDocs.includes("41 张表")) throw new Error("数据库结构入口未说明当前表数量");
+if (!currentSchemaDocs.includes("42 张表")) throw new Error("数据库结构入口未说明当前表数量");
 for (const [name, apiSource, typeSource, viewSource] of [
   ["仓库列表", warehouseApiSource, warehouseTypeSource, warehouseViewSource],
   [
